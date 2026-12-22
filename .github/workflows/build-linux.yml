@@ -36,20 +36,19 @@ jobs:
           mkdir -p PrefsResources/Mockups
           cp -a Resources/Mockups/manifest.json PrefsResources/Mockups/
           cp -a Resources/Mockups/thumbs PrefsResources/Mockups/
-          chmod 0755 roothide-repack.sh layout/DEBIAN/preinst
+          chmod 0755 roothide-repack.sh layout/DEBIAN/preinst tools/clang-wrap.sh tools/clangxx-wrap.sh
 
       - name: Build rootless + roothide
         run: |
           set -euo pipefail
           make clean || true
-          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
+          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless TARGET_CC="$PWD/tools/clang-wrap.sh" TARGET_CXX="$PWD/tools/clangxx-wrap.sh"
           ROOTLESS=$(ls -t build/*.deb | head -1)
           VERSION=$(dpkg-deb -f "$ROOTLESS" Version)
           mkdir -p dist
           cp "$ROOTLESS" "dist/滚动长截图-${VERSION}-rootless.deb"
           ./roothide-repack.sh "$ROOTLESS" "dist/滚动长截图-${VERSION}-roothide.deb"
           for f in dist/*.deb; do
-            python3 tools/patch_arm64e_deb.py "$f"
             echo "=== $f"
             dpkg-deb -f "$f" Package Name Version Architecture Section
           done
