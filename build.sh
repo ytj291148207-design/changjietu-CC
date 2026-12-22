@@ -18,7 +18,7 @@ ROOTLESS=$(ls -t build/*.deb | head -1)
 test -n "$ROOTLESS"
 VERSION=$(dpkg-deb -f "$ROOTLESS" Version)
 cp "$ROOTLESS" "dist/滚动长截图-${VERSION}-rootless.deb"
-./roothide-repack.sh "$ROOTLESS" "dist/滚动长截图-${VERSION}.deb"
+./roothide-repack.sh "$ROOTLESS" "dist/滚动长截图-${VERSION}-roothide.deb"
 printf 'Built packages:\n'
 dpkg-deb -f "dist/滚动长截图-${VERSION}-rootless.deb" Package Version Architecture
-dpkg-deb -f "dist/滚动长截图-${VERSION}.deb" Package Version Architecture
+dpkg-deb -f "dist/滚动长截图-${VERSION}-roothide.deb" Package Version Architecture

@@ -65,9 +65,9 @@ jobs:
           VERSION=$(dpkg-deb -f "$rootless" Version)
           mkdir -p dist
           cp "$rootless" "dist/滚动长截图-${VERSION}-rootless.deb"
-          ./roothide-repack.sh "$rootless" "dist/滚动长截图-${VERSION}.deb"
+          ./roothide-repack.sh "$rootless" "dist/滚动长截图-${VERSION}-roothide.deb"
           dpkg-deb -f "dist/滚动长截图-${VERSION}-rootless.deb" Package Version Architecture
-          dpkg-deb -f "dist/滚动长截图-${VERSION}.deb" Package Version Architecture
+          dpkg-deb -f "dist/滚动长截图-${VERSION}-roothide.deb" Package Version Architecture
 
       - name: Upload deb artifacts
         uses: actions/upload-artifact@v4
