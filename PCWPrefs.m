@@ -5,6 +5,7 @@
 #import <string.h>
 #import <notify.h>
 #import <QuartzCore/QuartzCore.h>
+#import <Preferences/PSViewController.h>
 #import "PCWConfig.h"
 #import "SSMockupPicker.h"
 #import "SSFrameRenderer.h"
@@ -166,7 +167,7 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
 
 #pragma mark - Base settings controller
 
-@interface PCWBaseController : UIViewController
+@interface PCWBaseController : PSViewController
 @property (nonatomic, strong) CAGradientLayer *backgroundGradient;
 @property (nonatomic, strong) UIScrollView *scrollView;
 @property (nonatomic, strong) UIStackView *stack;
@@ -174,13 +175,6 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
 
 @implementation PCWBaseController
 
-// PreferenceLoader / Preferences calls these after instantiating the class.
-// They are no-ops for this custom UIViewController; without them the settings
-// row tap crashes in -[PSListController controllerForSpecifier:].
-- (void)setSpecifier:(id)specifier {}
-- (void)setParentController:(id)parentController {}
-- (void)setRootController:(id)rootController {}
-- (void)setPreferenceValue:(id)value specifier:(id)specifier {}
 
 - (void)viewDidLoad {
     [super viewDidLoad];
