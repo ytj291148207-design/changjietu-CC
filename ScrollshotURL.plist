@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Filter</key>
+	<dict>
+		<key>Classes</key>
+		<array>
+			<string>UIApplication</string>
+			<string>SpringBoard</string>
+		</array>
+		<key>Bundles</key>
+		<array>
+			<string>com.apple.springboard</string>
+			<string>com.apple.mobilesafari</string>
+			<string>com.apple.shortcuts</string>
+			<string>com.apple.Preferences</string>
+			<string>com.apple.mobiletimer</string>
+			<string>com.apple.Notes</string>
+			<string>com.apple.mobileslideshow</string>
+			<string>com.apple.MobileSMS</string>
+			<string>com.apple.mobilemail</string>
+			<string>com.apple.Maps</string>
+			<string>com.apple.AppStore</string>
+		</array>
+		<key>Mode</key>
+		<string>Any</string>
+	</dict>
+</dict>
+</plist>

@@ -2,8 +2,6 @@ name: Build ScrollshotCC (Linux Theos)
 
 on:
   workflow_dispatch:
-  push:
-    branches: ["**"]
 
 jobs:
   build:
@@ -16,7 +14,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential fakeroot rsync curl perl git xz-utils libxml2-utils libtinfo6 libplist-2.0-4
+          sudo apt-get install -y build-essential fakeroot rsync curl perl git xz-utils libxml2-utils libtinfo6 libplist-2.0-4 libz3-4 libedit2
 
       - name: Install Theos + Linux toolchain + SDK
         run: |
@@ -30,19 +28,30 @@ jobs:
           echo "THEOS=$THEOS" >> "$GITHUB_ENV"
           echo "$THEOS/toolchain/linux/iphone/bin" >> "$GITHUB_PATH"
 
+      - name: Install LLVM 24 snapshot lld (supports arm64e chained fixups)
+        run: |
+          set -euo pipefail
+          mkdir -p tools/lldroot tools/pkg
+          cd tools/pkg
+          curl -fsSL --retry 3 -O "https://apt.llvm.org/noble/pool/main/l/llvm-toolchain-snapshot/lld-24_24~++20261219082410+f11cb31a3155-1~exp1~20261219202423.2003_amd64.deb"
+          curl -fsSL --retry 3 -O "https://apt.llvm.org/noble/pool/main/l/llvm-toolchain-snapshot/libllvm24_24~++20261219082410+f11cb31a3155-1~exp1~20261219202423.2003_amd64.deb"
+          for f in *.deb; do dpkg-deb -x "$f" ../lldroot; done
+          cd ../..
+          test -x tools/lldroot/usr/lib/llvm-24/bin/ld64.lld
+
       - name: Prepare mockups
         run: |
           unzip -q -o assets/mockups.zip -d Resources
           mkdir -p PrefsResources/Mockups
           cp -a Resources/Mockups/manifest.json PrefsResources/Mockups/
           cp -a Resources/Mockups/thumbs PrefsResources/Mockups/
-          chmod 0755 roothide-repack.sh layout/DEBIAN/preinst tools/clang-wrap.sh tools/clangxx-wrap.sh
+          chmod 0755 roothide-repack.sh layout/DEBIAN/preinst tools/clang-wrap.sh tools/clangxx-wrap.sh tools/ld64-lld-wrapper.sh tools/lld-bin.sh
 
       - name: Build rootless + roothide
         run: |
           set -euo pipefail
           make clean || true
-          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless TARGET_CC="$PWD/tools/clang-wrap.sh" TARGET_CXX="$PWD/tools/clangxx-wrap.sh"
+          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless TARGET_CC="$PWD/tools/clang-wrap.sh" TARGET_CXX="$PWD/tools/clangxx-wrap.sh" TARGET_LD="$PWD/tools/ld64-lld-wrapper.sh"
           ROOTLESS=$(ls -t build/*.deb | head -1)
           VERSION=$(dpkg-deb -f "$ROOTLESS" Version)
           mkdir -p dist

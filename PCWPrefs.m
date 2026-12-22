@@ -5,7 +5,6 @@
 #import <string.h>
 #import <notify.h>
 #import <QuartzCore/QuartzCore.h>
-#import <Preferences/PSViewController.h>
 #import "PCWConfig.h"
 #import "SSMockupPicker.h"
 #import "SSFrameRenderer.h"
@@ -167,6 +166,11 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
 
 #pragma mark - Base settings controller
 
+// PSViewController lives in Preferences.framework (not UIKit). Declaring the
+// class here keeps the superclass reference bound by dyld flat lookup.
+@interface PSViewController : UIViewController
+@end
+
 @interface PCWBaseController : PSViewController
 @property (nonatomic, strong) CAGradientLayer *backgroundGradient;
 @property (nonatomic, strong) UIScrollView *scrollView;
@@ -174,6 +178,12 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
 @end
 
 @implementation PCWBaseController
+
+// PreferenceLoader / Preferences calls these after instantiating the class.
+- (void)setSpecifier:(id)specifier {}
+- (void)setParentController:(id)parentController {}
+- (void)setRootController:(id)rootController {}
+- (void)setPreferenceValue:(id)value specifier:(id)specifier {}
 
 
 - (void)viewDidLoad {
@@ -183,7 +193,7 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
     self.backgroundGradient = [CAGradientLayer layer];
     self.backgroundGradient.startPoint = CGPointMake(0.0, 0.0);
     self.backgroundGradient.endPoint = CGPointMake(1.0, 1.0);
-    self.backgroundGradient.locations = @[ @0.0, @0.55, @1.0 ];
+    self.backgroundGradient.locations = @[ @0.0, @1.0 ];
     [self.view.layer insertSublayer:self.backgroundGradient atIndex:0];
     [self updateBackgroundGradient];
 
@@ -231,15 +241,13 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
     BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
     if (dark) {
         self.backgroundGradient.colors = @[
-            (id)[UIColor colorWithRed:0.05 green:0.06 blue:0.10 alpha:1.0].CGColor,
-            (id)[UIColor colorWithRed:0.10 green:0.11 blue:0.19 alpha:1.0].CGColor,
-            (id)[UIColor colorWithRed:0.06 green:0.05 blue:0.11 alpha:1.0].CGColor
+            (id)[UIColor colorWithRed:0.035 green:0.035 blue:0.045 alpha:1.0].CGColor,
+            (id)[UIColor colorWithRed:0.070 green:0.070 blue:0.085 alpha:1.0].CGColor
         ];
     } else {
         self.backgroundGradient.colors = @[
-            (id)[UIColor colorWithRed:0.93 green:0.95 blue:1.00 alpha:1.0].CGColor,
-            (id)[UIColor colorWithRed:0.88 green:0.91 blue:1.00 alpha:1.0].CGColor,
-            (id)[UIColor colorWithRed:0.96 green:0.91 blue:1.00 alpha:1.0].CGColor
+            (id)[UIColor colorWithRed:0.972 green:0.975 blue:0.988 alpha:1.0].CGColor,
+            (id)[UIColor colorWithRed:0.935 green:0.941 blue:0.958 alpha:1.0].CGColor
         ];
     }
 }
@@ -270,8 +278,8 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
     card.layer.cornerRadius = kPCWRadiusCard;
     card.layer.cornerCurve = kCACornerCurveContinuous;
     card.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *tc) {
-        if (tc.userInterfaceStyle == UIUserInterfaceStyleDark) return [UIColor colorWithWhite:1.0 alpha:0.09];
-        return [UIColor colorWithWhite:1.0 alpha:0.78];
+        if (tc.userInterfaceStyle == UIUserInterfaceStyleDark) return [UIColor colorWithRed:0.11 green:0.11 blue:0.125 alpha:1.0];
+        return [UIColor colorWithWhite:1.0 alpha:1.0];
     }];
     UIStackView *inner = [UIStackView new];
     inner.translatesAutoresizingMaskIntoConstraints = NO;
@@ -506,11 +514,17 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
 
 
 
+@interface PCWURLController : PCWBaseController <UITextFieldDelegate>
+@property (nonatomic, strong) UITextField *urlField;
+@property (nonatomic, strong) PCWPillLabel *stateLabel;
+@end
+
 @interface PCWSettingsController : PCWBaseController
 @property (nonatomic, strong) UISwitch *pasteboardSwitch;
 @property (nonatomic, strong) PCWRowControl *idleRow;
 @property (nonatomic, strong) PCWRowControl *frameRow;
 @property (nonatomic, strong) PCWRowControl *hudRow;
+@property (nonatomic, strong) PCWRowControl *urlRow;
 @property (nonatomic, strong) PCWRowControl *iconRow;
 @property (nonatomic, strong) PCWRowControl *aboutRow;
 @end
@@ -562,6 +576,14 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
     [self.hudRow addTarget:self action:@selector(openHUD) forControlEvents:UIControlEventTouchUpInside];
     [featureCard addArrangedSubview:self.hudRow];
 
+    self.urlRow = [self rowWithIcon:@"ps_url"
+                               title:@"URL 链接"
+                            subtitle:@"ntonia://cjt · 点击自定义"
+                           accessory:nil
+                             chevron:YES];
+    [self.urlRow addTarget:self action:@selector(openURLPage) forControlEvents:UIControlEventTouchUpInside];
+    [featureCard addArrangedSubview:self.urlRow];
+
     self.iconRow = [self rowWithIcon:@"ps_widget"
                                title:@"磁贴图标"
                             subtitle:@" "
@@ -609,6 +631,9 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
     CGFloat hudW = fmax(50.0, fmin(200.0, PCWConfigDouble(@"hudWidth", 190.0)));
     CGFloat hudH = fmax(10.0, fmin(50.0, PCWConfigDouble(@"hudHeight", 38.0)));
     self.hudRow.subtitleLabel.text = [NSString stringWithFormat:@"%.0f × %.0f pt · 灵动岛下方居中", hudW, hudH];
+    NSString *customURL = PCWConfigString(@"customURL", @"ntonia://cjt");
+    if (customURL.length == 0) customURL = @"ntonia://cjt";
+    self.urlRow.subtitleLabel.text = [NSString stringWithFormat:@"%@ · 点击自定义", customURL];
 
     CGFloat iconSize = fmax(8.0, fmin(48.0, PCWConfigDouble(@"iconSize", 24.0)));
     self.iconRow.subtitleLabel.text = [NSString stringWithFormat:@"图标大小 %.0f pt", iconSize];
@@ -625,6 +650,7 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
 - (void)openIdle { [self.navigationController pushViewController:[PCWIdleController new] animated:YES]; }
 - (void)openFrame { [self.navigationController pushViewController:[PCWFrameSettingsController new] animated:YES]; }
 - (void)openHUD { [self.navigationController pushViewController:[PCWHUDSettingsController new] animated:YES]; }
+- (void)openURLPage { [self.navigationController pushViewController:[PCWURLController new] animated:YES]; }
 - (void)openIcon { [self.navigationController pushViewController:[PCWIconSettingsController new] animated:YES]; }
 - (void)openAbout { [self.navigationController pushViewController:[PCWAboutController new] animated:YES]; }
 
@@ -834,7 +860,7 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
     [sizeCard addArrangedSubview:[self sliderBlockWithTitle:@"弹窗高度" slider:self.heightSlider valueLabel:self.heightValueLabel]];
 
     self.verticalValueLabel = [self valuePillWithText:@"10 pt"];
-    self.verticalSlider = [self sliderWithMin:0.0 max:50.0 action:@selector(verticalChanged:)];
+    self.verticalSlider = [self sliderWithMin:-50.0 max:500.0 action:@selector(verticalChanged:)];
     [sizeCard addArrangedSubview:[self sliderBlockWithTitle:@"垂直位置（灵动岛下方）" slider:self.verticalSlider valueLabel:self.verticalValueLabel]];
 
     // Colors card.
@@ -857,7 +883,7 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
     [bgRow addTarget:self action:@selector(backgroundColorTapped) forControlEvents:UIControlEventTouchUpInside];
     [colorCard addArrangedSubview:bgRow];
 
-    [self.stack addArrangedSubview:[self hintView:@"弹窗始终水平居中；仅可调宽度、高度、灵动岛下方垂直偏移、文字和背景颜色（支持透明度）。全部即时生效。"]];
+    [self.stack addArrangedSubview:[self hintView:@"弹窗始终水平居中；垂直位置可在 -50 ~ 500 pt 之间调节，文字和背景颜色支持透明度。全部即时生效。"]];
 
     [self updateAppearance];
 }
@@ -907,7 +933,7 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
 - (void)updateAppearance {
     CGFloat width = fmax(50.0, fmin(200.0, PCWConfigDouble(@"hudWidth", 190.0)));
     CGFloat height = fmax(10.0, fmin(50.0, PCWConfigDouble(@"hudHeight", 38.0)));
-    CGFloat top = fmax(0.0, fmin(50.0, PCWConfigDouble(@"hudVerticalOffset", 10.0)));
+    CGFloat top = fmax(-50.0, fmin(500.0, PCWConfigDouble(@"hudVerticalOffset", 10.0)));
     self.widthSlider.value = (float)width;
     self.heightSlider.value = (float)height;
     self.verticalSlider.value = (float)top;
@@ -1081,6 +1107,122 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
 
 @end
 
+#pragma mark - URL page
+
+@implementation PCWURLController
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"URL 链接";
+
+    UIStackView *card = [self addCard];
+
+    UILabel *caption = [UILabel new];
+    caption.translatesAutoresizingMaskIntoConstraints = NO;
+    caption.text = @"自定义启动链接";
+    caption.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
+    caption.textColor = UIColor.secondaryLabelColor;
+    [card addArrangedSubview:[self insetView:caption horizontal:kPCWRowPadX vertical:kPCWSpace8]];
+
+    self.urlField = [UITextField new];
+    self.urlField.translatesAutoresizingMaskIntoConstraints = NO;
+    self.urlField.font = [UIFont monospacedSystemFontOfSize:16.0 weight:UIFontWeightMedium];
+    self.urlField.textColor = UIColor.labelColor;
+    self.urlField.backgroundColor = UIColor.tertiarySystemFillColor;
+    self.urlField.layer.cornerRadius = kPCWRadiusInner;
+    self.urlField.layer.cornerCurve = kCACornerCurveContinuous;
+    self.urlField.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kPCWSpace12, kPCWSpace12)];
+    self.urlField.leftViewMode = UITextFieldViewModeAlways;
+    self.urlField.rightView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kPCWSpace12, kPCWSpace12)];
+    self.urlField.rightViewMode = UITextFieldViewModeAlways;
+    self.urlField.clearButtonMode = UITextFieldViewModeWhileEditing;
+    self.urlField.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    self.urlField.autocorrectionType = UITextAutocorrectionTypeNo;
+    self.urlField.keyboardType = UIKeyboardTypeURL;
+    self.urlField.returnKeyType = UIReturnKeyDone;
+    self.urlField.delegate = self;
+    [self.urlField addTarget:self action:@selector(urlChanged:) forControlEvents:UIControlEventEditingChanged];
+    [self.urlField.heightAnchor constraintEqualToConstant:kPCWSize40].active = YES;
+    [card addArrangedSubview:[self insetView:self.urlField horizontal:kPCWRowPadX vertical:kPCWSpace8]];
+
+    self.stateLabel = [self valuePillWithText:@"已保存"];
+    [card addArrangedSubview:[self insetView:self.stateLabel horizontal:kPCWRowPadX vertical:kPCWSpace8]];
+
+    PCWRowControl *copyRow = [self rowWithIcon:@"ps_clipboard"
+                                         title:@"复制 URL"
+                                      subtitle:nil
+                                     accessory:nil
+                                       chevron:NO];
+    [copyRow addTarget:self action:@selector(copyTapped) forControlEvents:UIControlEventTouchUpInside];
+    [card addArrangedSubview:copyRow];
+
+    [self.stack addArrangedSubview:[self hintView:@"在任意 App、Safari 或快捷指令里打开该 URL 就会直接启动滚动长截图。兼容 ntonia://任意内容，也支持自定义任意 scheme（如 shortcuts://x、foo://bar）；打开后同样触发长截图。"]];
+    [self.stack addArrangedSubview:[self hintView:@"快捷指令示例：添加「打开 URL」动作，填 ntonia://cjt，运行后等待第一次震动并让横幅消失，再滑动要截的内容。"]];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self reloadField];
+}
+
+- (void)reloadField {
+    NSString *url = PCWConfigString(@"customURL", @"ntonia://cjt");
+    if (url.length == 0) url = @"ntonia://cjt";
+    if (![self.urlField isFirstResponder]) self.urlField.text = url;
+    self.stateLabel.text = @"已保存";
+}
+
+- (NSString *)normalizedURL:(NSString *)text {
+    NSString *value = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (value.length == 0) return nil;
+    NSRange scheme = [value rangeOfString:@"://"];
+    if (scheme.location == NSNotFound) value = [@"ntonia://" stringByAppendingString:value];
+    // Accept any RFC 1738 style scheme (letters/digits/+.-), so links like
+    // ntonia://cjt, shortcuts://x, foo://bar all work as a launch trigger.
+    NSRange sep = [value rangeOfString:@"://"];
+    if (sep.location == NSNotFound || sep.location == 0) return nil;
+    NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+.-"];
+    NSString *schemeName = [value substringToIndex:sep.location];
+    if ([schemeName rangeOfCharacterFromSet:[allowed invertedSet]].location != NSNotFound) return nil;
+    return value;
+}
+
+- (void)urlChanged:(UITextField *)field {
+    if ([self normalizedURL:field.text]) {
+        self.stateLabel.text = @"已保存";
+    } else {
+        self.stateLabel.text = @"格式无效";
+    }
+}
+
+- (BOOL)textFieldShouldReturn:(UITextField *)textField {
+    [textField resignFirstResponder];
+    return YES;
+}
+
+- (void)copyTapped {
+    [self.urlField resignFirstResponder];
+    NSString *url = [self normalizedURL:self.urlField.text];
+    if (!url) { self.stateLabel.text = @"格式无效"; return; }
+    self.urlField.text = url;
+    PCWConfigSetObject(@"customURL", url);
+    UIPasteboard.generalPasteboard.string = url;
+    self.stateLabel.text = @"已复制";
+}
+
+- (void)textFieldDidEndEditing:(UITextField *)textField {
+    NSString *url = [self normalizedURL:textField.text];
+    if (!url) {
+        self.stateLabel.text = @"格式无效";
+        return;
+    }
+    textField.text = url;
+    PCWConfigSetObject(@"customURL", url);
+    self.stateLabel.text = @"已保存";
+}
+
+@end
+
 #pragma mark - About page
 
 
@@ -1093,8 +1235,6 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
     [self.stack addArrangedSubview:[self makeHeaderView]];
 
     UIStackView *infoCard = [self addCard];
-    [infoCard addArrangedSubview:[self hintView:@"SpringBoard 全屏采集 · 0.1.3 ZNCC 拼接算法 · Picsew 原版套壳 204 款 · 无损 PNG 保存并可选复制到粘贴板。"]];
-
     PCWRowControl *resetRow = [self rowWithIcon:@"ps_refresh"
                                           title:@"恢复默认设置"
                                        subtitle:@"重置全部参数为初始值"
@@ -1127,6 +1267,7 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
     PCWConfigSetObject(@"hudWidth", @(190.0));
     PCWConfigSetObject(@"hudHeight", @(38.0));
     PCWConfigSetObject(@"hudVerticalOffset", @(10.0));
+    PCWConfigSetObject(@"customURL", @"ntonia://cjt");
     PCWConfigSetObject(@"hudTextColor", @"058A38FF");
     PCWConfigSetObject(@"hudBackgroundColor", @"FFFFFFF2");
     PCWPostIconChanged();

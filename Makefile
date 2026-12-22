@@ -22,4 +22,11 @@ ScrollshotCCPrefs_FRAMEWORKS = UIKit CoreGraphics
 ScrollshotCCPrefs_INSTALL_PATH = /Library/PreferenceBundles
 ScrollshotCCPrefs_LDFLAGS = -Wl,-fixup_chains -Wl,-undefined,dynamic_lookup
 
+TWEAK_NAME = ScrollshotURL
+ScrollshotURL_FILES = ScrollshotURL.m
+ScrollshotURL_CFLAGS = -fobjc-arc -O2 -Wno-deprecated-declarations
+ScrollshotURL_FRAMEWORKS = UIKit Foundation
+ScrollshotURL_LDFLAGS = -Wl,-fixup_chains -Wl,-undefined,dynamic_lookup
+
 include $(THEOS_MAKE_PATH)/bundle.mk
+include $(THEOS_MAKE_PATH)/tweak.mk
