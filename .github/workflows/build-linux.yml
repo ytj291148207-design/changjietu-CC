@@ -36,7 +36,7 @@ jobs:
           mkdir -p PrefsResources/Mockups
           cp -a Resources/Mockups/manifest.json PrefsResources/Mockups/
           cp -a Resources/Mockups/thumbs PrefsResources/Mockups/
-          chmod 0755 roothide-repack.sh
+          chmod 0755 roothide-repack.sh layout/DEBIAN/preinst
 
       - name: Build rootless + roothide
         run: |
