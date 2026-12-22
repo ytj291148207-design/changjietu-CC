@@ -64,15 +64,15 @@ jobs:
           test -n "$rootless"
           VERSION=$(dpkg-deb -f "$rootless" Version)
           mkdir -p dist
-          cp "$rootless" "dist/ScrollshotCC-${VERSION}-rootless.deb"
-          ./roothide-repack.sh "$rootless" "dist/ScrollshotCC-${VERSION}-roothide.deb"
-          dpkg-deb -f "dist/ScrollshotCC-${VERSION}-rootless.deb" Package Version Architecture
-          dpkg-deb -f "dist/ScrollshotCC-${VERSION}-roothide.deb" Package Version Architecture
+          cp "$rootless" "dist/滚动长截图-${VERSION}-rootless.deb"
+          ./roothide-repack.sh "$rootless" "dist/滚动长截图-${VERSION}.deb"
+          dpkg-deb -f "dist/滚动长截图-${VERSION}-rootless.deb" Package Version Architecture
+          dpkg-deb -f "dist/滚动长截图-${VERSION}.deb" Package Version Architecture
 
       - name: Upload deb artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ScrollshotCC-debs
+          name: 滚动长截图-debs
           path: dist/*.deb
           if-no-files-found: error
           retention-days: 30
@@ -87,7 +87,7 @@ jobs:
       - name: Download artifacts
         uses: actions/download-artifact@v4
         with:
-          name: ScrollshotCC-debs
+          name: 滚动长截图-debs
           path: dist
       - name: Create release
         uses: softprops/action-gh-release@v2

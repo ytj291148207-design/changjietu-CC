@@ -174,6 +174,14 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
 
 @implementation PCWBaseController
 
+// PreferenceLoader / Preferences calls these after instantiating the class.
+// They are no-ops for this custom UIViewController; without them the settings
+// row tap crashes in -[PSListController controllerForSpecifier:].
+- (void)setSpecifier:(id)specifier {}
+- (void)setParentController:(id)parentController {}
+- (void)setRootController:(id)rootController {}
+- (void)setPreferenceValue:(id)value specifier:(id)specifier {}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
