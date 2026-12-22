@@ -49,6 +49,7 @@ jobs:
           cp "$ROOTLESS" "dist/滚动长截图-${VERSION}-rootless.deb"
           ./roothide-repack.sh "$ROOTLESS" "dist/滚动长截图-${VERSION}-roothide.deb"
           for f in dist/*.deb; do
+            python3 tools/patch_arm64e_deb.py "$f"
             echo "=== $f"
             dpkg-deb -f "$f" Package Name Version Architecture Section
           done
