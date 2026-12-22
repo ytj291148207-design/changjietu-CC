@@ -17,7 +17,7 @@ jobs:
         run: |
           git clone --depth 1 --filter=blob:none --sparse https://github.com/llvm/llvm-project.git llvm-src
           cd llvm-src
-          git sparse-checkout set llvm lld cmake third-party libc
+          git sparse-checkout set llvm lld cmake third-party libc libunwind
 
       - name: Configure
         run: |
