@@ -1,0 +1,53 @@
+name: Build ld64.lld main
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Install build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build git build-essential python3
+
+      - name: Clone LLVM main (sparse)
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/llvm/llvm-project.git llvm-src
+          cd llvm-src
+          git sparse-checkout set llvm lld cmake third-party
+
+      - name: Configure
+        run: |
+          cmake -S llvm-src/llvm -B llvm-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DLLVM_ENABLE_PROJECTS=lld \
+            -DLLVM_TARGETS_TO_BUILD=AArch64 \
+            -DLLVM_INCLUDE_TESTS=OFF \
+            -DLLVM_INCLUDE_EXAMPLES=OFF \
+            -DLLVM_INCLUDE_BENCHMARKS=OFF \
+            -DLLVM_INCLUDE_DOCS=OFF \
+            -DLLVM_BUILD_UTILS=OFF \
+            -DLLVM_ENABLE_BINDINGS=OFF \
+            -DLLVM_ENABLE_ZLIB=OFF \
+            -DLLVM_ENABLE_ZSTD=OFF \
+            -DLLVM_ENABLE_LIBXML2=OFF \
+            -DLLVM_ENABLE_TERMINFO=OFF \
+            -DLLVM_APPEND_VC_REV=OFF
+
+      - name: Build lld
+        run: |
+          ninja -C llvm-build lld
+          ls -lh llvm-build/bin
+          mkdir -p lld-main
+          cp llvm-build/bin/lld lld-main/ld64.lld
+          chmod +x lld-main/ld64.lld
+
+      - name: Upload lld
+        uses: actions/upload-artifact@v4
+        with:
+          name: lld-main
+          path: lld-main/ld64.lld
+          if-no-files-found: error
