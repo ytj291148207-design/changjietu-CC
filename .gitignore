@@ -1,0 +1,12 @@
+.theos/
+build/
+packages/
+dist/
+*.deb
+*.dylib
+*.o
+*.d
+.DS_Store
+
+Resources/Mockups/
+PrefsResources/Mockups/

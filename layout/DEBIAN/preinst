@@ -1,0 +1,11 @@
+#!/bin/sh
+set +e
+for root in "" "/var/jb"; do
+  for name in PCWCaptureAgent PCWPrefs PicsewIdle; do
+    rm -f "${root}/Library/MobileSubstrate/DynamicLibraries/${name}.dylib"
+    rm -f "${root}/Library/MobileSubstrate/DynamicLibraries/${name}.plist"
+    rm -f "${root}/usr/lib/TweakInject/${name}.dylib"
+    rm -f "${root}/usr/lib/TweakInject/${name}.plist"
+  done
+done
+exit 0

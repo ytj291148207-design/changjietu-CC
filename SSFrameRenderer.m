@@ -1,0 +1,324 @@
+#import "SSFrameRenderer.h"
+#import <CoreGraphics/CoreGraphics.h>
+#import <QuartzCore/QuartzCore.h>
+
+static NSString *const kSSMockupDir = @"Mockups";
+
+static NSBundle *SSResourceBundle(void) {
+    static NSBundle *bundle = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSArray *classNames = @[@"PicsewCC", @"PCWSettingsController"];
+        for (NSString *name in classNames) {
+            Class cls = NSClassFromString(name);
+            if (!cls) continue;   // class not loaded in this process
+            NSBundle *b = [NSBundle bundleForClass:cls];
+            if ([b pathForResource:@"manifest" ofType:@"json" inDirectory:kSSMockupDir]) {
+                bundle = b;
+                break;
+            }
+        }
+        if (!bundle) {
+            NSBundle *main = [NSBundle mainBundle];
+            if ([main pathForResource:@"manifest" ofType:@"json" inDirectory:kSSMockupDir]) bundle = main;
+        }
+    });
+    return bundle;
+}
+
+static NSDictionary *SSManifest(void) {
+    static NSDictionary *manifest = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSBundle *b = SSResourceBundle();
+        NSString *path = [b pathForResource:@"manifest" ofType:@"json" inDirectory:kSSMockupDir];
+        NSData *data = path ? [NSData dataWithContentsOfFile:path] : nil;
+        id json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+        manifest = [json isKindOfClass:[NSDictionary class]] ? json : @{};
+    });
+    return manifest;
+}
+
+NSArray<NSDictionary *> *SSMockupList(void) {
+    static NSArray *list = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSDictionary *manifest = SSManifest();
+        NSMutableArray *items = [NSMutableArray arrayWithCapacity:manifest.count];
+        for (NSString *key in manifest) {
+            NSMutableDictionary *item = [manifest[key] mutableCopy];
+            item[@"file"] = key;
+            [items addObject:item];
+        }
+        [items sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+            NSInteger fa = [a[@"family"] isEqualToString:@"iPhone"] ? 0 : ([a[@"family"] isEqualToString:@"iPad"] ? 1 : 2);
+            NSInteger fb = [b[@"family"] isEqualToString:@"iPhone"] ? 0 : ([b[@"family"] isEqualToString:@"iPad"] ? 1 : 2);
+            if (fa != fb) return fa < fb ? NSOrderedAscending : NSOrderedDescending;
+            NSComparisonResult r = [a[@"model"] compare:b[@"model"] options:NSNumericSearch];
+            if (r != NSOrderedSame) return r;
+            return [a[@"color"] compare:b[@"color"]];
+        }];
+        list = items;
+    });
+    return list;
+}
+
+NSString *SSMockupDisplayName(NSDictionary *item) {
+    NSString *model = item[@"model"] ?: @"";
+    NSString *color = item[@"color"] ?: @"";
+    return color.length ? [NSString stringWithFormat:@"%@ · %@", model, color] : model;
+}
+
+static NSCache *SSFrameCache(void) {
+    static NSCache *cache = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        cache = [NSCache new];
+        cache.countLimit = 6;
+    });
+    return cache;
+}
+
+UIImage *SSMockupThumbnail(NSString *fileName) {
+    if (fileName.length == 0) return nil;
+    static NSCache *cache = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        cache = [NSCache new];
+        cache.countLimit = 220;
+    });
+    UIImage *cached = [cache objectForKey:fileName];
+    if (cached) return cached;
+    NSBundle *b = SSResourceBundle();
+    NSString *path = [b pathForResource:fileName.stringByDeletingPathExtension
+                                ofType:fileName.pathExtension
+                           inDirectory:[kSSMockupDir stringByAppendingPathComponent:@"thumbs"]];
+    UIImage *img = path ? [UIImage imageWithContentsOfFile:path] : nil;
+    if (img) [cache setObject:img forKey:fileName];
+    return img;
+}
+
+static UIImage *SSMockupFrame(NSString *fileName) {
+    UIImage *cached = [SSFrameCache() objectForKey:fileName];
+    if (cached) return cached;
+    NSBundle *b = SSResourceBundle();
+    NSString *path = [b pathForResource:fileName.stringByDeletingPathExtension
+                                ofType:fileName.pathExtension
+                           inDirectory:kSSMockupDir];
+    UIImage *img = path ? [UIImage imageWithContentsOfFile:path] : nil;
+    if (img) [SSFrameCache() setObject:img forKey:fileName];
+    return img;
+}
+
+static CGImageRef SSCrop(CGImageRef image, CGRect rect) {
+    return CGImageCreateWithImageInRect(image, rect);
+}
+
+static CGFloat SSHoleRadius(CGImageRef image, int x0, int y0, int x1, int holeH) {
+    // Radius = how many rows it takes for the cut-out to reach full width.
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    size_t bw = (size_t)(x1 - x0), bh = (size_t)MIN(holeH, 140);
+    if (bw == 0 || bh == 0) { CGColorSpaceRelease(cs); return 30.0; }
+    uint8_t *buf = calloc(bw * bh * 4, 1);
+    if (!buf) { CGColorSpaceRelease(cs); return 30.0; }
+    CGContextRef ctx = CGBitmapContextCreate(buf, bw, bh, 8, bw * 4, cs, kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(cs);
+    CGImageRef crop = SSCrop(image, CGRectMake(x0, y0, bw, bh));
+    CGContextDrawImage(ctx, CGRectMake(0, 0, bw, bh), crop);
+    CGContextRelease(ctx);
+    CGImageRelease(crop);
+    CGFloat radius = 30.0;
+    for (size_t y = 0; y < bh; y++) {
+        uint8_t *row = buf + y * bw * 4;
+        size_t left = 0;
+        while (left < bw && row[left * 4 + 3] < 64) left++;
+        if (left == 0) { radius = (CGFloat)y; break; }
+    }
+    free(buf);
+    if (radius <= 0) radius = 1.0;
+    return MIN(radius, 90.0);
+}
+
+UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName) {
+    if (!screenshot || fileName.length == 0) return screenshot;
+    NSDictionary *item = SSManifest()[fileName];
+    if (![item isKindOfClass:[NSDictionary class]]) return screenshot;
+    UIImage *frameImage = SSMockupFrame(fileName);
+    if (!frameImage) return screenshot;
+    CGImageRef frame = frameImage.CGImage;
+    if (!frame) return screenshot;
+
+    NSArray *sizeArr = item[@"size"], *screenArr = item[@"screen"];
+    if (sizeArr.count != 2 || screenArr.count != 4) return screenshot;
+    int W = [sizeArr[0] intValue], H = [sizeArr[1] intValue];
+    int x0 = [screenArr[0] intValue], y0 = [screenArr[1] intValue];
+    int x1 = [screenArr[2] intValue], y1 = [screenArr[3] intValue];
+    int screenW = x1 - x0, screenH = y1 - y0;
+    if (W <= 0 || H <= 0 || screenW <= 0 || screenH <= 0) return screenshot;
+
+    CGImageRef shot = screenshot.CGImage;
+    if (!shot) return screenshot;
+    CGFloat shotW = CGImageGetWidth(shot), shotH = CGImageGetHeight(shot);
+    if (shotW < 1 || shotH < 1) return screenshot;
+
+    CGFloat scale = (CGFloat)screenW / shotW;
+    NSInteger longH = (NSInteger)lrint(shotH * scale);
+    const NSInteger maxLong = 16000 - y0 - (H - y1);
+    if (longH > maxLong) longH = MAX(screenH, maxLong);
+    NSInteger outH = y0 + longH + (H - y1);
+    if (outH <= 0) return screenshot;
+
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(NULL, (size_t)W, (size_t)outH, 8, (size_t)W * 4, cs,
+                                             kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(cs);
+    if (!ctx) return screenshot;
+
+    // CoreGraphics bitmap context: origin bottom-left, y grows upward.
+    // Layout is computed in top-left output coordinates and converted:
+    //   frame rows 0..topCut          -> static top band (rounded corners + notch)
+    //   frame rows topCut..bottomCut  -> rail strip vertically stretched
+    //   frame rows bottomCut..H       -> static bottom band (rounded corners)
+    NSInteger topCut = item[@"topCut"] ? [item[@"topCut"] integerValue] : y0;
+    NSInteger bottomCut = item[@"bottomCut"] ? [item[@"bottomCut"] integerValue] : y1;
+    if (topCut < y0 || topCut > y1) topCut = y0;
+    if (bottomCut < topCut || bottomCut > y1) bottomCut = y1;
+
+    CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 1.0);
+    CGContextFillRect(ctx, CGRectMake(0, 0, W, outH));
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+
+    CGFloat footH = (CGFloat)(H - y1);
+    // 1. Screenshot inside the cut-out, clipped to the rounded screen shape.
+    CGFloat radius = SSHoleRadius(frame, x0, y0, x1, screenH);
+    CGContextSaveGState(ctx);
+    UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(x0, footH, screenW, longH)
+                                                       cornerRadius:radius];
+    CGContextAddPath(ctx, path.CGPath);
+    CGContextClip(ctx);
+    CGContextDrawImage(ctx, CGRectMake(x0, footH, screenW, longH), shot);
+    CGContextRestoreGState(ctx);
+
+    // 2. Side rails: stretch a clean straight strip from the frame's middle.
+    NSInteger stripY = item[@"stripY"] ? [item[@"stripY"] integerValue] : (topCut + bottomCut) / 2;
+    if (stripY < topCut || stripY + 12 > bottomCut) stripY = MAX(topCut, (topCut + bottomCut) / 2 - 6);
+    NSInteger stripH = MIN(12, bottomCut - stripY);
+    if (stripH < 2) stripH = 2;
+    NSInteger railTopY = (NSInteger)(outH - (H - bottomCut)); // top-left coord of bottom band
+    NSInteger railL = railTopY - topCut;
+    if (railL > 0) {
+        CGImageRef rails = SSCrop(frame, CGRectMake(0, stripY, W, stripH));
+        CGContextSetInterpolationQuality(ctx, kCGInterpolationNone);
+        CGContextDrawImage(ctx, CGRectMake(0, (CGFloat)(H - bottomCut), W, (CGFloat)railL), rails);
+        CGImageRelease(rails);
+        CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+    }
+
+    // 3. Static top band over the screenshot: rounded corners + notch / Dynamic Island.
+    if (topCut > 0) {
+        CGImageRef top = SSCrop(frame, CGRectMake(0, 0, W, topCut));
+        CGContextDrawImage(ctx, CGRectMake(0, (CGFloat)(outH - topCut), W, (CGFloat)topCut), top);
+        CGImageRelease(top);
+    }
+
+    // 4. Static bottom band (rounded corners + home indicator).
+    NSInteger bottomH = H - bottomCut;
+    if (bottomH > 0) {
+        CGImageRef bottom = SSCrop(frame, CGRectMake(0, bottomCut, W, bottomH));
+        CGContextDrawImage(ctx, CGRectMake(0, 0, W, (CGFloat)bottomH), bottom);
+        CGImageRelease(bottom);
+    }
+
+    CGImageRef out = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    if (!out) return screenshot;
+    UIImage *result = [UIImage imageWithCGImage:out scale:1.0 orientation:UIImageOrientationUp];
+    CGImageRelease(out);
+    return result;
+}
+
+#pragma mark - Synthetic (non-device) templates
+
+static UIImage *SSRenderCanvas(CGSize size, void (^draw)(CGContextRef ctx)) {
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.opaque = YES;
+    format.scale = 1.0;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *rc) {
+        draw(rc.CGContext);
+    }];
+}
+
+NSString *SSFrameTemplateName(NSInteger templateIndex) {
+    switch (templateIndex) {
+        case SSFrameTemplateNone: return @"无套壳";
+        case SSFrameTemplateCard: return @"极简卡片";
+        case SSFrameTemplateNeon: return @"霓虹暗夜";
+        case SSFrameTemplatePaper: return @"柔光纸感";
+        default: return @"无套壳";
+    }
+}
+
+UIImage *SSApplyFrameTemplate(UIImage *screenshot, NSInteger templateIndex) {
+    if (!screenshot || templateIndex <= SSFrameTemplateNone) return screenshot;
+    CGFloat w = screenshot.size.width, h = screenshot.size.height;
+    if (w < 1 || h < 1) return screenshot;
+    CGFloat pad = MAX(24.0, round(w * 0.045));
+    CGFloat radius = MAX(18.0, round(w * 0.028));
+
+    switch (templateIndex) {
+        case SSFrameTemplateCard: {
+            CGSize size = CGSizeMake(w + pad * 2, h + pad * 2);
+            return SSRenderCanvas(size, ^(CGContextRef ctx) {
+                CGContextSetRGBFillColor(ctx, 0.93, 0.94, 0.96, 1.0);
+                CGContextFillRect(ctx, CGRectMake(0, 0, size.width, size.height));
+                CGContextSetShadowWithColor(ctx, CGSizeMake(0, 6), 18,
+                                            [UIColor colorWithWhite:0 alpha:0.18].CGColor);
+                CGContextSetRGBFillColor(ctx, 1, 1, 1, 1);
+                UIBezierPath *p = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(pad, pad, w, h)
+                                                                cornerRadius:radius];
+                CGContextAddPath(ctx, p.CGPath);
+                CGContextFillPath(ctx);
+                CGContextSetShadowWithColor(ctx, CGSizeZero, 0, NULL);
+                CGContextSaveGState(ctx);
+                CGContextAddPath(ctx, p.CGPath);
+                CGContextClip(ctx);
+                [screenshot drawInRect:CGRectMake(pad, pad, w, h)];
+                CGContextRestoreGState(ctx);
+            });
+        }
+        case SSFrameTemplateNeon: {
+            CGSize size = CGSizeMake(w + pad * 2, h + pad * 2);
+            return SSRenderCanvas(size, ^(CGContextRef ctx) {
+                CGContextSetRGBFillColor(ctx, 0.05, 0.06, 0.10, 1.0);
+                CGContextFillRect(ctx, CGRectMake(0, 0, size.width, size.height));
+                CGContextSetRGBFillColor(ctx, 0.10, 0.55, 0.95, 0.30);
+                CGContextFillRect(ctx, CGRectMake(pad - 3, pad - 3, w + 6, h + 6));
+                CGContextSetRGBFillColor(ctx, 0.05, 0.06, 0.10, 1.0);
+                UIBezierPath *p = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(pad, pad, w, h)
+                                                                cornerRadius:radius];
+                CGContextAddPath(ctx, p.CGPath);
+                CGContextSaveGState(ctx);
+                CGContextClip(ctx);
+                [screenshot drawInRect:CGRectMake(pad, pad, w, h)];
+                CGContextRestoreGState(ctx);
+            });
+        }
+        case SSFrameTemplatePaper: {
+            CGSize size = CGSizeMake(w + pad * 2, h + pad * 2);
+            return SSRenderCanvas(size, ^(CGContextRef ctx) {
+                CGContextSetRGBFillColor(ctx, 0.96, 0.94, 0.90, 1.0);
+                CGContextFillRect(ctx, CGRectMake(0, 0, size.width, size.height));
+                CGContextSetShadowWithColor(ctx, CGSizeMake(0, 4), 14,
+                                            [UIColor colorWithWhite:0.2 alpha:0.22].CGColor);
+                CGContextSetRGBFillColor(ctx, 0.99, 0.98, 0.96, 1.0);
+                CGRect r = CGRectMake(pad, pad, w, h);
+                CGContextFillRect(ctx, r);
+                CGContextSetShadowWithColor(ctx, CGSizeZero, 0, NULL);
+                [screenshot drawInRect:r];
+            });
+        }
+        default:
+            return screenshot;
+    }
+}
