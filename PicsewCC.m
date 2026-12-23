@@ -746,13 +746,13 @@ static void PCWTick(void) {
         }
         if (gPCWState==PCWCaptureStateRecording && gPCWAccumulator.shouldAutoStop && gPCWFrameCount >= 2) {
             NSLog(@"[ScrollshotCC] source algorithm idle stop after %lu frames", (unsigned long)gPCWFrameCount);
-            dispatch_async(dispatch_get_main_queue(), ^{ if(generation==gPCWStartGeneration) PCWFinishCapture(); });
+            dispatch_async(dispatch_get_main_queue(), ^{ if(generation==gPCWStartGeneration && gPCWState==PCWCaptureStateRecording) PCWFinishCapture(); });
             return;
         }
-        if (gPCWFrameCount >= 60) dispatch_async(dispatch_get_main_queue(), ^{ if(generation==gPCWStartGeneration) PCWFinishCapture(); });
+        if (gPCWFrameCount >= 60) dispatch_async(dispatch_get_main_queue(), ^{ if(generation==gPCWStartGeneration && gPCWState==PCWCaptureStateRecording) PCWFinishCapture(); });
         if (!accepted && gPCWFrameCount==0) NSLog(@"[ScrollshotCC] waiting for scroll overlap");
     });
-    if (now - gPCWFirstTick > 120.0) PCWFinishCapture();
+    if (now - gPCWFirstTick > 120.0 && gPCWState==PCWCaptureStateRecording) PCWFinishCapture();
 }
 
 static void PCWStartCapture(void) {
