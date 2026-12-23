@@ -359,10 +359,17 @@ static void PCWMonitorDeleteTapped(void);
 
 static PCWMonitorController *gPCWMonitorController=nil;
 static PCWMonitorWindow *gPCWMonitorWindow=nil;
+static BOOL gPCWSnapshotMaskAvailable=NO;
 
 static void PCWSetSnapshotExcluded(UIView *view) {
     if(!view)return;
-    @try { [view.layer setValue:@(1<<1) forKey:@"disableUpdateMask"]; } @catch(__unused NSException *e) {}
+    @try {
+        SEL selector=NSSelectorFromString(@"disableUpdateMask");
+        if(view.layer && [view.layer respondsToSelector:selector]) {
+            [view.layer setValue:@(1<<1) forKey:@"disableUpdateMask"];
+            gPCWSnapshotMaskAvailable=YES;
+        }
+    } @catch(__unused NSException *e) {}
     for(UIView *child in view.subviews) PCWSetSnapshotExcluded(child);
 }
 
