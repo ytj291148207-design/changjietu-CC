@@ -39,7 +39,7 @@ static const CGFloat kPCWRadiusIcon  = 8.0;  // max(0, 16 - 8)
 static const CGFloat kPCWRadiusPill  = 12.0;
 
 static NSString * const kPCWLegacyIconDirectory = @"/var/mobile/Library/Preferences/PicsewCC";
-static const char kPCWIconChangedNotification[] = "com.minis.picsewcc.iconchanged";
+static const char kPCWIconChangedNotification[] = "com.ntonia.scrollshotcc.iconchanged";
 
 static NSString *PCWCurrentDylibPath(void) {
     Dl_info info;

@@ -36,7 +36,7 @@ extern UIImage *_UICreateScreenUIImage(void);
 @end
 
 static NSString * const kPCWIconDirectory = @"/var/mobile/Library/Preferences/PicsewCC";
-static const char kPCWIconChangedNotification[] = "com.minis.picsewcc.iconchanged";
+static const char kPCWIconChangedNotification[] = "com.ntonia.scrollshotcc.iconchanged";
 static const CGFloat kPCWTileCanvasSize = 56.0;
 
 @interface CCUIContentModuleContext : NSObject
@@ -160,7 +160,7 @@ static void PCWHUDApplySettings(void) {
     if (!gPCWHUDPill || !gPCWHUDLabel) return;
     CGFloat width = fmax(50.0, fmin(200.0, PCWConfigDouble(@"hudWidth", 190.0)));
     CGFloat height = fmax(10.0, fmin(50.0, PCWConfigDouble(@"hudHeight", 38.0)));
-    CGFloat top = fmax(0.0, fmin(50.0, PCWConfigDouble(@"hudVerticalOffset", 10.0)));
+    CGFloat top = fmax(-50.0, fmin(500.0, PCWConfigDouble(@"hudVerticalOffset", 10.0)));
     gPCWHUDWidthConstraint.constant = width;
     gPCWHUDHeightConstraint.constant = height;
     gPCWHUDCenterXConstraint.constant = 0.0;

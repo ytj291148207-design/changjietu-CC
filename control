@@ -7,6 +7,4 @@ Icon: https://raw.githubusercontent.com/ytj291148207-design/changjietu-CC/main/i
 Maintainer: Ntonia
 Author: Ntonia
 Section: 工具
-Conflicts: com.minis.scrollshotcc, com.minis.picsewcc
-Replaces: com.minis.scrollshotcc, com.minis.picsewcc
 Depends: mobilesubstrate, com.opa334.ccsupport, firmware (>= 15.0)
