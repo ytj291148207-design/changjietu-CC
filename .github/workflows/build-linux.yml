@@ -36,6 +36,7 @@ jobs:
           curl -fsSL --retry 3 -O "https://apt.llvm.org/noble/pool/main/l/llvm-toolchain-snapshot/lld-24_24~++20261219082410+f11cb31a3155-1~exp1~20261219202423.2003_amd64.deb"
           curl -fsSL --retry 3 -O "https://apt.llvm.org/noble/pool/main/l/llvm-toolchain-snapshot/libllvm24_24~++20261219082410+f11cb31a3155-1~exp1~20261219202423.2003_amd64.deb"
           curl -fsSL --retry 3 -O "http://archive.ubuntu.com/ubuntu/pool/main/libx/libxml2/libxml2_2.9.14+dfsg-1.3ubuntu3.10_amd64.deb"
+          curl -fsSL --retry 3 -O "http://archive.ubuntu.com/ubuntu/pool/main/i/icu/libicu74_74.2-1ubuntu3.3_amd64.deb"
           for f in *.deb; do dpkg-deb -x "$f" ../lldroot; done
           cd ../..
           test -x tools/lldroot/usr/lib/llvm-24/bin/ld64.lld
