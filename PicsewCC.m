@@ -599,7 +599,7 @@ static void PCWFinishCapture(void) {
     gPCWRecordingActive=NO;
     [gPCWStartTimer invalidate]; gPCWStartTimer=nil;
     [gPCWCaptureTimer invalidate]; gPCWCaptureTimer=nil;
-    NSUInteger generation=++gPCWStartGeneration;
+    NSUInteger generation=gPCWStartGeneration;
     PCWVibrate();
     PCWHUDShow(@"长截图正在整理",0.0);
     PCWMonitorUpdate(nil,gPCWFrameCount,NO,NO,NO,YES,NO,@"正在整理长截图…");
@@ -685,7 +685,7 @@ static void PCWBeginSavePendingImage(void) {
 static UIImage *PCWCreateScreenImageExcludingMonitor(void) {
     PCWMonitorWindow *window=gPCWMonitorWindow;
     if(!window || window.hidden) return _UICreateScreenUIImage();
-    if(@available(iOS 18.0,*)) return _UICreateScreenUIImage();
+    if(NSProcessInfo.processInfo.operatingSystemVersion.majorVersion>=18) return _UICreateScreenUIImage();
     // On iOS 15–17 the snapshot mask may not be honored by UICreateScreenUIImage.
     // Hide around this synchronous sample so the panel cannot be stitched into the page.
     BOOL wasHidden=window.hidden;
@@ -727,7 +727,8 @@ static void PCWTick(void) {
     }
     NSUInteger generation = gPCWStartGeneration;
     dispatch_async(gPCWFrameQueue, ^{
-        if (!gPCWRecordingActive || generation != gPCWStartGeneration || !gPCWAccumulator) return;
+        BOOL mayDrainFinalFrames=(gPCWState==PCWCaptureStateProcessing);
+        if ((!gPCWRecordingActive && !mayDrainFinalFrames) || generation != gPCWStartGeneration || !gPCWAccumulator) return;
         BOOL accepted = [gPCWAccumulator appendImage:image];
         gPCWFrameCount = gPCWAccumulator.frameCount;
         UIImage *preview=nil;
