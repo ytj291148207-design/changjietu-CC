@@ -207,9 +207,9 @@ static NSInteger SSTopInsetRows(NSInteger h) {
         if(self.pageData.length<needed)self.pageData.length=needed;
         uint8_t *dst=(uint8_t *)self.pageData.mutableBytes;
         const uint8_t *src=(const uint8_t *)frame.bytes;
-        NSInteger exposedRows=MIN(newTopRows,h-self.topInset);
+        NSInteger exposedRows=MAX(0,MIN(newTopRows,h)-self.topInset);
         if(exposedRows>0) {
-            size_t destRow=(size_t)(next+self.topInset);
+            size_t destRow=(size_t)self.topInset;
             size_t sourceRow=(size_t)self.topInset;
             size_t rowCount=(size_t)exposedRows;
             if((destRow+rowCount)*rowBytes>self.pageData.length)return NO;

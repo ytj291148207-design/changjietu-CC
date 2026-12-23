@@ -2,7 +2,7 @@
 
 ## 安装
 1. 卸载旧版 ScrollshotCC，Respring。
-2. roothide 安装 `滚动长截图-1.1.2-roothide.deb`；rootless 安装 `滚动长截图-1.1.2-rootless.deb`。
+2. roothide 安装 `滚动长截图-1.1.3-roothide.deb`；rootless 安装 `滚动长截图-1.1.3-rootless.deb`。
 3. Respring。
 
 ## 设置页
@@ -26,4 +26,4 @@ log stream --style compact --predicate 'eventMessage CONTAINS "ScrollshotCC"'
 
 - 图标：Sileo 包与管理界面显示 P 图标；控制中心磁贴为透明底白色半透明几何 logo。
 - 向上滚动：打开页面停在靠下位置，点 CC，手指向上滑（内容向下走），检查长图顶部是否能正确补入新露出的内容；反向往下滑时检查 overlap 是否保留。
-- 自动结束：无；用户点「保留」或「删除」结束当前会话；套壳预览应匹配最终输出。注意画布安全高度上限。
+- 自动结束：无；用户点「保留」后结束并保存，点「删除」则丢弃；套壳预览应匹配最终输出。注意画布安全高度上限。

@@ -630,6 +630,7 @@ static void PCWStartCapture(void) {
     gPCWState=PCWCaptureStateRecording;
     gPCWRecordingActive = YES;
     gPCWFrameCount = 0;
+    gPCWSaveWhenReady=NO;
     gPCWHasCapturedFrame=NO;
     gPCWLastPreviewFrame=0;
     gPCWLastCaptureTime = 0;
