@@ -30,8 +30,10 @@ static BOOL gURLBootstrapped = NO;
 static BOOL PCWIsSpringBoardProcess(void) {
     static int cached = -1;
     if (cached < 0) {
-        NSString *bundle = NSBundle.mainBundle.bundleIdentifier;
-        cached = [bundle isEqualToString:@"com.apple.springboard"] ? 1 : 0;
+        // Pure C check: Foundation/NSBundle is not safe to touch from a dyld
+        // initializer in system daemons such as AccessibilityUIServer.
+        const char *name = getprogname();
+        cached = (name && strcmp(name, "SpringBoard") == 0) ? 1 : 0;
     }
     return cached == 1;
 }
@@ -182,7 +184,12 @@ static void PCWInstallURLHooks(void) {
 }
 
 __attribute__((constructor)) static void PCWURLInit(void) {
-    @autoreleasepool {
-        PCWInstallURLHooks();
-    }
+    // Never touch ObjC/Foundation here: this runs inside every injected
+    // process during dlopen, including daemons without a loaded UIKit state.
+    // Hop to the main queue and install hooks once the process is up.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        @autoreleasepool {
+            PCWInstallURLHooks();
+        }
+    });
 }
