@@ -357,7 +357,7 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     self.previewView.opaque=NO;
     self.previewView.clipsToBounds=NO;
     [self.view addSubview:self.previewView];
-    self.saveButton=[self button:@"保留" tint:UIColor.systemGreenColor action:@selector(saveTapped)];
+    self.saveButton=[self button:@"保存" tint:UIColor.systemGreenColor action:@selector(saveTapped)];
     self.deleteButton=[self button:@"删除" tint:UIColor.systemRedColor action:@selector(deleteTapped)];
     [self.view addSubview:self.saveButton];
     [self.view addSubview:self.deleteButton];
@@ -388,7 +388,7 @@ static void PCWSetSnapshotExcluded(UIView *view) {
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGRect bounds=self.view.bounds; UIEdgeInsets safe=self.view.safeAreaInsets;
-    CGFloat previewW=238.0, previewH=500.0, buttonH=42.0, gapY=8.0, bottom=10.0, side=10.0, buttonGap=8.0;
+    CGFloat previewW=158.0, previewH=320.0, buttonH=42.0, gapY=8.0, bottom=10.0, side=10.0, buttonGap=8.0;
     CGFloat totalH=previewH+gapY+buttonH;
     CGFloat x=side;
     CGFloat y=CGRectGetHeight(bounds)-safe.bottom-bottom-totalH;
@@ -609,7 +609,7 @@ static void PCWTick(void) {
             if(preview) {
                 if(gPCWFrameMockup.length) preview=SSApplyMockupFrame(preview,gPCWFrameMockup) ?: preview;
                 else if(gPCWFrameTemplate!=SSFrameTemplateNone) preview=SSApplyFrameTemplate(preview,gPCWFrameTemplate) ?: preview;
-                preview=PCWDownsamplePreview(preview,CGSizeMake(700,1450));
+                preview=PCWDownsamplePreview(preview,CGSizeMake(760,1500));
                 gPCWLastPreviewFrame=gPCWFrameCount;
             }
         }
