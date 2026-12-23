@@ -450,7 +450,6 @@ static void PCWSetSnapshotExcluded(UIView *view) {
 }
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
-    BOOL review=self.reviewMode;
     CGFloat w=108,h=232,previewH=148;
     UIEdgeInsets safe=self.view.safeAreaInsets;
     CGPoint center;
@@ -606,7 +605,6 @@ static void PCWFinishCapture(void) {
     PCWMonitorUpdate(nil,gPCWFrameCount,NO,NO,NO,YES,NO,@"正在整理长截图…");
     if(!gPCWFrameQueue)gPCWFrameQueue=dispatch_queue_create("com.minis.scrollshot.capture",DISPATCH_QUEUE_SERIAL);
     dispatch_async(gPCWFrameQueue,^{
-        NSError *err=nil;
         UIImage *preview=nil;
         UIImage *image=nil;
         if(gPCWAccumulator && gPCWFrameCount>=2) {
