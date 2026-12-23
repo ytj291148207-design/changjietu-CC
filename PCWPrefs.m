@@ -613,7 +613,7 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
     self.pasteboardSwitch.on = PCWConfigInteger(@"copyToPasteboard", 1) != 0;
 
     double idle = fmax(1.0, fmin(5.0, PCWConfigDouble(@"idleSeconds", 2.3)));
-    self.idleRow.subtitleLabel.text = [NSString stringWithFormat:@"停止滚动 %.1f 秒后自动保存", idle];
+    self.idleRow.subtitleLabel.text = [NSString stringWithFormat:@"停止滚动 %.1f 秒后自动完成", idle];
 
     NSString *mockup = PCWConfigString(@"frameMockup", @"");
     if (mockup.length) {
@@ -668,7 +668,7 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
     UIStackView *card = [self addCard];
     self.valuePill = [self valuePillWithText:@"2.3 秒"];
     PCWRowControl *row = [self rowWithIcon:@"ps_clock"
-                                     title:@"停止滚动后自动保存"
+                                     title:@"停止滚动后自动完成"
                                   subtitle:nil
                                  accessory:self.valuePill
                                    chevron:NO];
@@ -681,7 +681,7 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
     [self.slider.heightAnchor constraintEqualToConstant:kPCWSize40].active = YES;
     [self.slider addTarget:self action:@selector(idleChanged:) forControlEvents:UIControlEventValueChanged];
     [card addArrangedSubview:[self insetView:self.slider horizontal:kPCWRowPadX vertical:kPCWSpace8]];
-    [card addArrangedSubview:[self hintView:@"页面首次滚动后，停止移动达到该时间会自动结束录制、震动并拼接保存。即时生效，无需 Respring。"]];
+    [card addArrangedSubview:[self hintView:@"页面首次滚动后，停止移动达到该时间会自动结束采集并进入监控窗审阅；保留时才保存照片。即时生效，无需 Respring。"]];
 
     [self reloadUI];
 }

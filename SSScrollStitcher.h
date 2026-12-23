@@ -9,6 +9,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic) NSTimeInterval idleTimeout; // default 2.3 seconds
 - (BOOL)appendImage:(UIImage *)image;
 - (BOOL)shouldAutoStop;
+- (void)resumeAfterPauseForDuration:(NSTimeInterval)duration;
+- (nullable UIImage *)previewImageWithMaxSize:(CGSize)size; // downsampled immutable preview; does not finish stitching
 - (nullable UIImage *)finish;
 @end
 

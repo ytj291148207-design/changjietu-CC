@@ -227,6 +227,46 @@ static NSInteger SSTopInsetRows(NSInteger h) {
     return CACurrentMediaTime()-self.lastMotion>idle || CACurrentMediaTime()-self.startTime>120.0;
 }
 
+- (void)resumeAfterPauseForDuration:(NSTimeInterval)duration {
+    if(!self.started) return;
+    CFTimeInterval paused=MAX(0.0,duration);
+    self.startTime+=paused; // paused wall time does not consume the 120-second active limit
+    self.lastMotion=CACurrentMediaTime();
+}
+
+- (UIImage *)previewImageWithMaxSize:(CGSize)maxSize {
+    if(!self.started || self.finished || self.width<=0 || maxSize.width<=0 || maxSize.height<=0 || !self.pageData.length) return nil;
+    [self paintTopStrip];
+    size_t rowBytes=(size_t)self.width*4;
+    size_t rows=(size_t)MAX(1,self.totalRows);
+    if(rows>(size_t)(self.pageData.length/rowBytes)) rows=self.pageData.length/rowBytes;
+    if(!rows) return nil;
+    CGFloat scale=MIN(maxSize.width/(CGFloat)self.width,maxSize.height/(CGFloat)rows);
+    if(scale<=0) return nil;
+    size_t outW=(size_t)MAX(1.0,floor((CGFloat)self.width*scale));
+    size_t outH=(size_t)MAX(1.0,floor((CGFloat)rows*scale));
+    size_t sourceLength=rows*rowBytes;
+    // Called on the serial frame queue; the synchronous thumbnail render completes
+    // before the next append can mutate the canvas.
+    CFTypeRef owner=(__bridge_retained CFTypeRef)self.pageData;
+    CGDataProviderRef provider=CGDataProviderCreateWithData((void *)owner,self.pageData.bytes,sourceLength,SSProviderRelease);
+    CGColorSpaceRef cs=CGColorSpaceCreateDeviceRGB();
+    CGImageRef source=CGImageCreate((size_t)self.width,rows,8,32,rowBytes,cs,kCGImageAlphaNoneSkipLast|kCGBitmapByteOrder32Big,provider,NULL,false,kCGRenderingIntentDefault);
+    CGDataProviderRelease(provider);
+    if(!source){CGColorSpaceRelease(cs);return nil;}
+    UIGraphicsImageRendererFormat *format=[UIGraphicsImageRendererFormat defaultFormat];
+    format.scale=1.0;format.opaque=YES;format.preferredRange=UIGraphicsImageRendererFormatRangeStandard;
+    CGSize outputSize=CGSizeMake((CGFloat)outW,(CGFloat)outH);
+    UIImage *input=[UIImage imageWithCGImage:source scale:1.0 orientation:UIImageOrientationUp];
+    UIImage *preview=[[[UIGraphicsImageRenderer alloc] initWithSize:outputSize format:format] imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        CGContextSetInterpolationQuality(context.CGContext,kCGInterpolationLow);
+        [input drawInRect:CGRectMake(0,0,outputSize.width,outputSize.height)];
+    }];
+    CGImageRelease(source);
+    CGColorSpaceRelease(cs);
+    return preview;
+}
+
 - (UIImage *)finish {
     NSInteger outRows=self.totalRows>0?self.totalRows:self.height+self.distance;
     if(outRows>(NSInteger)(self.pageData.length/((size_t)self.width*4)))outRows=(NSInteger)(self.pageData.length/((size_t)self.width*4));
