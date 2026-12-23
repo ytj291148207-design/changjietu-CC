@@ -5,7 +5,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - name: Checkout
@@ -14,7 +14,11 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential fakeroot rsync curl perl git xz-utils libxml2-utils libtinfo6 libplist-2.0-4 libz3-4 libedit2 libxml2-16 libffi8 libzstd1 zlib1g
+          sudo apt-get install -y wget gnupg ca-certificates software-properties-common
+          sudo wget -qO /etc/apt/trusted.gpg.d/llvm-snapshot.asc https://apt.llvm.org/llvm-snapshot.gpg.key
+          echo "deb [signed-by=/etc/apt/trusted.gpg.d/llvm-snapshot.asc] http://apt.llvm.org/noble/ llvm-toolchain-noble main" | sudo tee /etc/apt/sources.list.d/llvm-snapshot.list
+          sudo apt-get update
+          sudo apt-get install -y build-essential fakeroot rsync curl perl git xz-utils libxml2-utils libtinfo6 libplist-2.0-4 libz3-4 libedit2 libxml2 libffi8 libzstd1 zlib1g clang-24
 
       - name: Install Theos + Linux toolchain + SDK
         run: |
