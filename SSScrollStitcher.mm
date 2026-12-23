@@ -29,37 +29,53 @@ static NSData *SSRGBAData(UIImage *image,int *w,int *h) {
     return data;
 }
 
-// Vertical translation search adapted from ScrollShotCC 0.1.3. Matching samples
-// the green plane; the returned offset is measured in original screenshot pixels.
-static int SSFindOffset(const uint8_t *a,const uint8_t *b,int w,int h,double &quality) {
-    int best=0;quality=-2;
-    auto test=[&](int dy,int rowStep,int colStep) {
-        double sx=0,sy=0,sxx=0,syy=0,sxy=0,n=0;
-        int top=std::max(h*16/100,h*16/100-dy);
-        int end=std::min(std::min(top+h*32/100,h*89/100),h-dy);
-        if(end<=top)return;
-        for(int y=top;y<end;y+=rowStep) {
-            const uint8_t *pa=a+(size_t)(y+dy)*w*4;
-            const uint8_t *pb=b+(size_t)y*w*4;
-            for(int x=w/16;x<w*9/10;x+=colStep) {
-                double u=pa[(size_t)x*4+1],v=pb[(size_t)x*4+1];
-                sx+=u;sy+=v;sxx+=u*u;syy+=v*v;sxy+=u*v;n++;
-            }
+// Vertical translation search using two separated content bands. Fixed navigation
+// chrome near the top and the home/footer area near the bottom are excluded, which
+// is particularly important when the scroll direction reverses.
+static double SSZNCCRange(const uint8_t *a,const uint8_t *b,int w,int h,int dy,
+                          int bandTop,int bandBottom,int rowStep,int colStep) {
+    int top=std::max(bandTop,bandTop-dy);
+    int end=std::min(std::min(bandBottom,bandBottom-dy),h-dy);
+    if(end<=top)return -2.0;
+    double sx=0,sy=0,sxx=0,syy=0,sxy=0,n=0;
+    for(int y=top;y<end;y+=rowStep) {
+        const uint8_t *pa=a+(size_t)(y+dy)*w*4;
+        const uint8_t *pb=b+(size_t)y*w*4;
+        for(int x=w/16;x<w*9/10;x+=colStep) {
+            double u=pa[(size_t)x*4+1],v=pb[(size_t)x*4+1];
+            sx+=u;sy+=v;sxx+=u*u;syy+=v*v;sxy+=u*v;n++;
         }
-        if(n<16)return;
-        double va=sxx-sx*sx/n,vb=syy-sy*sy/n;
-        if(va<12*n||vb<12*n)return;
-        double score=(sxy-sx*sy/n)/sqrt(va*vb);
+    }
+    if(n<16)return -2.0;
+    double va=sxx-sx*sx/n,vb=syy-sy*sy/n;
+    if(va<12*n||vb<12*n)return -2.0;
+    return (sxy-sx*sy/n)/sqrt(va*vb);
+}
+
+static int SSFindOffset(const uint8_t *a,const uint8_t *b,int w,int h,double &quality) {
+    int best=0;quality=-2.0;
+    const int band1Top=h*28/100, band1Bottom=h*52/100;
+    const int band2Top=h*56/100, band2Bottom=h*82/100;
+    auto test=[&](int dy,int rowStep,int colStep) {
+        double s1=SSZNCCRange(a,b,w,h,dy,band1Top,band1Bottom,rowStep,colStep);
+        double s2=SSZNCCRange(a,b,w,h,dy,band2Top,band2Bottom,rowStep,colStep);
+        bool v1=s1>-1.0,v2=s2>-1.0;
+        double score=-2.0;
+        if(v1&&v2) {
+            score=(s1+s2)*0.5;
+            // A repeated header/footer that matches in only one band should not win.
+            if(std::abs(s1-s2)>0.22) score-=0.08;
+        } else if(v1) score=s1-0.05;
+        else if(v2) score=s2-0.05;
         if(score>quality){quality=score;best=dy;}
     };
     int coarse=std::max(2,h/640);
     for(int d=-h*60/100;d<h*60/100;d+=coarse)test(d,std::max(2,h/320),std::max(8,w/90));
-    int center=best;quality=-2;
+    int center=best;quality=-2.0;
     int refine=std::max(1,h/1800);
     for(int d=center-3*refine;d<=center+3*refine;d+=refine)test(d,std::max(1,h/720),std::max(6,w/120));
     return best;
 }
-
 @interface SSScrollStitcher ()
 @property(nonatomic,strong) NSMutableData *pageData;
 @property(nonatomic,strong) NSData *lastFrameData;
@@ -74,9 +90,7 @@ static int SSFindOffset(const uint8_t *a,const uint8_t *b,int w,int h,double &qu
 @property(nonatomic) NSInteger badPairs;
 @property(nonatomic) BOOL started;
 @property(nonatomic) BOOL finished;
-@property(nonatomic) BOOL hasMotion;
-@property(nonatomic) CFTimeInterval lastMotion;
-@property(nonatomic) CFTimeInterval startTime;
+
 @end
 
 static void SSProviderRelease(void *info,const void *data,size_t size) {
@@ -149,7 +163,7 @@ static NSInteger SSTopInsetRows(NSInteger h) {
         self.distance=0;self.peak=0;self.totalRows=h;self.count=1;
         [self resetCanvasWithFrame:frame width:w height:h];
         self.lastFrameData=frame;
-        self.started=YES;self.startTime=CACurrentMediaTime();self.lastMotion=self.startTime;
+        self.started=YES;
         return YES;
     }
     if(w!=self.width||h!=self.height)return NO;
@@ -174,20 +188,18 @@ static NSInteger SSTopInsetRows(NSInteger h) {
         if(seam<0)seam=0;if(seam>h)seam=h;
         if(seam<self.topInset)seam=self.topInset;
     }
-    CFTimeInterval now=CACurrentMediaTime();
-    if(abs(delta)>6){self.lastMotion=now;self.hasMotion=YES;}
     NSInteger next=self.distance+delta;
     if(delta<0) {
-        // Reverse scroll: content moved down. New frame top is above last frame.
+        // Reverse scroll: the current viewport moved toward the old canvas top.
+        // Keep overlap rows intact. Only prepend/copy rows when the viewport
+        // exposes content above the current canvas origin.
         size_t rowBytes=(size_t)w*4;
+        NSInteger newTopRows=0;
         if(next<0) {
-            NSInteger rows=-next;
-            if(self.totalRows+rows>maxHeight)return NO;
-            if(![self prependRows:rows])return NO;
+            newTopRows=-next;
+            if(self.totalRows+newTopRows>maxHeight)return NO;
+            if(![self prependRows:newTopRows])return NO;
             next=0;
-            // Remember the status bar from the new top-most frame. The actual
-            // canvas rows behind the bar stay blank and get filled by later
-            // frames once they scroll below the bar.
             self.topStrip=[frame subdataWithRange:NSMakeRange(0,(NSUInteger)self.topInset*rowBytes)];
         }
         size_t needed=(size_t)(next+h)*rowBytes;
@@ -195,15 +207,17 @@ static NSInteger SSTopInsetRows(NSInteger h) {
         if(self.pageData.length<needed)self.pageData.length=needed;
         uint8_t *dst=(uint8_t *)self.pageData.mutableBytes;
         const uint8_t *src=(const uint8_t *)frame.bytes;
-        NSInteger valid=h-self.topInset;
-        if(valid>0) {
-            // Only rows below the status bar hold real page content. Writing
-            // them over the canvas also repairs blank rows left by prepends.
-            memcpy(dst+(size_t)(next+self.topInset)*rowBytes,
-                   src+(size_t)self.topInset*rowBytes,(size_t)valid*rowBytes);
+        NSInteger exposedRows=MIN(newTopRows,h-self.topInset);
+        if(exposedRows>0) {
+            size_t destRow=(size_t)(next+self.topInset);
+            size_t sourceRow=(size_t)self.topInset;
+            size_t rowCount=(size_t)exposedRows;
+            if((destRow+rowCount)*rowBytes>self.pageData.length)return NO;
+            memcpy(dst+destRow*rowBytes,src+sourceRow*rowBytes,rowCount*rowBytes);
         }
-        self.distance=next;self.lastFrameData=frame;self.count++;
-        if(next+h>self.totalRows)self.totalRows=next+h;
+        self.distance=next;
+        self.lastFrameData=frame;
+        self.count++;
         return YES;
     }
     // Normal downward scroll: extend the canvas at the bottom.
@@ -219,19 +233,6 @@ static NSInteger SSTopInsetRows(NSInteger h) {
     self.distance=next;self.lastFrameData=frame;self.count++;
     if(next+h>self.totalRows)self.totalRows=next+h;
     return YES;
-}
-
-- (BOOL)shouldAutoStop {
-    if(!self.hasMotion)return NO;
-    NSTimeInterval idle = self.idleTimeout > 0 ? self.idleTimeout : 2.3;
-    return CACurrentMediaTime()-self.lastMotion>idle || CACurrentMediaTime()-self.startTime>120.0;
-}
-
-- (void)resumeAfterPauseForDuration:(NSTimeInterval)duration {
-    if(!self.started) return;
-    CFTimeInterval paused=MAX(0.0,duration);
-    self.startTime+=paused; // paused wall time does not consume the 120-second active limit
-    self.lastMotion=CACurrentMediaTime();
 }
 
 - (UIImage *)previewImageWithMaxSize:(CGSize)maxSize {

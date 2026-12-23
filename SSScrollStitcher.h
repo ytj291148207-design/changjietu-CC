@@ -6,10 +6,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface SSScrollStitcher : NSObject
 @property (nonatomic, readonly) NSUInteger frameCount;
 @property (nonatomic, readonly) NSInteger contentDistance;
-@property (nonatomic) NSTimeInterval idleTimeout; // default 2.3 seconds
 - (BOOL)appendImage:(UIImage *)image;
-- (BOOL)shouldAutoStop;
-- (void)resumeAfterPauseForDuration:(NSTimeInterval)duration;
 - (nullable UIImage *)previewImageWithMaxSize:(CGSize)size; // downsampled immutable preview; does not finish stitching
 - (nullable UIImage *)finish;
 @end

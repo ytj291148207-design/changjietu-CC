@@ -49,23 +49,23 @@ static id gPCWModule = nil;
 static BOOL gPCWRecordingActive = NO;
 static BOOL gPCWSuppressSelection = NO;
 static BOOL gPCWSaving = NO;
-typedef NS_ENUM(NSInteger, PCWCaptureState) { PCWCaptureStateIdle=0, PCWCaptureStateStarting, PCWCaptureStateRecording, PCWCaptureStatePaused, PCWCaptureStateProcessing, PCWCaptureStateReview, PCWCaptureStateSaving };
+typedef NS_ENUM(NSInteger, PCWCaptureState) { PCWCaptureStateIdle=0, PCWCaptureStateStarting, PCWCaptureStateRecording, PCWCaptureStateProcessing, PCWCaptureStateReview, PCWCaptureStateSaving };
 static PCWCaptureState gPCWState=PCWCaptureStateIdle;
 static UIImage *gPCWPendingImage=nil;
 static BOOL gPCWHasPendingResult=NO;
-static CFTimeInterval gPCWPauseStarted=0;
 static NSUInteger gPCWLastPreviewFrame=0;
 static NSUInteger gPCWStartGeneration = 0;
+static NSInteger gPCWFrameTemplate = SSFrameTemplateNone;
+static NSString *gPCWFrameMockup=nil;
+static BOOL gPCWHasCapturedFrame=NO;
+static BOOL gPCWSaveWhenReady=NO;
 static int gPCWIconToken = -1;
 static NSTimer *gPCWStartTimer = nil;
 static NSTimer *gPCWCaptureTimer = nil;
 static SSScrollStitcher *gPCWAccumulator = nil;
 static dispatch_queue_t gPCWFrameQueue;
 static NSUInteger gPCWFrameCount = 0;
-static CFTimeInterval gPCWFirstTick = 0;
 static CFTimeInterval gPCWLastCaptureTime = 0;
-static NSTimeInterval gPCWIdleSeconds = 2.3;
-static NSInteger gPCWFrameTemplate = SSFrameTemplateNone;
 static BOOL gPCWCopyToPasteboard = NO;
 static UIWindow *gPCWHUDWindow = nil;
 static UIView *gPCWHUDPill = nil;
@@ -314,32 +314,16 @@ static UIImage *PCWLoadGlyph(void) {
     return PCWCreateGlyphCanvas(PCWCropTransparentGlyph(image));
 }
 
-#pragma mark - Interactive live stitched-preview monitor
+#pragma mark - Live stitched preview monitor
 
-static void PCWMonitorPauseToggle(void);
-static void PCWMonitorFinishTapped(void);
-static void PCWMonitorCancelTapped(void);
-static void PCWMonitorKeepTapped(void);
+static void PCWMonitorSaveTapped(void);
 static void PCWMonitorDeleteTapped(void);
 
 @interface PCWMonitorController : UIViewController
-@property(nonatomic,strong) UIView *panel;
 @property(nonatomic,strong) UIImageView *previewView;
-@property(nonatomic,strong) UILabel *titleLabel;
-@property(nonatomic,strong) UILabel *detailLabel;
-@property(nonatomic,strong) UIButton *pauseButton;
-@property(nonatomic,strong) UIButton *finishButton;
-@property(nonatomic,strong) UIButton *cancelButton;
-@property(nonatomic,strong) UIButton *keepButton;
+@property(nonatomic,strong) UIButton *saveButton;
 @property(nonatomic,strong) UIButton *deleteButton;
-@property(nonatomic) BOOL reviewMode;
-@property(nonatomic) BOOL canResume;
-@property(nonatomic) BOOL canKeep;
-@property(nonatomic) BOOL saving;
-@property(nonatomic) BOOL paused;
-@property(nonatomic) BOOL moved;
-@property(nonatomic) CGPoint storedCenter;
-- (void)updatePreview:(UIImage *)preview frames:(NSUInteger)frames review:(BOOL)review canResume:(BOOL)canResume canKeep:(BOOL)canKeep saving:(BOOL)saving paused:(BOOL)paused message:(NSString *)message;
+- (void)updatePreview:(UIImage *)preview busy:(BOOL)busy canSave:(BOOL)canSave retry:(BOOL)retry saving:(BOOL)saving;
 @end
 
 @interface PCWMonitorWindow : UIWindow
@@ -350,26 +334,16 @@ static void PCWMonitorDeleteTapped(void);
     UIView *hit=[super hitTest:point withEvent:event];
     PCWMonitorController *controller=(PCWMonitorController *)self.rootViewController;
     if(!hit||![controller isKindOfClass:PCWMonitorController.class])return nil;
-    if([hit isDescendantOfView:controller.titleLabel] || [hit isDescendantOfView:controller.pauseButton] ||
-       [hit isDescendantOfView:controller.finishButton] || [hit isDescendantOfView:controller.cancelButton] ||
-       [hit isDescendantOfView:controller.keepButton] || [hit isDescendantOfView:controller.deleteButton]) return hit;
-    return nil;
+    if([hit isDescendantOfView:controller.saveButton] || [hit isDescendantOfView:controller.deleteButton]) return hit;
+    return nil; // Preview itself never intercepts page scrolling.
 }
 @end
 
 static PCWMonitorController *gPCWMonitorController=nil;
 static PCWMonitorWindow *gPCWMonitorWindow=nil;
-static BOOL gPCWSnapshotMaskAvailable=NO;
-
 static void PCWSetSnapshotExcluded(UIView *view) {
     if(!view)return;
-    @try {
-        SEL selector=NSSelectorFromString(@"disableUpdateMask");
-        if(view.layer && [view.layer respondsToSelector:selector]) {
-            [view.layer setValue:@(1<<1) forKey:@"disableUpdateMask"];
-            gPCWSnapshotMaskAvailable=YES;
-        }
-    } @catch(__unused NSException *e) {}
+    @try { [view.layer setValue:@(1<<1) forKey:@"disableUpdateMask"]; } @catch(__unused NSException *e) {}
     for(UIView *child in view.subviews) PCWSetSnapshotExcluded(child);
 }
 
@@ -377,114 +351,55 @@ static void PCWSetSnapshotExcluded(UIView *view) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor=UIColor.clearColor;
-    self.panel=[UIView new];
-    self.panel.backgroundColor=[UIColor colorWithWhite:0.04 alpha:0.88];
-    self.panel.layer.cornerRadius=14.0;
-    self.panel.layer.borderWidth=0.7;
-    self.panel.layer.borderColor=[UIColor colorWithWhite:1 alpha:0.2].CGColor;
-    self.panel.layer.shadowColor=UIColor.blackColor.CGColor;
-    self.panel.layer.shadowOpacity=0.3;
-    self.panel.layer.shadowRadius=8;
-    self.panel.layer.shadowOffset=CGSizeMake(0,3);
-    [self.view addSubview:self.panel];
-    self.titleLabel=[UILabel new];
-    self.titleLabel.font=[UIFont systemFontOfSize:10 weight:UIFontWeightSemibold];
-    self.titleLabel.textColor=UIColor.whiteColor;
-    self.titleLabel.textAlignment=NSTextAlignmentCenter;
-    self.titleLabel.adjustsFontSizeToFitWidth=YES;
-    self.titleLabel.minimumScaleFactor=0.7;
-    self.titleLabel.userInteractionEnabled=YES;
-    [self.panel addSubview:self.titleLabel];
-    UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(panelPanned:)];
-    pan.cancelsTouchesInView=NO;
-    [self.titleLabel addGestureRecognizer:pan];
-
     self.previewView=[UIImageView new];
     self.previewView.contentMode=UIViewContentModeScaleAspectFit;
-    self.previewView.backgroundColor=[UIColor colorWithWhite:0 alpha:0.6];
-    self.previewView.layer.cornerRadius=8;
-    self.previewView.clipsToBounds=YES;
-    [self.panel addSubview:self.previewView];
-
-    self.detailLabel=[UILabel new];
-    self.detailLabel.font=[UIFont monospacedDigitSystemFontOfSize:9 weight:UIFontWeightMedium];
-    self.detailLabel.textColor=[UIColor colorWithWhite:1 alpha:0.76];
-    self.detailLabel.textAlignment=NSTextAlignmentCenter;
-    self.detailLabel.adjustsFontSizeToFitWidth=YES;
-    self.detailLabel.minimumScaleFactor=0.7;
-    [self.panel addSubview:self.detailLabel];
-
-    self.pauseButton=[self button:@"暂停" selector:@selector(pauseTapped) tint:UIColor.whiteColor];
-    self.finishButton=[self button:@"完成" selector:@selector(finishTapped) tint:UIColor.systemGreenColor];
-    self.cancelButton=[self button:@"取消" selector:@selector(cancelTapped) tint:UIColor.systemRedColor];
-    self.keepButton=[self button:@"保留" selector:@selector(keepTapped) tint:UIColor.systemGreenColor];
-    self.deleteButton=[self button:@"删除" selector:@selector(deleteTapped) tint:UIColor.systemRedColor];
-    for(UIButton *button in @[self.pauseButton,self.finishButton,self.cancelButton,self.keepButton,self.deleteButton]) [self.panel addSubview:button];
-    [self setReview:NO canResume:NO canKeep:NO saving:NO paused:NO preview:nil frames:0 message:@"向上滑动页面开始截取"];
+    self.previewView.backgroundColor=UIColor.clearColor;
+    self.previewView.opaque=NO;
+    self.previewView.clipsToBounds=NO;
+    [self.view addSubview:self.previewView];
+    self.saveButton=[self button:@"保留" tint:UIColor.systemGreenColor action:@selector(saveTapped)];
+    self.deleteButton=[self button:@"删除" tint:UIColor.systemRedColor action:@selector(deleteTapped)];
+    [self.view addSubview:self.saveButton];
+    [self.view addSubview:self.deleteButton];
 }
-- (UIButton *)button:(NSString *)title selector:(SEL)selector tint:(UIColor *)tint {
+- (UIButton *)button:(NSString *)title tint:(UIColor *)tint action:(SEL)action {
     UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];
     [button setTitle:title forState:UIControlStateNormal];
-    [button setTitleColor:tint forState:UIControlStateNormal];
-    button.titleLabel.font=[UIFont systemFontOfSize:10.5 weight:UIFontWeightSemibold];
-    button.backgroundColor=[tint colorWithAlphaComponent:0.15];
-    button.layer.cornerRadius=7;
-    button.layer.borderWidth=0.5;
-    button.layer.borderColor=[tint colorWithAlphaComponent:0.42].CGColor;
-    [button addTarget:self action:selector forControlEvents:UIControlEventTouchUpInside];
+    [button setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    button.titleLabel.font=[UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
+    button.backgroundColor=[tint colorWithAlphaComponent:0.86];
+    button.layer.cornerRadius=10.0;
+    button.layer.shadowColor=UIColor.blackColor.CGColor;
+    button.layer.shadowOpacity=0.2;
+    button.layer.shadowRadius=4.0;
+    button.layer.shadowOffset=CGSizeMake(0,2);
+    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     return button;
 }
-- (void)setReview:(BOOL)review canResume:(BOOL)canResume canKeep:(BOOL)canKeep saving:(BOOL)saving paused:(BOOL)paused preview:(UIImage *)preview frames:(NSUInteger)frames message:(NSString *)message {
-    self.reviewMode=review; self.canResume=canResume; self.canKeep=canKeep; self.saving=saving; self.paused=paused;
-    if(preview)self.previewView.image=preview;
-    self.titleLabel.text=saving?@"长截图 · 保存中":(review?@"长截图 · 已完成":(paused?@"长截图 · 已暂停":(frames?@"长截图 · 滚动中":@"长截图 · 等待滚动")));
-    self.detailLabel.text=frames ? [NSString stringWithFormat:@"%lu 帧 · %@",(unsigned long)frames,(message.length?message:@"已拼接")] : (message ?: @"");
-    NSString *pauseTitle=paused?@"继续":@"暂停";
-    [self.pauseButton setTitle:pauseTitle forState:UIControlStateNormal];
-    self.pauseButton.hidden=review||saving;
-    self.finishButton.hidden=review||saving;
-    self.cancelButton.hidden=review||saving;
-    self.keepButton.hidden=!review||!canKeep||saving;
-    self.deleteButton.hidden=!review||saving;
-    self.pauseButton.enabled=!saving; self.finishButton.enabled=!saving; self.cancelButton.enabled=!saving;
-    self.keepButton.enabled=canKeep&&!saving; self.deleteButton.enabled=!saving;
-    self.detailLabel.accessibilityLabel=message ?: @"";
-    [self.view setNeedsLayout];
-}
-- (void)updatePreview:(UIImage *)preview frames:(NSUInteger)frames review:(BOOL)review canResume:(BOOL)canResume canKeep:(BOOL)canKeep saving:(BOOL)saving paused:(BOOL)paused message:(NSString *)message {
-    if(![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(),^{[self updatePreview:preview frames:frames review:review canResume:canResume canKeep:canKeep saving:saving paused:paused message:message];}); return; }
-    [self setReview:review canResume:canResume canKeep:canKeep saving:saving paused:paused preview:preview frames:frames message:message];
+- (void)updatePreview:(UIImage *)preview busy:(BOOL)busy canSave:(BOOL)canSave retry:(BOOL)retry saving:(BOOL)saving {
+    if(![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(),^{[self updatePreview:preview busy:busy canSave:canSave retry:retry saving:saving];}); return; }
+    if(preview) [UIView performWithoutAnimation:^{ self.previewView.image=preview; }];
+    [self.saveButton setTitle:busy?@"整理中…":(saving?@"保存中…":(retry?@"重试":@"保存")) forState:UIControlStateNormal];
+    self.saveButton.enabled=canSave&&!busy&&!saving;
+    self.deleteButton.enabled=!saving;
+    self.saveButton.alpha=self.saveButton.enabled?1.0:0.48;
+    self.deleteButton.alpha=self.deleteButton.enabled?1.0:0.48;
 }
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
-    CGFloat w=108,h=232,previewH=148;
-    UIEdgeInsets safe=self.view.safeAreaInsets;
-    CGPoint center;
-    if(self.moved)center=self.storedCenter;
-    else center=CGPointMake(12+w/2,CGRectGetHeight(self.view.bounds)-safe.bottom-12-h/2);
-    center.x=MAX(w/2+2,MIN(CGRectGetWidth(self.view.bounds)-w/2-2,center.x));
-    center.y=MAX(safe.top+h/2+2,MIN(CGRectGetHeight(self.view.bounds)-safe.bottom-h/2-2,center.y));
-    self.storedCenter=center;
-    self.panel.bounds=CGRectMake(0,0,w,h); self.panel.center=center;
-    self.titleLabel.frame=CGRectMake(6,5,w-12,15);
-    self.previewView.frame=CGRectMake(10,23,w-20,previewH);
-    self.detailLabel.frame=CGRectMake(5,174,w-10,14);
-    CGFloat y=194,gap=3,bw=(w-12-gap*2)/3;
-    self.pauseButton.frame=CGRectMake(6,y,bw,27);
-    self.finishButton.frame=CGRectMake(6+bw+gap,y,bw,27);
-    self.cancelButton.frame=CGRectMake(6+2*(bw+gap),y,bw,27);
-    self.keepButton.frame=CGRectMake(6+bw+gap,y,bw,27);
-    self.deleteButton.frame=CGRectMake(6+2*(bw+gap),y,bw,27);
+    CGRect bounds=self.view.bounds; UIEdgeInsets safe=self.view.safeAreaInsets;
+    CGFloat previewW=238.0, previewH=500.0, buttonH=42.0, gapY=8.0, bottom=10.0, side=10.0, buttonGap=8.0;
+    CGFloat totalH=previewH+gapY+buttonH;
+    CGFloat x=side;
+    CGFloat y=CGRectGetHeight(bounds)-safe.bottom-bottom-totalH;
+    y=MAX(safe.top+6.0,y);
+    self.previewView.frame=CGRectMake(x,y,previewW,previewH);
+    CGFloat buttonW=(previewW-buttonGap)/2.0;
+    CGFloat by=y+previewH+gapY;
+    self.saveButton.frame=CGRectMake(x,by,buttonW,buttonH);
+    self.deleteButton.frame=CGRectMake(x+buttonW+buttonGap,by,buttonW,buttonH);
 }
-- (void)panelPanned:(UIPanGestureRecognizer *)pan {
-    CGPoint delta=[pan translationInView:self.view]; [pan setTranslation:CGPointZero inView:self.view];
-    self.moved=YES; self.storedCenter=CGPointMake(self.panel.center.x+delta.x,self.panel.center.y+delta.y);
-    [self.view setNeedsLayout]; [self.view layoutIfNeeded];
-}
-- (void)pauseTapped { PCWMonitorPauseToggle(); }
-- (void)finishTapped { PCWMonitorFinishTapped(); }
-- (void)cancelTapped { PCWMonitorCancelTapped(); }
-- (void)keepTapped { PCWMonitorKeepTapped(); }
+- (void)saveTapped { PCWMonitorSaveTapped(); }
 - (void)deleteTapped { PCWMonitorDeleteTapped(); }
 @end
 
@@ -515,193 +430,142 @@ static void PCWMonitorHide(void) {
     PCWMonitorWindow *window=gPCWMonitorWindow; gPCWMonitorWindow=nil; gPCWMonitorController=nil;
     if(window){window.hidden=YES;window.rootViewController=nil;}
 }
-static void PCWMonitorUpdate(UIImage *preview, NSUInteger frames, BOOL review, BOOL canResume, BOOL canKeep, BOOL saving, BOOL paused, NSString *message) {
-    if(![NSThread isMainThread]){dispatch_async(dispatch_get_main_queue(),^{PCWMonitorUpdate(preview,frames,review,canResume,canKeep,saving,paused,message);});return;}
+static void PCWMonitorUpdate(UIImage *preview, BOOL busy, BOOL canSave, BOOL retry, BOOL saving) {
+    if(![NSThread isMainThread]){dispatch_async(dispatch_get_main_queue(),^{PCWMonitorUpdate(preview,busy,canSave,retry,saving);});return;}
     if(!gPCWMonitorWindow)PCWMonitorShow();
-    [gPCWMonitorController updatePreview:preview frames:frames review:review canResume:canResume canKeep:canKeep saving:saving paused:paused message:message];
+    [gPCWMonitorController updatePreview:preview busy:busy canSave:canSave retry:retry saving:saving];
 }
-
 
 #pragma mark - SpringBoard full-screen capture
 
-static void PCWVibrate(void) {
-    AudioServicesPlaySystemSound(4095);
-}
-
+static void PCWVibrate(void) { AudioServicesPlaySystemSound(4095); }
 static void PCWTick(void);
 static void PCWFinishCapture(void);
 static void PCWStartCapture(void);
 static void PCWBeginSavePendingImage(void);
+static void PCWPhotoSaveCompleted(UIImage *image,NSError *error,BOOL saved);
 
 static void PCWSetSelectedProgrammatically(BOOL selected) {
-    if (!gPCWModule) return;
-    if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ^{ PCWSetSelectedProgrammatically(selected); }); return; }
-    gPCWSuppressSelection = YES;
-    if (!selected && [gPCWModule respondsToSelector:@selector(forceInactive)]) ((void (*)(id,SEL))objc_msgSend)(gPCWModule, @selector(forceInactive));
-    else ((void (*)(id,SEL,BOOL))objc_msgSend)(gPCWModule, @selector(setSelected:), selected);
-    gPCWSuppressSelection = NO;
+    if(!gPCWModule)return;
+    if(![NSThread isMainThread]){dispatch_async(dispatch_get_main_queue(),^{PCWSetSelectedProgrammatically(selected);});return;}
+    gPCWSuppressSelection=YES;
+    if(!selected && [gPCWModule respondsToSelector:@selector(forceInactive)]) ((void(*)(id,SEL))objc_msgSend)(gPCWModule,@selector(forceInactive));
+    else ((void(*)(id,SEL,BOOL))objc_msgSend)(gPCWModule,@selector(setSelected:),selected);
+    gPCWSuppressSelection=NO;
 }
 
-static void PCWMonitorPauseToggle(void) {
-    if(![NSThread isMainThread]){dispatch_async(dispatch_get_main_queue(),^{PCWMonitorPauseToggle();});return;}
-    if(gPCWState==PCWCaptureStateRecording) {
-        gPCWState=PCWCaptureStatePaused; gPCWPauseStarted=CACurrentMediaTime();
-        gPCWRecordingActive=NO; // queued captures are rejected too
-        [gPCWCaptureTimer invalidate]; gPCWCaptureTimer=nil;
-        PCWMonitorUpdate(nil,gPCWFrameCount,NO,NO,NO,NO,YES,@"已暂停；再次点击继续");
-    } else if(gPCWState==PCWCaptureStatePaused) {
-        CFTimeInterval duration=gPCWPauseStarted>0?CACurrentMediaTime()-gPCWPauseStarted:0;
-        gPCWFirstTick+=duration; // paused wall time does not consume the session timeout
-        gPCWLastCaptureTime=0;
-        gPCWPauseStarted=0;
-        dispatch_async(gPCWFrameQueue,^{
-            if(gPCWAccumulator)[gPCWAccumulator resumeAfterPauseForDuration:duration];
-            dispatch_async(dispatch_get_main_queue(),^{
-                if(gPCWState!=PCWCaptureStatePaused)return;
-                gPCWState=PCWCaptureStateRecording;
-                gPCWRecordingActive=YES;
-                gPCWLastCaptureTime=0;
-                gPCWCaptureTimer=[NSTimer timerWithTimeInterval:0.18 repeats:YES block:^(__unused NSTimer *timer){PCWTick();}];
-                [[NSRunLoop mainRunLoop] addTimer:gPCWCaptureTimer forMode:NSRunLoopCommonModes];
-                PCWMonitorUpdate(nil,gPCWFrameCount,NO,NO,NO,NO,NO,@"滑动页面继续截取；停止后自动完成");
-            });
-        });
-    }
+static UIImage *PCWDownsamplePreview(UIImage *image,CGSize maximum) {
+    if(!image.CGImage)return image;
+    size_t w=CGImageGetWidth(image.CGImage),h=CGImageGetHeight(image.CGImage);
+    if(!w||!h)return image;
+    CGFloat scale=MIN(1.0,MIN(maximum.width/(CGFloat)w,maximum.height/(CGFloat)h));
+    if(scale>=0.999)return image;
+    CGSize size=CGSizeMake(MAX(1.0,floor((CGFloat)w*scale)),MAX(1.0,floor((CGFloat)h*scale)));
+    UIGraphicsImageRendererFormat *format=[UIGraphicsImageRendererFormat defaultFormat];
+    format.scale=1;format.opaque=NO;
+    return [[[UIGraphicsImageRenderer alloc]initWithSize:size format:format] imageWithActions:^(UIGraphicsImageRendererContext *context){
+        CGContextSetInterpolationQuality(context.CGContext,kCGInterpolationHigh);
+        [image drawInRect:CGRectMake(0,0,size.width,size.height)];
+    }];
 }
-static void PCWMonitorFinishTapped(void) {
-    if(![NSThread isMainThread]){dispatch_async(dispatch_get_main_queue(),^{PCWMonitorFinishTapped();});return;}
-    if(gPCWState==PCWCaptureStateRecording || gPCWState==PCWCaptureStatePaused) PCWFinishCapture();
-}
-static void PCWMonitorCancelTapped(void) {
-    if(![NSThread isMainThread]){dispatch_async(dispatch_get_main_queue(),^{PCWMonitorCancelTapped();});return;}
-    if(gPCWState==PCWCaptureStateRecording || gPCWState==PCWCaptureStatePaused || gPCWState==PCWCaptureStateStarting) {
-        ++gPCWStartGeneration;
-        [gPCWStartTimer invalidate];gPCWStartTimer=nil;[gPCWCaptureTimer invalidate];gPCWCaptureTimer=nil;
-        gPCWRecordingActive=NO;gPCWSaving=NO;gPCWState=PCWCaptureStateIdle;
-        if(!gPCWFrameQueue)gPCWFrameQueue=dispatch_queue_create("com.minis.scrollshot.capture",DISPATCH_QUEUE_SERIAL);
-        SSScrollStitcher *discarded=gPCWAccumulator;
-        dispatch_async(gPCWFrameQueue,^{if(gPCWAccumulator==discarded)gPCWAccumulator=nil;});
-        gPCWPendingImage=nil;gPCWHasPendingResult=NO;
-        PCWHUDHide();PCWMonitorHide();PCWSetSelectedProgrammatically(NO);
-        NSLog(@"[ScrollshotCC] capture cancelled by user");
-    }
-}
-static void PCWMonitorKeepTapped(void) {
-    if(![NSThread isMainThread]){dispatch_async(dispatch_get_main_queue(),^{PCWMonitorKeepTapped();});return;}
-    PCWBeginSavePendingImage();
-}
+
 static void PCWMonitorDeleteTapped(void) {
     if(![NSThread isMainThread]){dispatch_async(dispatch_get_main_queue(),^{PCWMonitorDeleteTapped();});return;}
-    if(gPCWState!=PCWCaptureStateReview || gPCWSaving)return;
-    gPCWPendingImage=nil;gPCWHasPendingResult=NO;gPCWState=PCWCaptureStateIdle;gPCWAccumulator=nil;
-    PCWMonitorHide();PCWSetSelectedProgrammatically(NO);PCWHUDShow(@"已删除长截图",1.4);
-}
-
-static void PCWSaveAndFinish(UIImage *image, NSError *error, BOOL saved);
-
-static void PCWFinishCapture(void) {
-    if (!gPCWRecordingActive && !gPCWCaptureTimer && !gPCWAccumulator) return;
-    if (gPCWState==PCWCaptureStateProcessing || gPCWState==PCWCaptureStateSaving) return;
-    gPCWState=PCWCaptureStateProcessing;
-    gPCWRecordingActive=NO;
-    [gPCWStartTimer invalidate]; gPCWStartTimer=nil;
-    [gPCWCaptureTimer invalidate]; gPCWCaptureTimer=nil;
-    NSUInteger generation=gPCWStartGeneration;
-    PCWVibrate();
-    PCWHUDShow(@"长截图正在整理",0.0);
-    PCWMonitorUpdate(nil,gPCWFrameCount,NO,NO,NO,YES,NO,@"正在整理长截图…");
+    if(gPCWState==PCWCaptureStateIdle || gPCWState==PCWCaptureStateSaving)return;
+    ++gPCWStartGeneration;
+    [gPCWStartTimer invalidate];gPCWStartTimer=nil;
+    [gPCWCaptureTimer invalidate];gPCWCaptureTimer=nil;
+    gPCWRecordingActive=NO;gPCWSaving=NO;gPCWState=PCWCaptureStateIdle;
+    SSScrollStitcher *discarded=gPCWAccumulator;
     if(!gPCWFrameQueue)gPCWFrameQueue=dispatch_queue_create("com.minis.scrollshot.capture",DISPATCH_QUEUE_SERIAL);
-    dispatch_async(gPCWFrameQueue,^{
-        UIImage *preview=nil;
-        UIImage *image=nil;
-        if(gPCWAccumulator && gPCWFrameCount>=2) {
-            // finish is intentionally deferred until the review choice; first publish a small immutable preview.
-            preview=[gPCWAccumulator previewImageWithMaxSize:CGSizeMake(300,520)];
-            image=[gPCWAccumulator finish];
-        }
-        if(image) {
-            NSString *mockup=PCWConfigString(@"frameMockup",@"");
-            if(mockup.length) image=SSApplyMockupFrame(image,mockup);
-            else if(gPCWFrameTemplate!=SSFrameTemplateNone) image=SSApplyFrameTemplate(image,gPCWFrameTemplate);
-        }
-        dispatch_async(dispatch_get_main_queue(),^{
-            if(generation!=gPCWStartGeneration)return;
-            if(!image) {
-                NSLog(@"[ScrollshotCC] finish produced no image frames=%lu",(unsigned long)gPCWFrameCount);
-                gPCWAccumulator=nil; gPCWPendingImage=nil; gPCWHasPendingResult=NO; gPCWSaving=NO; gPCWState=PCWCaptureStateIdle;
-                PCWMonitorHide(); PCWSetSelectedProgrammatically(NO);
-                PCWHUDShow(@"未拼出长图，请慢一点滑动",2.0);
-                return;
-            }
-            PCWHUDHide();
-            gPCWPendingImage=image; gPCWHasPendingResult=YES; gPCWSaving=NO; gPCWState=PCWCaptureStateReview;
-            gPCWAccumulator=nil;
-            PCWMonitorUpdate(preview,gPCWFrameCount,YES,NO,YES,NO,NO,@"长截图已完成");
-            PCWSetSelectedProgrammatically(YES);
-        });
-    });
+    dispatch_async(gPCWFrameQueue,^{if(gPCWAccumulator==discarded)gPCWAccumulator=nil;});
+    gPCWPendingImage=nil;gPCWHasPendingResult=NO;gPCWHasCapturedFrame=NO;gPCWSaveWhenReady=NO;
+    PCWHUDHide();PCWMonitorHide();PCWSetSelectedProgrammatically(NO);
+    NSLog(@"[ScrollshotCC] long screenshot deleted; no Photos or pasteboard write");
 }
 
-static void PCWSaveAndFinish(UIImage *image, NSError *error, BOOL saved) {
+static void PCWMonitorSaveTapped(void) {
+    if(![NSThread isMainThread]){dispatch_async(dispatch_get_main_queue(),^{PCWMonitorSaveTapped();});return;}
+    if(gPCWState==PCWCaptureStateRecording && gPCWHasCapturedFrame) { gPCWSaveWhenReady=YES; PCWFinishCapture(); return; }
+    if(gPCWState==PCWCaptureStateReview && gPCWHasPendingResult) PCWBeginSavePendingImage();
+}
+
+static void PCWPhotoSaveCompleted(UIImage *image,NSError *error,BOOL saved) {
+    if(![NSThread isMainThread]){dispatch_async(dispatch_get_main_queue(),^{PCWPhotoSaveCompleted(image,error,saved);});return;}
     if(!saved) {
         NSLog(@"[ScrollshotCC] Photos save failed: %@",error);
-        gPCWSaving=NO; gPCWState=PCWCaptureStateReview;
-        PCWMonitorUpdate(nil,gPCWFrameCount,YES,NO,gPCWHasPendingResult,NO,NO,@"保存失败，请重试或删除");
-        PCWHUDShow(@"保存失败，可重试或删除",2.0);
-        PCWSetSelectedProgrammatically(YES);
+        gPCWSaving=NO;gPCWState=PCWCaptureStateReview;
+        PCWMonitorUpdate(nil,NO,YES,YES,NO);
+        PCWHUDShow(@"保存失败；可重试或删除",2.0);
         return;
     }
     if(image && gPCWCopyToPasteboard) {
         UIPasteboard.generalPasteboard.image=image;
-        NSLog(@"[ScrollshotCC] copied to general pasteboard");
+        NSLog(@"[ScrollshotCC] copied to general pasteboard after successful save");
     }
-    gPCWSaving=NO; gPCWState=PCWCaptureStateIdle; gPCWHasPendingResult=NO;
-    gPCWPendingImage=nil; gPCWAccumulator=nil;
-    PCWMonitorHide(); PCWSetSelectedProgrammatically(NO);
+    gPCWSaving=NO;gPCWState=PCWCaptureStateIdle;gPCWHasPendingResult=NO;gPCWHasCapturedFrame=NO;
+    gPCWPendingImage=nil;gPCWAccumulator=nil;
+    PCWMonitorHide();PCWSetSelectedProgrammatically(NO);
     PCWHUDShow(@"已保存到照片",2.0);
 }
 
 static void PCWBeginSavePendingImage(void) {
-    if(gPCWState!=PCWCaptureStateReview || !gPCWHasPendingResult || !gPCWPendingImage || gPCWSaving)return;
-    gPCWSaving=YES; gPCWState=PCWCaptureStateSaving;
+    if(!gPCWHasPendingResult || !gPCWPendingImage || gPCWSaving)return;
+    gPCWSaving=YES;gPCWState=PCWCaptureStateSaving;
     UIImage *image=gPCWPendingImage;
-    PCWMonitorUpdate(nil,gPCWFrameCount,YES,NO,NO,YES,NO,@"正在保存");
-    [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelAddOnly handler:^(PHAuthorizationStatus status) {
+    PCWMonitorUpdate(nil,YES,NO,NO,YES);
+    [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelAddOnly handler:^(PHAuthorizationStatus status){
         if(status!=PHAuthorizationStatusAuthorized && status!=PHAuthorizationStatusLimited) {
-            dispatch_async(dispatch_get_main_queue(),^{
-                NSError *e=[NSError errorWithDomain:@"ScrollshotCC" code:(NSInteger)status userInfo:@{NSLocalizedDescriptionKey:@"照片图库没有添加权限"}];
-                PCWSaveAndFinish(image,e,NO);
-            }); return;
+            NSError *error=[NSError errorWithDomain:@"ScrollshotCC" code:(NSInteger)status userInfo:@{NSLocalizedDescriptionKey:@"照片图库没有添加权限"}];
+            PCWPhotoSaveCompleted(image,error,NO);return;
         }
         NSData *png=UIImagePNGRepresentation(image);
         if(!png) {
-            dispatch_async(dispatch_get_main_queue(),^{
-                NSError *e=[NSError errorWithDomain:@"ScrollshotCC" code:1 userInfo:@{NSLocalizedDescriptionKey:@"PNG 编码失败"}];
-                PCWSaveAndFinish(image,e,NO);
-            }); return;
+            NSError *error=[NSError errorWithDomain:@"ScrollshotCC" code:1 userInfo:@{NSLocalizedDescriptionKey:@"PNG 编码失败"}];
+            PCWPhotoSaveCompleted(image,error,NO);return;
         }
         [[PHPhotoLibrary sharedPhotoLibrary] performChanges:^{
             PHAssetCreationRequest *request=[PHAssetCreationRequest creationRequestForAsset];
             [request addResourceWithType:PHAssetResourceTypePhoto data:png options:nil];
-        } completionHandler:^(BOOL success,NSError *saveError){
-            dispatch_async(dispatch_get_main_queue(),^{ PCWSaveAndFinish(image,saveError,success); });
-        }];
+        } completionHandler:^(BOOL success,NSError *error){ PCWPhotoSaveCompleted(image,error,success); }];
     }];
 }
 
+static void PCWFinishCapture(void) {
+    if(gPCWState!=PCWCaptureStateRecording || !gPCWHasCapturedFrame)return;
+    gPCWState=PCWCaptureStateProcessing;gPCWRecordingActive=NO;
+    [gPCWCaptureTimer invalidate];gPCWCaptureTimer=nil;
+    NSUInteger generation=gPCWStartGeneration;
+    PCWMonitorUpdate(nil,YES,NO,NO,NO);
+    if(!gPCWFrameQueue)gPCWFrameQueue=dispatch_queue_create("com.minis.scrollshot.capture",DISPATCH_QUEUE_SERIAL);
+    dispatch_async(gPCWFrameQueue,^{
+        UIImage *output=(gPCWAccumulator && gPCWFrameCount>0)?[gPCWAccumulator finish]:nil;
+        if(output) {
+            if(gPCWFrameMockup.length) output=SSApplyMockupFrame(output,gPCWFrameMockup) ?: output;
+            else if(gPCWFrameTemplate!=SSFrameTemplateNone) output=SSApplyFrameTemplate(output,gPCWFrameTemplate) ?: output;
+        }
+        UIImage *preview=PCWDownsamplePreview(output,CGSizeMake(700,1450));
+        dispatch_async(dispatch_get_main_queue(),^{
+            if(generation!=gPCWStartGeneration || gPCWState!=PCWCaptureStateProcessing)return;
+            if(!output) {
+                gPCWState=PCWCaptureStateReview;gPCWSaving=NO;
+                PCWMonitorUpdate(nil,NO,NO,NO,NO);
+                PCWHUDShow(@"没生成长图，请继续滑动或删除",2.0);
+                return;
+            }
+            gPCWPendingImage=output;gPCWHasPendingResult=YES;gPCWSaving=NO;gPCWState=PCWCaptureStateReview;
+            PCWMonitorUpdate(preview,NO,YES,NO,NO);
+            BOOL saveNow=gPCWSaveWhenReady;
+            gPCWSaveWhenReady=NO;
+            if(saveNow) PCWBeginSavePendingImage();
+        });
+    });
+}
+
 static UIImage *PCWCreateScreenImageExcludingMonitor(void) {
-    PCWMonitorWindow *window=gPCWMonitorWindow;
-    if(!window || window.hidden) return _UICreateScreenUIImage();
-    if(NSProcessInfo.processInfo.operatingSystemVersion.majorVersion>=18) return _UICreateScreenUIImage();
-    // On iOS 15–17 the snapshot mask may not be honored by UICreateScreenUIImage.
-    // Hide around this synchronous sample so the panel cannot be stitched into the page.
-    BOOL wasHidden=window.hidden;
-    window.hidden=YES;
-    [CATransaction flush];
-    UIImage *image=nil;
-    @try { image=_UICreateScreenUIImage(); } @catch(__unused NSException *e) {}
-    @finally { window.hidden=wasHidden; [CATransaction flush]; }
-    return image;
+    // Never hide/show the monitor for each sample. The monitor layers are marked
+    // with the snapshot-exclusion bit; this avoids the visible flash reported in 1.1.2.
+    return _UICreateScreenUIImage();
 }
 
 static BOOL PCWControlCenterVisible(void) {
@@ -729,7 +593,7 @@ static void PCWTick(void) {
     UIImage *image = PCWCreateScreenImageExcludingMonitor();
     if (!image) {
         NSLog(@"[ScrollshotCC] _UICreateScreenUIImage returned nil");
-        if (gPCWFirstTick > 0 && now - gPCWFirstTick > 3.0) PCWFinishCapture();
+        // Keep the session active; user decides when to save or delete.
         return;
     }
     NSUInteger generation = gPCWStartGeneration;
@@ -738,27 +602,26 @@ static void PCWTick(void) {
         if ((!gPCWRecordingActive && !mayDrainFinalFrames) || generation != gPCWStartGeneration || !gPCWAccumulator) return;
         BOOL accepted = [gPCWAccumulator appendImage:image];
         gPCWFrameCount = gPCWAccumulator.frameCount;
+        if(accepted)gPCWHasCapturedFrame=YES;
         UIImage *preview=nil;
         if(accepted && (gPCWFrameCount==1 || gPCWFrameCount>=gPCWLastPreviewFrame+2)) {
-            preview=[gPCWAccumulator previewImageWithMaxSize:CGSizeMake(300,520)];
-            if(preview)gPCWLastPreviewFrame=gPCWFrameCount;
+            preview=[gPCWAccumulator previewImageWithMaxSize:CGSizeMake(700,1450)];
+            if(preview) {
+                if(gPCWFrameMockup.length) preview=SSApplyMockupFrame(preview,gPCWFrameMockup) ?: preview;
+                else if(gPCWFrameTemplate!=SSFrameTemplateNone) preview=SSApplyFrameTemplate(preview,gPCWFrameTemplate) ?: preview;
+                preview=PCWDownsamplePreview(preview,CGSizeMake(700,1450));
+                gPCWLastPreviewFrame=gPCWFrameCount;
+            }
         }
         if(preview) {
             NSUInteger frames=gPCWFrameCount;
             dispatch_async(dispatch_get_main_queue(),^{
                 if(generation==gPCWStartGeneration && gPCWState==PCWCaptureStateRecording)
-                    PCWMonitorUpdate(preview,frames,NO,NO,NO,NO,NO,@"滑动页面截取；停止后自动完成");
+                    PCWMonitorUpdate(preview,NO,YES,NO,NO);
             });
         }
-        if (gPCWState==PCWCaptureStateRecording && gPCWAccumulator.shouldAutoStop && gPCWFrameCount >= 2) {
-            NSLog(@"[ScrollshotCC] source algorithm idle stop after %lu frames", (unsigned long)gPCWFrameCount);
-            dispatch_async(dispatch_get_main_queue(), ^{ if(generation==gPCWStartGeneration && gPCWState==PCWCaptureStateRecording) PCWFinishCapture(); });
-            return;
-        }
-        if (gPCWFrameCount >= 60) dispatch_async(dispatch_get_main_queue(), ^{ if(generation==gPCWStartGeneration && gPCWState==PCWCaptureStateRecording) PCWFinishCapture(); });
         if (!accepted && gPCWFrameCount==0) NSLog(@"[ScrollshotCC] waiting for scroll overlap");
     });
-    if (now - gPCWFirstTick > 120.0 && gPCWState==PCWCaptureStateRecording) PCWFinishCapture();
 }
 
 static void PCWStartCapture(void) {
@@ -767,26 +630,25 @@ static void PCWStartCapture(void) {
     gPCWState=PCWCaptureStateRecording;
     gPCWRecordingActive = YES;
     gPCWFrameCount = 0;
+    gPCWHasCapturedFrame=NO;
     gPCWLastPreviewFrame=0;
-    gPCWPauseStarted=0;
-    gPCWFirstTick = CACurrentMediaTime();
     gPCWLastCaptureTime = 0;
-    gPCWIdleSeconds = fmax(1.0, fmin(5.0, PCWConfigDouble(@"idleSeconds", 2.3)));
     gPCWFrameTemplate = PCWConfigInteger(@"frameTemplate", SSFrameTemplateNone);
     if (gPCWFrameTemplate < 0 || gPCWFrameTemplate >= SSFrameTemplateCount) gPCWFrameTemplate = SSFrameTemplateNone;
+    gPCWFrameMockup=PCWConfigString(@"frameMockup", @"");
     gPCWCopyToPasteboard = PCWConfigInteger(@"copyToPasteboard", 1) != 0;
+    gPCWHasCapturedFrame=NO;
     if (!gPCWFrameQueue) gPCWFrameQueue = dispatch_queue_create("com.minis.scrollshot.capture", DISPATCH_QUEUE_SERIAL);
     gPCWAccumulator = [SSScrollStitcher new];
-    gPCWAccumulator.idleTimeout = gPCWIdleSeconds;
     PCWMonitorShow();
-    PCWMonitorUpdate(nil,0,NO,NO,NO,NO,NO,@"向上滑动页面开始截取");
+    PCWMonitorUpdate(nil,NO,NO,NO,NO);
     [gPCWCaptureTimer invalidate];
     gPCWCaptureTimer = [NSTimer timerWithTimeInterval:0.18 repeats:YES block:^(__unused NSTimer *timer) {
         PCWTick();
     }];
     [[NSRunLoop mainRunLoop] addTimer:gPCWCaptureTimer forMode:NSRunLoopCommonModes];
     PCWSetSelectedProgrammatically(YES);
-    NSLog(@"[ScrollshotCC] SpringBoard full-screen capture started; auto stop after %.1fs idle", gPCWIdleSeconds);
+    NSLog(@"[ScrollshotCC] SpringBoard full-screen capture started; waiting for user save");
 }
 
 #pragma mark - Module

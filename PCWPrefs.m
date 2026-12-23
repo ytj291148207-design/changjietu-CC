@@ -475,11 +475,6 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
 
 #pragma mark - Main settings page
 
-@interface PCWIdleController : PCWBaseController
-@property (nonatomic, strong) UISlider *slider;
-@property (nonatomic, strong) PCWPillLabel *valuePill;
-@end
-
 @interface PCWFrameSettingsController : PCWBaseController
 @property (nonatomic, strong) PCWRowControl *mockupRow;
 @property (nonatomic, copy) NSArray<PCWRowControl *> *templateRows;
@@ -521,7 +516,6 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
 
 @interface PCWSettingsController : PCWBaseController
 @property (nonatomic, strong) UISwitch *pasteboardSwitch;
-@property (nonatomic, strong) PCWRowControl *idleRow;
 @property (nonatomic, strong) PCWRowControl *frameRow;
 @property (nonatomic, strong) PCWRowControl *hudRow;
 @property (nonatomic, strong) PCWRowControl *urlRow;
@@ -551,14 +545,6 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
 
     // Feature card: four navigable rows.
     UIStackView *featureCard = [self addCard];
-
-    self.idleRow = [self rowWithIcon:@"ps_clock"
-                               title:@"自动结束与震动"
-                            subtitle:@" "
-                           accessory:nil
-                             chevron:YES];
-    [self.idleRow addTarget:self action:@selector(openIdle) forControlEvents:UIControlEventTouchUpInside];
-    [featureCard addArrangedSubview:self.idleRow];
 
     self.frameRow = [self rowWithIcon:@"ps_layers"
                                 title:@"长截图套壳"
@@ -612,9 +598,6 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
 - (void)reloadUI {
     self.pasteboardSwitch.on = PCWConfigInteger(@"copyToPasteboard", 1) != 0;
 
-    double idle = fmax(1.0, fmin(5.0, PCWConfigDouble(@"idleSeconds", 2.3)));
-    self.idleRow.subtitleLabel.text = [NSString stringWithFormat:@"停止滚动 %.1f 秒后自动完成", idle];
-
     NSString *mockup = PCWConfigString(@"frameMockup", @"");
     if (mockup.length) {
         NSString *display = nil;
@@ -647,64 +630,12 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
     PCWConfigSetObject(@"copyToPasteboard", @(sender.isOn));
 }
 
-- (void)openIdle { [self.navigationController pushViewController:[PCWIdleController new] animated:YES]; }
 - (void)openFrame { [self.navigationController pushViewController:[PCWFrameSettingsController new] animated:YES]; }
 - (void)openHUD { [self.navigationController pushViewController:[PCWHUDSettingsController new] animated:YES]; }
 - (void)openURLPage { [self.navigationController pushViewController:[PCWURLController new] animated:YES]; }
 - (void)openIcon { [self.navigationController pushViewController:[PCWIconSettingsController new] animated:YES]; }
 - (void)openAbout { [self.navigationController pushViewController:[PCWAboutController new] animated:YES]; }
 
-@end
-
-#pragma mark - Auto stop page
-
-
-@implementation PCWIdleController
-
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    self.title = @"自动结束与震动";
-
-    UIStackView *card = [self addCard];
-    self.valuePill = [self valuePillWithText:@"2.3 秒"];
-    PCWRowControl *row = [self rowWithIcon:@"ps_clock"
-                                     title:@"停止滚动后自动完成"
-                                  subtitle:nil
-                                 accessory:self.valuePill
-                                   chevron:NO];
-    [card addArrangedSubview:row];
-
-    self.slider = [UISlider new];
-    self.slider.minimumValue = 1.0f;
-    self.slider.maximumValue = 5.0f;
-    self.slider.continuous = YES;
-    [self.slider.heightAnchor constraintEqualToConstant:kPCWSize40].active = YES;
-    [self.slider addTarget:self action:@selector(idleChanged:) forControlEvents:UIControlEventValueChanged];
-    [card addArrangedSubview:[self insetView:self.slider horizontal:kPCWRowPadX vertical:kPCWSpace8]];
-    [card addArrangedSubview:[self hintView:@"页面首次滚动后，停止移动达到该时间会自动结束采集并进入监控窗审阅；保留时才保存照片。即时生效，无需 Respring。"]];
-
-    [self reloadUI];
-}
-
-- (void)viewWillAppear:(BOOL)animated {
-    [super viewWillAppear:animated];
-    [self reloadUI];
-}
-
-- (void)reloadUI {
-    double idle = fmax(1.0, fmin(5.0, PCWConfigDouble(@"idleSeconds", 2.3)));
-    idle = round(idle * 10.0) / 10.0;
-    self.slider.value = (float)idle;
-    self.valuePill.text = [NSString stringWithFormat:@"%.1f 秒", idle];
-}
-
-- (void)idleChanged:(UISlider *)slider {
-    double seconds = fmax(1.0, fmin(5.0, (double)slider.value));
-    seconds = round(seconds * 10.0) / 10.0;
-    slider.value = (float)seconds;
-    PCWConfigSetObject(@"idleSeconds", @(seconds));
-    self.valuePill.text = [NSString stringWithFormat:@"%.1f 秒", seconds];
-}
 @end
 
 #pragma mark - Frame template page
@@ -1260,7 +1191,6 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
 
 - (void)resetSettings {
     PCWConfigSetObject(@"iconSize", @(24.0));
-    PCWConfigSetObject(@"idleSeconds", @(2.3));
     PCWConfigSetObject(@"frameTemplate", @(SSFrameTemplateNone));
     PCWConfigSetObject(@"frameMockup", @"");
     PCWConfigSetObject(@"copyToPasteboard", @(YES));
