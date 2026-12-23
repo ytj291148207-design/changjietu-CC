@@ -614,7 +614,6 @@ static void PCWTick(void) {
             }
         }
         if(preview) {
-            NSUInteger frames=gPCWFrameCount;
             dispatch_async(dispatch_get_main_queue(),^{
                 if(generation==gPCWStartGeneration && gPCWState==PCWCaptureStateRecording)
                     PCWMonitorUpdate(preview,NO,YES,NO,NO);
