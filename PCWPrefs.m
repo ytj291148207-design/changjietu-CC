@@ -699,15 +699,7 @@ static NSBundle *PCWPrefsBundle(void) {
     [folderRow addTarget:self action:@selector(openIconDirectory) forControlEvents:UIControlEventTouchUpInside];
     [actionCard addArrangedSubview:folderRow];
 
-    PCWRowControl *refreshRow = [self rowWithIcon:@"ps_refresh"
-                                            title:@"刷新模块图标"
-                                         subtitle:@"替换素材后立即重新读取"
-                                        accessory:nil
-                                          chevron:YES];
-    [refreshRow addTarget:self action:@selector(refreshIcon) forControlEvents:UIControlEventTouchUpInside];
-    [actionCard addArrangedSubview:refreshRow];
-
-    [self.stack addArrangedSubview:[self hintView:@"自定义素材：把透明的 Icon@3x.png（144×144）或 Icon@2x.png（96×96）放进该目录，返回设置页或点“刷新模块图标”即可生效。"]];
+    [self.stack addArrangedSubview:[self hintView:@"自定义素材：把透明的 Icon@3x.png（144×144）或 Icon@2x.png（96×96）放进该目录，返回设置页即可生效。"]];
 
     [self reloadUI];
 }
@@ -731,10 +723,6 @@ static NSBundle *PCWPrefsBundle(void) {
     PCWPostIconChanged();
 }
 
-- (void)refreshIcon {
-    PCWPostIconChanged();
-}
-
 - (void)openIconDirectory {
     NSString *directory = PCWResolveIconDirectory();
     [[NSFileManager defaultManager] createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:nil];
@@ -752,7 +740,7 @@ static NSBundle *PCWPrefsBundle(void) {
 }
 
 - (void)showIconDirectoryAlert:(NSString *)directory {
-    NSString *message = [NSString stringWithFormat:@"未打开 Filza。\n\n请通过 Filza/SSH 访问：\n%@\n\n替换 Icon@3x.png（144×144 透明 PNG）后点刷新或 Respring。", directory];
+    NSString *message = [NSString stringWithFormat:@"未打开 Filza。\n\n请通过 Filza/SSH 访问：\n%@\n\n替换 Icon@3x.png（144×144 透明 PNG）后返回设置页生效，必要时 Respring。", directory];
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"图标素材目录"
         message:message preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
@@ -810,8 +798,8 @@ static NSBundle *PCWPrefsBundle(void) {
     [copyRow addTarget:self action:@selector(copyTapped) forControlEvents:UIControlEventTouchUpInside];
     [card addArrangedSubview:copyRow];
 
-    [self.stack addArrangedSubview:[self hintView:@"在任意 App、Safari 或快捷指令里打开该 URL 就会直接启动滚动长截图。兼容 ntonia://任意内容，也支持自定义任意 scheme（如 shortcuts://x、foo://bar）；打开后同样触发长截图。"]];
-    [self.stack addArrangedSubview:[self hintView:@"快捷指令示例：添加「打开 URL」动作，填 ntonia://cjt，运行后立即震动并开始采集，滑动要截的内容即可。"]];
+    [self.stack addArrangedSubview:[self hintView:@"在任意 App、Safari 或快捷指令里打开上方这个自定义 URL 才会启动滚动长截图。只精确匹配该地址，其他 URL（包括 ntoria:// 开头但内容不同的地址）不会被拦截。"]];
+    [self.stack addArrangedSubview:[self hintView:@"快捷指令示例：添加「打开 URL」动作，填入上方显示的自定义 URL，运行后立即震动并开始采集，滑动要截的内容即可。"]];
 }
 
 - (void)viewWillAppear:(BOOL)animated {

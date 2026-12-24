@@ -38,21 +38,39 @@ static BOOL PCWIsSpringBoardProcess(void) {
     return cached == 1;
 }
 
-static BOOL PCWIsTriggerURL(NSURL *url) {
-    if (!url) return NO;
-    NSString *scheme = url.scheme.lowercaseString;
-    if (scheme.length == 0) return NO;
-    if ([scheme isEqualToString:@"ntonia"] ||
-        [scheme isEqualToString:@"scrollshot"] ||
-        [scheme isEqualToString:@"changjietu"] ||
-        [scheme isEqualToString:@"scrollshotcc"]) return YES;
-    NSString *custom = (__bridge_transfer NSString *)CFPreferencesCopyAppValue(
-        CFSTR("customURL"), CFSTR("com.ntonia.scrollshotcc"));
+static NSString *PCWConfiguredURL(void) {
+    CFStringRef domain = CFSTR("com.ntonia.scrollshotcc");
+    CFPreferencesAppSynchronize(domain);
+    NSString *custom = (__bridge_transfer NSString *)CFPreferencesCopyAppValue(CFSTR("customURL"), domain);
     if (custom.length == 0)
         custom = (__bridge_transfer NSString *)CFPreferencesCopyAppValue(
             CFSTR("customURL"), CFSTR("com.minis.scrollshotcc"));
-    if (custom.length == 0) return NO;
-    return [url.absoluteString.lowercaseString isEqualToString:custom.lowercaseString];
+    if (custom.length == 0) {
+        NSDictionary *file = [NSDictionary dictionaryWithContentsOfFile:
+            @"/var/mobile/Library/Preferences/com.ntonia.scrollshotcc.plist"];
+        id value = file[@"customURL"];
+        if ([value isKindOfClass:[NSString class]]) custom = value;
+    }
+    if (custom.length == 0) {
+        NSDictionary *file = [NSDictionary dictionaryWithContentsOfFile:
+            @"/var/jb/var/mobile/Library/Preferences/com.ntonia.scrollshotcc.plist"];
+        id value = file[@"customURL"];
+        if ([value isKindOfClass:[NSString class]]) custom = value;
+    }
+    custom = [custom stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (custom.length == 0) custom = @"ntonia://cjt";
+    return custom;
+}
+
+static BOOL PCWIsTriggerURL(NSURL *url) {
+    if (!url) return NO;
+    if (url.scheme.length == 0 || url.absoluteString.length == 0) return NO;
+    NSString *custom = PCWConfiguredURL();
+    // Exact custom URL only. Never treat arbitrary ntoria:// links as triggers:
+    // Clippa and other tweaks use their own ntoria:// shortcuts (e.g. ntoria://tk).
+    BOOL match = [url.absoluteString.lowercaseString isEqualToString:custom.lowercaseString];
+    if (match) NSLog(@"[ScrollshotCC] URL trigger matched: %@", url.absoluteString);
+    return match;
 }
 
 static NSString *PCWCCBundleExecutablePath(void) {

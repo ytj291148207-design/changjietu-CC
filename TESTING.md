@@ -2,7 +2,7 @@
 
 ## 安装
 1. 卸载旧版 ScrollshotCC，Respring。
-2. roothide 安装 `滚动长截图-1.1.1-roothide.deb`；rootless 安装 `滚动长截图-1.1.1-rootless.deb`。
+2. roothide 安装 `滚动长截图-1.1.2-roothide.deb`；rootless 安装 `滚动长截图-1.1.2-rootless.deb`。
 3. Respring。
 
 ## 设置页
