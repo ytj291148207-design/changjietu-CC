@@ -767,7 +767,7 @@ static void PCWTick(void) {
     NSUInteger generation = gPCWStartGeneration;
     dispatch_async(gPCWFrameQueue, ^{
         @autoreleasepool {
-            BOOL appended = NO;
+            __block BOOL appended = NO;
             if (gPCWRecordingActive && generation == gPCWStartGeneration && gPCWAccumulator) {
                 if (source) {
                     [source captureChangedWithHandler:^(const uint8_t *pixels, size_t bytesPerRow, int w, int h) {
