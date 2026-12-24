@@ -208,13 +208,20 @@ static NSInteger SSTopInsetRows(NSInteger h) {
         if(self.pageData.length<needed)self.pageData.length=needed;
         uint8_t *dst=(uint8_t *)self.pageData.mutableBytes;
         const uint8_t *src=(const uint8_t *)frame.bytes;
-        NSInteger exposedRows=MAX(0,MIN(newTopRows,h)-self.topInset);
-        if(exposedRows>0) {
-            size_t destRow=(size_t)self.topInset;
-            size_t sourceRow=(size_t)self.topInset;
-            size_t rowCount=(size_t)exposedRows;
-            if((destRow+rowCount)*rowBytes>self.pageData.length)return NO;
-            memcpy(dst+destRow*rowBytes,src+sourceRow*rowBytes,rowCount*rowBytes);
+        if(newTopRows>0) {
+            // After prependRows, old pixels begin at row newTopRows. The first
+            // frame's scrolling content below the fixed top inset maps into the
+            // newly prepended rows; copy only that visible new prefix, preserving
+            // the overlap already stored in the shifted canvas.
+            NSInteger prefix=MIN(newTopRows,h-self.topInset);
+            if(prefix>0) {
+                size_t destRow=(size_t)(self.topInset+newTopRows-prefix);
+                size_t sourceRow=(size_t)self.topInset;
+                size_t rows=(size_t)prefix;
+                if((destRow+rows)*rowBytes>self.pageData.length)return NO;
+                memcpy(dst+destRow*rowBytes,src+sourceRow*rowBytes,rows*rowBytes);
+            }
+            self.topStrip=[frame subdataWithRange:NSMakeRange(0,(NSUInteger)self.topInset*rowBytes)];
         }
         self.distance=next;
         self.lastFrameData=frame;
