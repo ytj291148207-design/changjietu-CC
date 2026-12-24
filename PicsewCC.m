@@ -69,6 +69,109 @@ static NSUInteger gPCWFrameCount = 0;
 static CFTimeInterval gPCWLastCaptureTime = 0;
 static BOOL gPCWCopyToPasteboard = NO;
 
+#pragma mark - Settings and glyph
+
+static CGFloat PCWConfiguredIconSize(void) {
+    CGFloat size = PCWConfigDouble(@"iconSize", 24.0);
+    if (size < 8.0 || size > 48.0) size = 24.0;
+    return size;
+}
+
+static UIImage *PCWCropTransparentGlyph(UIImage *image) {
+    CGImageRef cgImage = image.CGImage;
+    if (!cgImage) return image;
+    NSUInteger width = CGImageGetWidth(cgImage);
+    NSUInteger height = CGImageGetHeight(cgImage);
+    if (width < 2 || height < 2) return image;
+
+    NSUInteger bytesPerRow = width;
+    uint8_t *alpha = calloc(height * bytesPerRow, sizeof(uint8_t));
+    if (!alpha) return image;
+    CGContextRef context = CGBitmapContextCreate(alpha, width, height, 8, bytesPerRow, NULL, kCGImageAlphaOnly);
+    if (!context) {
+        free(alpha);
+        return image;
+    }
+    CGContextDrawImage(context, CGRectMake(0, 0, width, height), cgImage);
+
+    NSUInteger minX = width, minY = height, maxX = 0, maxY = 0;
+    for (NSUInteger y = 0; y < height; y++) {
+        for (NSUInteger x = 0; x < width; x++) {
+            // Ignore faint glow. The Picsew logo has a soft right-side glow;
+            // centering only the solid body avoids an optical left shift.
+            if (alpha[y * bytesPerRow + x] <= 96) continue;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+        }
+    }
+    CGContextRelease(context);
+    free(alpha);
+    if (minX == width || minY == height) return image;
+
+    CGRect crop = CGRectMake(minX, minY, maxX - minX + 1, maxY - minY + 1);
+    CGImageRef cropped = CGImageCreateWithImageInRect(cgImage, crop);
+    if (!cropped) return image;
+    UIImage *result = [UIImage imageWithCGImage:cropped scale:image.scale orientation:image.imageOrientation];
+    CGImageRelease(cropped);
+    return result;
+}
+
+static UIImage *PCWCreateGlyphCanvas(UIImage *image) {
+    if (!image) return nil;
+    CGFloat targetSize = PCWConfiguredIconSize();
+    CGFloat canvasSide = kPCWTileCanvasSize;
+    CGSize canvas = CGSizeMake(canvasSide, canvasSide);
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.scale = UIScreen.mainScreen.scale;
+    format.opaque = NO;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:canvas format:format];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        CGSize source = image.size;
+        if (source.width <= 0.0 || source.height <= 0.0) return;
+        CGFloat scale = MIN(targetSize / source.width, targetSize / source.height);
+        CGSize drawSize = CGSizeMake(source.width * scale, source.height * scale);
+        CGRect rect = CGRectMake((canvasSide - drawSize.width) / 2.0, (canvasSide - drawSize.height) / 2.0, drawSize.width, drawSize.height);
+        [image drawInRect:rect];
+    }];
+}
+
+static UIImage *PCWLoadCustomGlyph(void) {
+    NSString *bundlePath = [[NSBundle bundleForClass:NSClassFromString(@"PicsewCC") ?: [NSObject class]] bundlePath];
+    NSMutableArray<NSString *> *roots = [NSMutableArray array];
+    if (bundlePath) [roots addObject:[bundlePath stringByAppendingPathComponent:@"CustomIcons"]];
+    [roots addObject:kPCWIconDirectory];
+    NSArray<NSArray *> *candidates = @[
+        @[@"Icon@3x.png", @3.0],
+        @[@"Glyph@3x.png", @3.0],
+        @[@"Icon@2x.png", @2.0],
+        @[@"Glyph@2x.png", @2.0],
+        @[@"Icon.png", @1.0],
+        @[@"Glyph.png", @1.0]
+    ];
+    for (NSString *customRoot in roots) {
+        for (NSArray *candidate in candidates) {
+            NSString *path = [customRoot stringByAppendingPathComponent:candidate[0]];
+            NSData *data = [NSData dataWithContentsOfFile:path];
+            if (!data) continue;
+            UIImage *image = [UIImage imageWithData:data scale:[candidate[1] doubleValue]];
+            if (image.CGImage) return image;
+        }
+    }
+    return nil;
+}
+
+static UIImage *PCWLoadGlyph(void) {
+    UIImage *image = PCWLoadCustomGlyph();
+    if (!image) {
+        NSBundle *bundle = [NSBundle bundleForClass:NSClassFromString(@"PicsewCC") ?: [NSObject class]];
+        image = [UIImage imageNamed:@"Icon" inBundle:bundle compatibleWithTraitCollection:nil];
+    }
+    if (!image) return nil;
+    return PCWCreateGlyphCanvas(PCWCropTransparentGlyph(image));
+}
+
 #pragma mark - Live stitched preview monitor
 
 static void PCWMonitorSaveTapped(void);
