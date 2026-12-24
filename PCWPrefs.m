@@ -17,16 +17,13 @@
 static const CGFloat kPCWSpace4  = 4.0;
 static const CGFloat kPCWSpace8  = 8.0;
 static const CGFloat kPCWSpace12 = 12.0;
-static const CGFloat kPCWSpace16 = 16.0;
 static const CGFloat kPCWSpace24 = 24.0;
 
 static const CGFloat kPCWSize16   = 16.0;   // inline small icon
-static const CGFloat kPCWSize24   = 24.0;   // swatch / compact control
 static const CGFloat kPCWSize32   = 32.0;   // row icon container
 static const CGFloat kPCWSize40   = 40.0;   // slider hit container
 static const CGFloat kPCWHeroSize = 80.0;   // header icon (2 × 40)
 
-static const CGFloat kPCWPageInset  = 16.0; // 2 × 8
 static const CGFloat kPCWCardGap    = 24.0; // 3 × 8
 static const CGFloat kPCWCardPad    = 8.0;
 static const CGFloat kPCWRowHeight  = 56.0; // 7 × 8
@@ -92,46 +89,6 @@ static void PCWPostIconChanged(void) { notify_post(kPCWIconChangedNotification);
 static NSBundle *PCWPrefsBundle(void) {
     Class cls = NSClassFromString(@"PCWSettingsController");
     return cls ? [NSBundle bundleForClass:cls] : [NSBundle mainBundle];
-}
-
-static UIColor *PCWColorFromHexString(NSString *hex, UIColor *fallback) {
-    if (![hex isKindOfClass:[NSString class]]) return fallback;
-    const char *s = hex.UTF8String;
-    if (!s) return fallback;
-    if (*s == '#') s++;
-    size_t len = strlen(s);
-    if (len != 6 && len != 8) return fallback;
-    unsigned int v = 0;
-    for (size_t i = 0; i < len; i++) {
-        int c = s[i], n;
-        if (c >= '0' && c <= '9') n = c - '0';
-        else if (c >= 'a' && c <= 'f') n = c - 'a' + 10;
-        else if (c >= 'A' && c <= 'F') n = c - 'A' + 10;
-        else return fallback;
-        v = (v << 4) | (unsigned int)n;
-    }
-    if (len == 6) {
-        return [UIColor colorWithRed:((v >> 16) & 0xFF) / 255.0
-                               green:((v >> 8) & 0xFF) / 255.0
-                                blue:(v & 0xFF) / 255.0 alpha:1.0];
-    }
-    return [UIColor colorWithRed:((v >> 24) & 0xFF) / 255.0
-                           green:((v >> 16) & 0xFF) / 255.0
-                            blue:((v >> 8) & 0xFF) / 255.0
-                           alpha:(v & 0xFF) / 255.0];
-}
-
-static NSString *PCWHexStringFromColor(UIColor *color) {
-    CGFloat r = 0, g = 0, b = 0, a = 1;
-    if (![color getRed:&r green:&g blue:&b alpha:&a]) {
-        if ([color getWhite:&r alpha:&a]) g = b = r;
-        else { r = g = b = a = 1; }
-    }
-    return [NSString stringWithFormat:@"%02X%02X%02X%02X",
-        (unsigned)round(fmax(0, fmin(1, r)) * 255),
-        (unsigned)round(fmax(0, fmin(1, g)) * 255),
-        (unsigned)round(fmax(0, fmin(1, b)) * 255),
-        (unsigned)round(fmax(0, fmin(1, a)) * 255)];
 }
 
 #pragma mark - Row control
@@ -218,10 +175,14 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
         [self.scrollView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
         [self.stack.topAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.topAnchor constant:kPCWSpace24],
         [self.stack.bottomAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.bottomAnchor constant:-kPCWSpace24],
-        [self.stack.leadingAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.leadingAnchor constant:kPCWPageInset],
-        [self.stack.trailingAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.trailingAnchor constant:-kPCWPageInset],
-        [self.stack.widthAnchor constraintEqualToAnchor:self.scrollView.frameLayoutGuide.widthAnchor constant:-(kPCWPageInset * 2)]
+        [self.stack.leadingAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.leadingAnchor],
+        [self.stack.trailingAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.trailingAnchor],
+        [self.stack.centerXAnchor constraintEqualToAnchor:self.scrollView.frameLayoutGuide.centerXAnchor],
+        [self.stack.widthAnchor constraintLessThanOrEqualToConstant:340.0]
     ]];
+    NSLayoutConstraint *preferredWidth = [self.stack.widthAnchor constraintEqualToAnchor:self.scrollView.frameLayoutGuide.widthAnchor constant:-56.0];
+    preferredWidth.priority = UILayoutPriorityDefaultHigh;
+    preferredWidth.active = YES;
 }
 
 - (void)viewDidLayoutSubviews {
@@ -482,22 +443,6 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
 @property (nonatomic) NSInteger selectedTemplate;
 @end
 
-@interface PCWHUDSettingsController : PCWBaseController <UIColorPickerViewControllerDelegate>
-@property (nonatomic, strong) UIView *previewPill;
-@property (nonatomic, strong) UILabel *previewLabel;
-@property (nonatomic, strong) NSLayoutConstraint *previewWidthConstraint;
-@property (nonatomic, strong) NSLayoutConstraint *previewHeightConstraint;
-@property (nonatomic, strong) UISlider *widthSlider;
-@property (nonatomic, strong) UISlider *heightSlider;
-@property (nonatomic, strong) UISlider *verticalSlider;
-@property (nonatomic, strong) PCWPillLabel *widthValueLabel;
-@property (nonatomic, strong) PCWPillLabel *heightValueLabel;
-@property (nonatomic, strong) PCWPillLabel *verticalValueLabel;
-@property (nonatomic, strong) UIView *textSwatch;
-@property (nonatomic, strong) UIView *backgroundSwatch;
-@property (nonatomic) NSInteger colorTarget;
-@end
-
 @interface PCWIconSettingsController : PCWBaseController
 @property (nonatomic, strong) UISlider *slider;
 @property (nonatomic, strong) PCWPillLabel *valuePill;
@@ -517,7 +462,6 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
 @interface PCWSettingsController : PCWBaseController
 @property (nonatomic, strong) UISwitch *pasteboardSwitch;
 @property (nonatomic, strong) PCWRowControl *frameRow;
-@property (nonatomic, strong) PCWRowControl *hudRow;
 @property (nonatomic, strong) PCWRowControl *urlRow;
 @property (nonatomic, strong) PCWRowControl *iconRow;
 @property (nonatomic, strong) PCWRowControl *aboutRow;
@@ -546,22 +490,6 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
     // Feature card: four navigable rows.
     UIStackView *featureCard = [self addCard];
 
-    self.frameRow = [self rowWithIcon:@"ps_layers"
-                                title:@"长截图套壳"
-                             subtitle:@" "
-                            accessory:nil
-                              chevron:YES];
-    [self.frameRow addTarget:self action:@selector(openFrame) forControlEvents:UIControlEventTouchUpInside];
-    [featureCard addArrangedSubview:self.frameRow];
-
-    self.hudRow = [self rowWithIcon:@"ps_hud"
-                              title:@"运行弹窗"
-                           subtitle:@" "
-                          accessory:nil
-                            chevron:YES];
-    [self.hudRow addTarget:self action:@selector(openHUD) forControlEvents:UIControlEventTouchUpInside];
-    [featureCard addArrangedSubview:self.hudRow];
-
     self.urlRow = [self rowWithIcon:@"ps_url"
                                title:@"URL 链接"
                             subtitle:@"ntonia://cjt · 点击自定义"
@@ -571,12 +499,21 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
     [featureCard addArrangedSubview:self.urlRow];
 
     self.iconRow = [self rowWithIcon:@"ps_widget"
-                               title:@"磁贴图标"
+                               title:@"模块图标"
                             subtitle:@" "
                            accessory:nil
                              chevron:YES];
     [self.iconRow addTarget:self action:@selector(openIcon) forControlEvents:UIControlEventTouchUpInside];
     [featureCard addArrangedSubview:self.iconRow];
+
+    self.frameRow = [self rowWithIcon:@"ps_layers"
+                                title:@"长截图套壳"
+                             subtitle:@" "
+                            accessory:nil
+                              chevron:YES];
+    [self.frameRow addTarget:self action:@selector(openFrame) forControlEvents:UIControlEventTouchUpInside];
+    [featureCard addArrangedSubview:self.frameRow];
+
 
     // Bottom card: about.
     UIStackView *aboutCard = [self addCard];
@@ -611,9 +548,6 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
         self.frameRow.subtitleLabel.text = [NSString stringWithFormat:@"风格模板：%@", SSFrameTemplateName(template)];
     }
 
-    CGFloat hudW = fmax(50.0, fmin(200.0, PCWConfigDouble(@"hudWidth", 190.0)));
-    CGFloat hudH = fmax(10.0, fmin(50.0, PCWConfigDouble(@"hudHeight", 38.0)));
-    self.hudRow.subtitleLabel.text = [NSString stringWithFormat:@"%.0f × %.0f pt · 灵动岛下方居中", hudW, hudH];
     NSString *customURL = PCWConfigString(@"customURL", @"ntonia://cjt");
     if (customURL.length == 0) customURL = @"ntonia://cjt";
     self.urlRow.subtitleLabel.text = [NSString stringWithFormat:@"%@ · 点击自定义", customURL];
@@ -631,7 +565,6 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
 }
 
 - (void)openFrame { [self.navigationController pushViewController:[PCWFrameSettingsController new] animated:YES]; }
-- (void)openHUD { [self.navigationController pushViewController:[PCWHUDSettingsController new] animated:YES]; }
 - (void)openURLPage { [self.navigationController pushViewController:[PCWURLController new] animated:YES]; }
 - (void)openIcon { [self.navigationController pushViewController:[PCWIconSettingsController new] animated:YES]; }
 - (void)openAbout { [self.navigationController pushViewController:[PCWAboutController new] animated:YES]; }
@@ -734,212 +667,6 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
 
 @end
 
-#pragma mark - HUD page
-
-
-@implementation PCWHUDSettingsController
-
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    self.title = @"运行弹窗";
-
-    // Preview card.
-    UIStackView *previewCard = [self addCard];
-    UIView *previewStage = [UIView new];
-    previewStage.translatesAutoresizingMaskIntoConstraints = NO;
-    previewStage.backgroundColor = UIColor.tertiarySystemFillColor;
-    previewStage.layer.cornerRadius = kPCWRadiusInner;
-    previewStage.layer.cornerCurve = kCACornerCurveContinuous;
-    [previewStage.heightAnchor constraintEqualToConstant:kPCWHeroSize + kPCWSpace16].active = YES;
-
-    self.previewPill = [UIView new];
-    self.previewPill.translatesAutoresizingMaskIntoConstraints = NO;
-    self.previewPill.layer.masksToBounds = YES;
-    self.previewPill.layer.borderWidth = 1.0;
-    [previewStage addSubview:self.previewPill];
-
-    self.previewLabel = [UILabel new];
-    self.previewLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    self.previewLabel.text = @"长截图正在运行";
-    self.previewLabel.textAlignment = NSTextAlignmentCenter;
-    self.previewLabel.adjustsFontSizeToFitWidth = YES;
-    self.previewLabel.minimumScaleFactor = 0.7;
-    [self.previewPill addSubview:self.previewLabel];
-
-    self.previewWidthConstraint = [self.previewPill.widthAnchor constraintEqualToConstant:190.0];
-    self.previewHeightConstraint = [self.previewPill.heightAnchor constraintEqualToConstant:38.0];
-    [NSLayoutConstraint activateConstraints:@[
-        self.previewWidthConstraint,
-        self.previewHeightConstraint,
-        [self.previewPill.centerXAnchor constraintEqualToAnchor:previewStage.centerXAnchor],
-        [self.previewPill.centerYAnchor constraintEqualToAnchor:previewStage.centerYAnchor],
-        [self.previewLabel.leadingAnchor constraintEqualToAnchor:self.previewPill.leadingAnchor constant:kPCWSpace12],
-        [self.previewLabel.trailingAnchor constraintEqualToAnchor:self.previewPill.trailingAnchor constant:-kPCWSpace12],
-        [self.previewLabel.centerYAnchor constraintEqualToAnchor:self.previewPill.centerYAnchor]
-    ]];
-    [previewCard addArrangedSubview:previewStage];
-
-    // Size sliders card.
-    UIStackView *sizeCard = [self addCard];
-
-    self.widthValueLabel = [self valuePillWithText:@"190 pt"];
-    self.widthSlider = [self sliderWithMin:50.0 max:200.0 action:@selector(widthChanged:)];
-    [sizeCard addArrangedSubview:[self sliderBlockWithTitle:@"弹窗宽度" slider:self.widthSlider valueLabel:self.widthValueLabel]];
-
-    self.heightValueLabel = [self valuePillWithText:@"38 pt"];
-    self.heightSlider = [self sliderWithMin:10.0 max:50.0 action:@selector(heightChanged:)];
-    [sizeCard addArrangedSubview:[self sliderBlockWithTitle:@"弹窗高度" slider:self.heightSlider valueLabel:self.heightValueLabel]];
-
-    self.verticalValueLabel = [self valuePillWithText:@"10 pt"];
-    self.verticalSlider = [self sliderWithMin:-50.0 max:500.0 action:@selector(verticalChanged:)];
-    [sizeCard addArrangedSubview:[self sliderBlockWithTitle:@"垂直位置（灵动岛下方）" slider:self.verticalSlider valueLabel:self.verticalValueLabel]];
-
-    // Colors card.
-    UIStackView *colorCard = [self addCard];
-    self.textSwatch = [self makeSwatch];
-    PCWRowControl *textRow = [self rowWithIcon:@"ps_palette"
-                                         title:@"文字颜色"
-                                      subtitle:nil
-                                     accessory:self.textSwatch
-                                       chevron:YES];
-    [textRow addTarget:self action:@selector(textColorTapped) forControlEvents:UIControlEventTouchUpInside];
-    [colorCard addArrangedSubview:textRow];
-
-    self.backgroundSwatch = [self makeSwatch];
-    PCWRowControl *bgRow = [self rowWithIcon:@"ps_palette"
-                                      title:@"背景颜色"
-                                   subtitle:nil
-                                  accessory:self.backgroundSwatch
-                                    chevron:YES];
-    [bgRow addTarget:self action:@selector(backgroundColorTapped) forControlEvents:UIControlEventTouchUpInside];
-    [colorCard addArrangedSubview:bgRow];
-
-    [self.stack addArrangedSubview:[self hintView:@"弹窗始终水平居中；垂直位置可在 -50 ~ 500 pt 之间调节，文字和背景颜色支持透明度。全部即时生效。"]];
-
-    [self updateAppearance];
-}
-
-- (void)viewWillAppear:(BOOL)animated {
-    [super viewWillAppear:animated];
-    [self updateAppearance];
-}
-
-- (UISlider *)sliderWithMin:(float)min max:(float)max action:(SEL)action {
-    UISlider *slider = [UISlider new];
-    slider.minimumValue = min;
-    slider.maximumValue = max;
-    slider.continuous = YES;
-    [slider.heightAnchor constraintEqualToConstant:kPCWSize40].active = YES;
-    [slider addTarget:self action:action forControlEvents:UIControlEventValueChanged];
-    return slider;
-}
-
-- (UIView *)sliderBlockWithTitle:(NSString *)title slider:(UISlider *)slider valueLabel:(PCWPillLabel *)valueLabel {
-    UILabel *titleLabel = [UILabel new];
-    titleLabel.text = title;
-    titleLabel.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightMedium];
-    titleLabel.textColor = UIColor.labelColor;
-    UIStackView *header = [[UIStackView alloc] initWithArrangedSubviews:@[ titleLabel, valueLabel ]];
-    header.axis = UILayoutConstraintAxisHorizontal;
-    header.alignment = UIStackViewAlignmentCenter;
-    header.distribution = UIStackViewDistributionEqualSpacing;
-    UIStackView *block = [[UIStackView alloc] initWithArrangedSubviews:@[ header, slider ]];
-    block.axis = UILayoutConstraintAxisVertical;
-    block.alignment = UIStackViewAlignmentFill;
-    block.spacing = kPCWSpace8;
-    return [self insetView:block horizontal:kPCWRowPadX vertical:kPCWSpace8];
-}
-
-- (UIView *)makeSwatch {
-    UIView *swatch = [UIView new];
-    swatch.translatesAutoresizingMaskIntoConstraints = NO;
-    swatch.layer.cornerRadius = kPCWRadiusPill;
-    swatch.layer.borderWidth = 1.0;
-    swatch.layer.borderColor = UIColor.separatorColor.CGColor;
-    [swatch.widthAnchor constraintEqualToConstant:kPCWSize24].active = YES;
-    [swatch.heightAnchor constraintEqualToConstant:kPCWSize24].active = YES;
-    return swatch;
-}
-
-- (void)updateAppearance {
-    CGFloat width = fmax(50.0, fmin(200.0, PCWConfigDouble(@"hudWidth", 190.0)));
-    CGFloat height = fmax(10.0, fmin(50.0, PCWConfigDouble(@"hudHeight", 38.0)));
-    CGFloat top = fmax(-50.0, fmin(500.0, PCWConfigDouble(@"hudVerticalOffset", 10.0)));
-    self.widthSlider.value = (float)width;
-    self.heightSlider.value = (float)height;
-    self.verticalSlider.value = (float)top;
-    self.widthValueLabel.text = [NSString stringWithFormat:@"%.0f pt", width];
-    self.heightValueLabel.text = [NSString stringWithFormat:@"%.0f pt", height];
-    self.verticalValueLabel.text = [NSString stringWithFormat:@"%.0f pt", top];
-
-    self.previewWidthConstraint.constant = width;
-    self.previewHeightConstraint.constant = height;
-    self.previewPill.layer.cornerRadius = height / 2.0;
-
-    UIColor *textColor = PCWColorFromHexString(PCWConfigString(@"hudTextColor", @"058A38FF"),
-        [UIColor colorWithRed:0.02 green:0.54 blue:0.22 alpha:1.0]);
-    UIColor *bgColor = PCWColorFromHexString(PCWConfigString(@"hudBackgroundColor", @"FFFFFFF2"),
-        [UIColor colorWithWhite:1.0 alpha:0.95]);
-    self.previewPill.backgroundColor = bgColor;
-    self.previewPill.layer.borderColor = [textColor colorWithAlphaComponent:0.35].CGColor;
-    self.previewLabel.textColor = textColor;
-    self.previewLabel.font = [UIFont systemFontOfSize:fmax(8.0, fmin(16.0, height * 0.38)) weight:UIFontWeightSemibold];
-    self.textSwatch.backgroundColor = textColor;
-    self.backgroundSwatch.backgroundColor = bgColor;
-}
-
-- (void)widthChanged:(UISlider *)slider {
-    float value = roundf(slider.value);
-    slider.value = value;
-    PCWConfigSetObject(@"hudWidth", @(value));
-    [self updateAppearance];
-}
-
-- (void)heightChanged:(UISlider *)slider {
-    float value = roundf(slider.value);
-    slider.value = value;
-    PCWConfigSetObject(@"hudHeight", @(value));
-    [self updateAppearance];
-}
-
-- (void)verticalChanged:(UISlider *)slider {
-    float value = roundf(slider.value);
-    slider.value = value;
-    PCWConfigSetObject(@"hudVerticalOffset", @(value));
-    [self updateAppearance];
-}
-
-- (void)textColorTapped { [self presentColorPicker:0]; }
-- (void)backgroundColorTapped { [self presentColorPicker:1]; }
-
-- (void)presentColorPicker:(NSInteger)target {
-    self.colorTarget = target;
-    NSString *key = target == 0 ? @"hudTextColor" : @"hudBackgroundColor";
-    NSString *fallback = target == 0 ? @"058A38FF" : @"FFFFFFF2";
-    UIColorPickerViewController *picker = [UIColorPickerViewController new];
-    picker.delegate = self;
-    picker.supportsAlpha = YES;
-    picker.selectedColor = PCWColorFromHexString(PCWConfigString(key, fallback), UIColor.systemGreenColor);
-    [self presentViewController:picker animated:YES completion:nil];
-}
-
-- (void)applyPickedColor:(UIColor *)color {
-    if (!color) return;
-    NSString *key = self.colorTarget == 0 ? @"hudTextColor" : @"hudBackgroundColor";
-    PCWConfigSetObject(key, PCWHexStringFromColor(color));
-    [self updateAppearance];
-}
-
-- (void)colorPickerViewControllerDidSelectColor:(UIColorPickerViewController *)viewController {
-    [self applyPickedColor:viewController.selectedColor];
-}
-
-- (void)colorPickerViewControllerDidFinish:(UIColorPickerViewController *)viewController {
-    [self applyPickedColor:viewController.selectedColor];
-}
-
-@end
-
 #pragma mark - Icon page
 
 
@@ -947,12 +674,12 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"磁贴图标";
+    self.title = @"模块图标";
 
     UIStackView *sizeCard = [self addCard];
     self.valuePill = [self valuePillWithText:@"24 pt"];
     PCWRowControl *sizeRow = [self rowWithIcon:@"ps_widget"
-                                         title:@"磁贴图标大小"
+                                         title:@"模块图标大小"
                                       subtitle:nil
                                      accessory:self.valuePill
                                        chevron:NO];
@@ -965,7 +692,7 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
     [self.slider.heightAnchor constraintEqualToConstant:kPCWSize40].active = YES;
     [self.slider addTarget:self action:@selector(iconSizeChanged:) forControlEvents:UIControlEventValueChanged];
     [sizeCard addArrangedSubview:[self insetView:self.slider horizontal:kPCWRowPadX vertical:kPCWSpace8]];
-    [sizeCard addArrangedSubview:[self hintView:@"控制中心磁贴 logo 的显示大小（8–48 pt），调整即时生效。"]];
+    [sizeCard addArrangedSubview:[self hintView:@"控制中心模块图标 的显示大小（8–48 pt），调整即时生效。"]];
 
     UIStackView *actionCard = [self addCard];
     PCWRowControl *folderRow = [self rowWithIcon:@"ps_folder"
@@ -977,14 +704,14 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
     [actionCard addArrangedSubview:folderRow];
 
     PCWRowControl *refreshRow = [self rowWithIcon:@"ps_refresh"
-                                            title:@"刷新磁贴图标"
+                                            title:@"刷新模块图标"
                                          subtitle:@"替换素材后立即重新读取"
                                         accessory:nil
                                           chevron:YES];
     [refreshRow addTarget:self action:@selector(refreshIcon) forControlEvents:UIControlEventTouchUpInside];
     [actionCard addArrangedSubview:refreshRow];
 
-    [self.stack addArrangedSubview:[self hintView:@"自定义素材：把透明的 Icon@3x.png（144×144）或 Icon@2x.png（96×96）放进该目录，返回设置页或点“刷新磁贴图标”即可生效。"]];
+    [self.stack addArrangedSubview:[self hintView:@"自定义素材：把透明的 Icon@3x.png（144×144）或 Icon@2x.png（96×96）放进该目录，返回设置页或点“刷新模块图标”即可生效。"]];
 
     [self reloadUI];
 }
@@ -1088,7 +815,7 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
     [card addArrangedSubview:copyRow];
 
     [self.stack addArrangedSubview:[self hintView:@"在任意 App、Safari 或快捷指令里打开该 URL 就会直接启动滚动长截图。兼容 ntonia://任意内容，也支持自定义任意 scheme（如 shortcuts://x、foo://bar）；打开后同样触发长截图。"]];
-    [self.stack addArrangedSubview:[self hintView:@"快捷指令示例：添加「打开 URL」动作，填 ntonia://cjt，运行后等待第一次震动并让横幅消失，再滑动要截的内容。"]];
+    [self.stack addArrangedSubview:[self hintView:@"快捷指令示例：添加「打开 URL」动作，填 ntonia://cjt，运行后立即震动并开始采集，滑动要截的内容即可。"]];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -1194,12 +921,7 @@ static NSString *PCWHexStringFromColor(UIColor *color) {
     PCWConfigSetObject(@"frameTemplate", @(SSFrameTemplateNone));
     PCWConfigSetObject(@"frameMockup", @"");
     PCWConfigSetObject(@"copyToPasteboard", @(YES));
-    PCWConfigSetObject(@"hudWidth", @(190.0));
-    PCWConfigSetObject(@"hudHeight", @(38.0));
-    PCWConfigSetObject(@"hudVerticalOffset", @(10.0));
     PCWConfigSetObject(@"customURL", @"ntonia://cjt");
-    PCWConfigSetObject(@"hudTextColor", @"058A38FF");
-    PCWConfigSetObject(@"hudBackgroundColor", @"FFFFFFF2");
     PCWPostIconChanged();
 
     UIAlertController *done = [UIAlertController alertControllerWithTitle:@"已恢复默认设置"

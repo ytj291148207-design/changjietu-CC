@@ -60,7 +60,6 @@ static NSString *gPCWFrameMockup=nil;
 static BOOL gPCWHasCapturedFrame=NO;
 static BOOL gPCWSaveWhenReady=NO;
 static int gPCWIconToken = -1;
-static NSTimer *gPCWStartTimer = nil;
 static NSTimer *gPCWCaptureTimer = nil;
 static CADisplayLink *gPCWDisplayLink = nil;
 static BOOL gPCWSampleInFlight = NO;
@@ -69,252 +68,6 @@ static dispatch_queue_t gPCWFrameQueue;
 static NSUInteger gPCWFrameCount = 0;
 static CFTimeInterval gPCWLastCaptureTime = 0;
 static BOOL gPCWCopyToPasteboard = NO;
-static UIWindow *gPCWHUDWindow = nil;
-static UIView *gPCWHUDPill = nil;
-static UILabel *gPCWHUDLabel = nil;
-static NSTimer *gPCWHUDTimer = nil;
-static NSLayoutConstraint *gPCWHUDWidthConstraint = nil;
-static NSLayoutConstraint *gPCWHUDHeightConstraint = nil;
-static NSLayoutConstraint *gPCWHUDCenterXConstraint = nil;
-static NSLayoutConstraint *gPCWHUDTopConstraint = nil;
-
-#pragma mark - HUD
-
-static UIWindow *PCWHUDWindow(void) {
-    if (gPCWHUDWindow) return gPCWHUDWindow;
-    UIWindowScene *scene = nil;
-    for (UIScene *candidate in UIApplication.sharedApplication.connectedScenes.allObjects) {
-        if (![candidate isKindOfClass:[UIWindowScene class]]) continue;
-        if (scene == nil || candidate.activationState == UISceneActivationStateForegroundActive) {
-            scene = (UIWindowScene *)candidate;
-            if (scene.activationState == UISceneActivationStateForegroundActive) break;
-        }
-    }
-    UIWindow *window = scene ? [[UIWindow alloc] initWithWindowScene:scene]
-                             : [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
-    window.frame = UIScreen.mainScreen.bounds;
-    window.windowLevel = UIWindowLevelAlert + 20.0;
-    window.backgroundColor = UIColor.clearColor;
-    window.userInteractionEnabled = NO;
-    window.hidden = YES;
-    UIViewController *root = [[UIViewController alloc] init];
-    root.view.backgroundColor = UIColor.clearColor;
-    window.rootViewController = root;
-
-    UIView *pill = [UIView new];
-    pill.translatesAutoresizingMaskIntoConstraints = NO;
-    pill.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.95];
-    pill.layer.cornerRadius = 19.0;
-    pill.layer.masksToBounds = YES;
-    pill.layer.borderWidth = 1.0;
-    pill.layer.borderColor = [UIColor colorWithRed:0.10 green:0.68 blue:0.33 alpha:0.35].CGColor;
-    [root.view addSubview:pill];
-    UILabel *label = [UILabel new];
-    label.translatesAutoresizingMaskIntoConstraints = NO;
-    label.textColor = [UIColor colorWithRed:0.02 green:0.54 blue:0.22 alpha:1.0];
-    label.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightSemibold];
-    label.textAlignment = NSTextAlignmentCenter;
-    label.adjustsFontSizeToFitWidth = YES;
-    label.minimumScaleFactor = 0.72;
-    label.numberOfLines = 1;
-    [pill addSubview:label];
-
-    gPCWHUDWidthConstraint = [pill.widthAnchor constraintEqualToConstant:190.0];
-    gPCWHUDHeightConstraint = [pill.heightAnchor constraintEqualToConstant:38.0];
-    gPCWHUDCenterXConstraint = [pill.centerXAnchor constraintEqualToAnchor:root.view.centerXAnchor constant:0.0];
-    gPCWHUDTopConstraint = [pill.topAnchor constraintEqualToAnchor:root.view.safeAreaLayoutGuide.topAnchor constant:10.0];
-    [NSLayoutConstraint activateConstraints:@[
-        gPCWHUDCenterXConstraint,
-        gPCWHUDTopConstraint,
-        gPCWHUDWidthConstraint,
-        gPCWHUDHeightConstraint,
-        [label.leadingAnchor constraintEqualToAnchor:pill.leadingAnchor constant:12.0],
-        [label.trailingAnchor constraintEqualToAnchor:pill.trailingAnchor constant:-12.0],
-        [label.centerYAnchor constraintEqualToAnchor:pill.centerYAnchor]
-    ]];
-    gPCWHUDPill = pill;
-    gPCWHUDLabel = label;
-    gPCWHUDWindow = window;
-    return window;
-}
-
-static UIColor *PCWHUDColorFromHex(NSString *hex, UIColor *fallback) {
-    if (![hex isKindOfClass:[NSString class]]) return fallback;
-    const char *s = hex.UTF8String;
-    if (!s) return fallback;
-    if (*s == '#') s++;
-    size_t len = strlen(s);
-    if (len != 6 && len != 8) return fallback;
-    unsigned int v = 0;
-    for (size_t i = 0; i < len; i++) {
-        int c = s[i], n;
-        if (c >= '0' && c <= '9') n = c - '0';
-        else if (c >= 'a' && c <= 'f') n = c - 'a' + 10;
-        else if (c >= 'A' && c <= 'F') n = c - 'A' + 10;
-        else return fallback;
-        v = (v << 4) | (unsigned int)n;
-    }
-    if (len == 6) {
-        return [UIColor colorWithRed:((v >> 16) & 0xFF) / 255.0
-                               green:((v >> 8) & 0xFF) / 255.0
-                                blue:(v & 0xFF) / 255.0 alpha:1.0];
-    }
-    return [UIColor colorWithRed:((v >> 24) & 0xFF) / 255.0
-                           green:((v >> 16) & 0xFF) / 255.0
-                            blue:((v >> 8) & 0xFF) / 255.0
-                           alpha:(v & 0xFF) / 255.0];
-}
-
-static void PCWHUDApplySettings(void) {
-    if (!gPCWHUDPill || !gPCWHUDLabel) return;
-    CGFloat width = fmax(50.0, fmin(200.0, PCWConfigDouble(@"hudWidth", 190.0)));
-    CGFloat height = fmax(10.0, fmin(50.0, PCWConfigDouble(@"hudHeight", 38.0)));
-    CGFloat top = fmax(-50.0, fmin(500.0, PCWConfigDouble(@"hudVerticalOffset", 10.0)));
-    gPCWHUDWidthConstraint.constant = width;
-    gPCWHUDHeightConstraint.constant = height;
-    gPCWHUDCenterXConstraint.constant = 0.0;
-    gPCWHUDTopConstraint.constant = top;
-    UIColor *textColor = PCWHUDColorFromHex(PCWConfigString(@"hudTextColor", @"058A38FF"),
-        [UIColor colorWithRed:0.02 green:0.54 blue:0.22 alpha:1.0]);
-    UIColor *bgColor = PCWHUDColorFromHex(PCWConfigString(@"hudBackgroundColor", @"FFFFFFF2"),
-        [UIColor colorWithWhite:1.0 alpha:0.95]);
-    gPCWHUDPill.backgroundColor = bgColor;
-    gPCWHUDPill.layer.cornerRadius = height / 2.0;
-    gPCWHUDPill.layer.borderColor = [textColor colorWithAlphaComponent:0.35].CGColor;
-    gPCWHUDLabel.textColor = textColor;
-    gPCWHUDLabel.font = [UIFont systemFontOfSize:fmax(8.0, fmin(16.0, height * 0.38))
-                                         weight:UIFontWeightSemibold];
-}
-
-static void PCWHUDHide(void) {
-    if (gPCWHUDTimer) { [gPCWHUDTimer invalidate]; gPCWHUDTimer = nil; }
-    if (!gPCWHUDWindow) return;
-    gPCWHUDWindow.hidden = YES;
-    gPCWHUDWindow.alpha = 0.0;
-    gPCWHUDLabel.text = nil;
-}
-
-static void PCWHUDShow(NSString *text, NSTimeInterval duration) {
-    if (![NSThread isMainThread]) {
-        dispatch_async(dispatch_get_main_queue(), ^{ PCWHUDShow(text, duration); });
-        return;
-    }
-    UIWindow *window = PCWHUDWindow();
-    if (gPCWHUDTimer) { [gPCWHUDTimer invalidate]; gPCWHUDTimer = nil; }
-    PCWHUDApplySettings();
-    gPCWHUDLabel.text = text;
-    window.hidden = NO;
-    window.alpha = 1.0;
-    [window layoutIfNeeded];
-    if (duration > 0.0) {
-        gPCWHUDTimer = [NSTimer scheduledTimerWithTimeInterval:duration repeats:NO block:^(__unused NSTimer *timer) {
-            PCWHUDHide();
-        }];
-    }
-}
-
-#pragma mark - Settings and glyph
-
-static CGFloat PCWConfiguredIconSize(void) {
-    CGFloat size = PCWConfigDouble(@"iconSize", 24.0);
-    if (size < 8.0 || size > 48.0) size = 24.0;
-    return size;
-}
-
-static UIImage *PCWCropTransparentGlyph(UIImage *image) {
-    CGImageRef cgImage = image.CGImage;
-    if (!cgImage) return image;
-    NSUInteger width = CGImageGetWidth(cgImage);
-    NSUInteger height = CGImageGetHeight(cgImage);
-    if (width < 2 || height < 2) return image;
-
-    NSUInteger bytesPerRow = width;
-    uint8_t *alpha = calloc(height * bytesPerRow, sizeof(uint8_t));
-    if (!alpha) return image;
-    CGContextRef context = CGBitmapContextCreate(alpha, width, height, 8, bytesPerRow, NULL, kCGImageAlphaOnly);
-    if (!context) {
-        free(alpha);
-        return image;
-    }
-    CGContextDrawImage(context, CGRectMake(0, 0, width, height), cgImage);
-
-    NSUInteger minX = width, minY = height, maxX = 0, maxY = 0;
-    for (NSUInteger y = 0; y < height; y++) {
-        for (NSUInteger x = 0; x < width; x++) {
-            // Ignore faint glow. The Picsew logo has a soft right-side glow;
-            // centering only the solid body avoids an optical left shift.
-            if (alpha[y * bytesPerRow + x] <= 96) continue;
-            if (x < minX) minX = x;
-            if (x > maxX) maxX = x;
-            if (y < minY) minY = y;
-            if (y > maxY) maxY = y;
-        }
-    }
-    CGContextRelease(context);
-    free(alpha);
-    if (minX == width || minY == height) return image;
-
-    CGRect crop = CGRectMake(minX, minY, maxX - minX + 1, maxY - minY + 1);
-    CGImageRef cropped = CGImageCreateWithImageInRect(cgImage, crop);
-    if (!cropped) return image;
-    UIImage *result = [UIImage imageWithCGImage:cropped scale:image.scale orientation:image.imageOrientation];
-    CGImageRelease(cropped);
-    return result;
-}
-
-static UIImage *PCWCreateGlyphCanvas(UIImage *image) {
-    if (!image) return nil;
-    CGFloat targetSize = PCWConfiguredIconSize();
-    CGFloat canvasSide = kPCWTileCanvasSize;
-    CGSize canvas = CGSizeMake(canvasSide, canvasSide);
-    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
-    format.scale = UIScreen.mainScreen.scale;
-    format.opaque = NO;
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:canvas format:format];
-    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
-        CGSize source = image.size;
-        if (source.width <= 0.0 || source.height <= 0.0) return;
-        CGFloat scale = MIN(targetSize / source.width, targetSize / source.height);
-        CGSize drawSize = CGSizeMake(source.width * scale, source.height * scale);
-        CGRect rect = CGRectMake((canvasSide - drawSize.width) / 2.0, (canvasSide - drawSize.height) / 2.0, drawSize.width, drawSize.height);
-        [image drawInRect:rect];
-    }];
-}
-
-static UIImage *PCWLoadCustomGlyph(void) {
-    NSString *bundlePath = [[NSBundle bundleForClass:NSClassFromString(@"PicsewCC") ?: [NSObject class]] bundlePath];
-    NSMutableArray<NSString *> *roots = [NSMutableArray array];
-    if (bundlePath) [roots addObject:[bundlePath stringByAppendingPathComponent:@"CustomIcons"]];
-    [roots addObject:kPCWIconDirectory];
-    NSArray<NSArray *> *candidates = @[
-        @[@"Icon@3x.png", @3.0],
-        @[@"Glyph@3x.png", @3.0],
-        @[@"Icon@2x.png", @2.0],
-        @[@"Glyph@2x.png", @2.0],
-        @[@"Icon.png", @1.0],
-        @[@"Glyph.png", @1.0]
-    ];
-    for (NSString *customRoot in roots) {
-        for (NSArray *candidate in candidates) {
-            NSString *path = [customRoot stringByAppendingPathComponent:candidate[0]];
-            NSData *data = [NSData dataWithContentsOfFile:path];
-            if (!data) continue;
-            UIImage *image = [UIImage imageWithData:data scale:[candidate[1] doubleValue]];
-            if (image.CGImage) return image;
-        }
-    }
-    return nil;
-}
-
-static UIImage *PCWLoadGlyph(void) {
-    UIImage *image = PCWLoadCustomGlyph();
-    if (!image) {
-        NSBundle *bundle = [NSBundle bundleForClass:NSClassFromString(@"PicsewCC") ?: [NSObject class]];
-        image = [UIImage imageNamed:@"Icon" inBundle:bundle compatibleWithTraitCollection:nil];
-    }
-    if (!image) return nil;
-    return PCWCreateGlyphCanvas(PCWCropTransparentGlyph(image));
-}
 
 #pragma mark - Live stitched preview monitor
 
@@ -359,29 +112,30 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     self.previewView.opaque=NO;
     self.previewView.clipsToBounds=NO;
     [self.view addSubview:self.previewView];
-    self.saveButton=[self button:@"保存" tint:UIColor.systemGreenColor action:@selector(saveTapped)];
-    self.deleteButton=[self button:@"删除" tint:UIColor.systemRedColor action:@selector(deleteTapped)];
+    self.saveButton=[self button:@"保存" symbol:@"square.and.arrow.down" tint:UIColor.systemBlueColor action:@selector(saveTapped)];
+    self.deleteButton=[self button:@"删除" symbol:@"trash" tint:UIColor.systemRedColor action:@selector(deleteTapped)];
     [self.view addSubview:self.saveButton];
     [self.view addSubview:self.deleteButton];
 }
-- (UIButton *)button:(NSString *)title tint:(UIColor *)tint action:(SEL)action {
+- (UIButton *)button:(NSString *)title symbol:(NSString *)symbol tint:(UIColor *)tint action:(SEL)action {
     UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];
-    [button setTitle:title forState:UIControlStateNormal];
-    [button setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    button.titleLabel.font=[UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
-    button.backgroundColor=[tint colorWithAlphaComponent:0.86];
-    button.layer.cornerRadius=10.0;
-    button.layer.shadowColor=UIColor.blackColor.CGColor;
-    button.layer.shadowOpacity=0.2;
-    button.layer.shadowRadius=4.0;
-    button.layer.shadowOffset=CGSizeMake(0,2);
+    UIButtonConfiguration *config=[UIButtonConfiguration grayButtonConfiguration];
+    config.title=title;
+    config.image=[UIImage systemImageNamed:symbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:13.0 weight:UIImageSymbolWeightSemibold]];
+    config.imagePadding=4.0;
+    config.cornerStyle=UIButtonConfigurationCornerStyleCapsule;
+    config.baseForegroundColor=tint;
+    button.configuration=config;
     [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     return button;
 }
+
 - (void)updatePreview:(UIImage *)preview busy:(BOOL)busy canSave:(BOOL)canSave retry:(BOOL)retry saving:(BOOL)saving {
     if(![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(),^{[self updatePreview:preview busy:busy canSave:canSave retry:retry saving:saving];}); return; }
     if(preview) [UIView performWithoutAnimation:^{ self.previewView.image=preview; }];
-    [self.saveButton setTitle:busy?@"整理中…":(saving?@"保存中…":(retry?@"重试":@"保存")) forState:UIControlStateNormal];
+    UIButtonConfiguration *saveConfig=self.saveButton.configuration;
+    saveConfig.title=busy?@"整理中…":(saving?@"保存中…":(retry?@"重试":@"保存"));
+    self.saveButton.configuration=saveConfig;
     self.saveButton.enabled=canSave&&!busy&&!saving;
     self.deleteButton.enabled=!saving;
     self.saveButton.alpha=self.saveButton.enabled?1.0:0.48;
@@ -575,7 +329,6 @@ static NSArray<NSNumber *> *PCWExcludedWindowContexts(void) {
     NSMutableOrderedSet<NSNumber *> *set = [NSMutableOrderedSet orderedSet];
     NSArray<UIWindow *> *windows = @[];
     if (gPCWMonitorWindow) windows = [windows arrayByAddingObject:gPCWMonitorWindow];
-    if (gPCWHUDWindow) windows = [windows arrayByAddingObject:gPCWHUDWindow];
     for (UIWindow *w in windows) {
         @try {
             id context = [w.layer valueForKey:@"context"];
@@ -645,14 +398,13 @@ static void PCWMonitorDeleteTapped(void) {
     if(![NSThread isMainThread]){dispatch_async(dispatch_get_main_queue(),^{PCWMonitorDeleteTapped();});return;}
     if(gPCWState==PCWCaptureStateIdle || gPCWState==PCWCaptureStateSaving)return;
     ++gPCWStartGeneration;
-    [gPCWStartTimer invalidate];gPCWStartTimer=nil;
     PCWStopCaptureClock();
     gPCWRecordingActive=NO;gPCWSaving=NO;gPCWState=PCWCaptureStateIdle;
     SSScrollStitcher *discarded=gPCWAccumulator;
     if(!gPCWFrameQueue)gPCWFrameQueue=dispatch_queue_create("com.minis.scrollshot.capture",DISPATCH_QUEUE_SERIAL);
     dispatch_async(gPCWFrameQueue,^{if(gPCWAccumulator==discarded)gPCWAccumulator=nil;});
     gPCWPendingImage=nil;gPCWHasPendingResult=NO;gPCWHasCapturedFrame=NO;gPCWSaveWhenReady=NO;
-    PCWHUDHide();PCWMonitorHide();PCWSetSelectedProgrammatically(NO);
+    PCWMonitorHide();PCWSetSelectedProgrammatically(NO);
     NSLog(@"[ScrollshotCC] long screenshot deleted; no Photos or pasteboard write");
 }
 
@@ -668,7 +420,6 @@ static void PCWPhotoSaveCompleted(UIImage *image,NSError *error,BOOL saved) {
         NSLog(@"[ScrollshotCC] Photos save failed: %@",error);
         gPCWSaving=NO;gPCWState=PCWCaptureStateReview;
         PCWMonitorUpdate(nil,NO,YES,YES,NO);
-        PCWHUDShow(@"保存失败；可重试或删除",2.0);
         return;
     }
     if(image && gPCWCopyToPasteboard) {
@@ -678,7 +429,6 @@ static void PCWPhotoSaveCompleted(UIImage *image,NSError *error,BOOL saved) {
     gPCWSaving=NO;gPCWState=PCWCaptureStateIdle;gPCWHasPendingResult=NO;gPCWHasCapturedFrame=NO;
     gPCWPendingImage=nil;gPCWAccumulator=nil;
     PCWMonitorHide();PCWSetSelectedProgrammatically(NO);
-    PCWHUDShow(@"已保存到照片",2.0);
 }
 
 static void PCWBeginSavePendingImage(void) {
@@ -722,7 +472,6 @@ static void PCWFinishCapture(void) {
             if(!output) {
                 gPCWState=PCWCaptureStateReview;gPCWSaving=NO;
                 PCWMonitorUpdate(nil,NO,NO,NO,NO);
-                PCWHUDShow(@"没生成长图，请继续滑动或删除",2.0);
                 return;
             }
             gPCWPendingImage=output;gPCWHasPendingResult=YES;gPCWSaving=NO;gPCWState=PCWCaptureStateReview;
@@ -804,7 +553,6 @@ static void PCWTick(void) {
 }
 static void PCWStartCapture(void) {
     if (gPCWRecordingActive || gPCWSaving || gPCWState==PCWCaptureStateReview) return;
-    [gPCWStartTimer invalidate]; gPCWStartTimer = nil;
     gPCWState=PCWCaptureStateRecording;
     gPCWRecordingActive = YES;
     gPCWFrameCount = 0;
@@ -926,20 +674,16 @@ static void PCWStartCapture(void) {
         return;
     }
 
-    if (gPCWRecordingActive || gPCWStartTimer) return;
+    if (gPCWRecordingActive) return;
 
     // Lock the selected tile during startup to prevent duplicate sessions.
     gPCWState=PCWCaptureStateStarting;
-    // Tap: show the status popup, dismiss CC, wait 2s, hide popup, then vibrate/start.
-    PCWHUDShow(@"长截图正在运行", 0.0);
-    dispatch_async(dispatch_get_main_queue(), ^{ [self dismissControlCenter]; });
-    NSUInteger generation = ++gPCWStartGeneration;
-    gPCWStartTimer = [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:NO block:^(__unused NSTimer *timer) {
-        if (generation != gPCWStartGeneration) return;
-        gPCWStartTimer = nil;
-        PCWHUDHide();          // hide before vibrate/start so popup is never captured
-        PCWVibrate();          // first vibration: capture starts now
+    ++gPCWStartGeneration;
+    // Dismiss Control Center and start capture immediately (no 2-second delay).
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self dismissControlCenter];
+        PCWVibrate();
         PCWStartCapture();
-    }];
+    });
 }
 @end
