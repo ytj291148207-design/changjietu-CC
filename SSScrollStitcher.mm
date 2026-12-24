@@ -169,7 +169,7 @@ static NSInteger SSTopInsetRows(NSInteger h) {
     size_t tight=(size_t)w*4;
     NSMutableData *frame=[NSMutableData dataWithLength:(size_t)h*tight];
     if(!frame)return NO;
-    uint8_t *dst=frame.mutableBytes;
+    uint8_t *dst=(uint8_t *)frame.mutableBytes;
     for(int y=0;y<h;y++) memcpy(dst+(size_t)y*tight,pixels+(size_t)y*bytesPerRow,tight);
     return [self appendFrameData:frame width:w height:h];
 }
