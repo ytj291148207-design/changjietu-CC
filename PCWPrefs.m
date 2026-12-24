@@ -175,14 +175,10 @@ static NSBundle *PCWPrefsBundle(void) {
         [self.scrollView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
         [self.stack.topAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.topAnchor constant:kPCWSpace24],
         [self.stack.bottomAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.bottomAnchor constant:-kPCWSpace24],
-        [self.stack.leadingAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.leadingAnchor],
-        [self.stack.trailingAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.trailingAnchor],
-        [self.stack.centerXAnchor constraintEqualToAnchor:self.scrollView.frameLayoutGuide.centerXAnchor],
-        [self.stack.widthAnchor constraintLessThanOrEqualToConstant:340.0]
+        [self.scrollView.contentLayoutGuide.widthAnchor constraintEqualToAnchor:self.scrollView.frameLayoutGuide.widthAnchor],
+        [self.stack.leadingAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.leadingAnchor constant:40.0],
+        [self.stack.trailingAnchor constraintEqualToAnchor:self.scrollView.contentLayoutGuide.trailingAnchor constant:-40.0]
     ]];
-    NSLayoutConstraint *preferredWidth = [self.stack.widthAnchor constraintEqualToAnchor:self.scrollView.frameLayoutGuide.widthAnchor constant:-56.0];
-    preferredWidth.priority = UILayoutPriorityDefaultHigh;
-    preferredWidth.active = YES;
 }
 
 - (void)viewDidLayoutSubviews {
@@ -866,6 +862,11 @@ static NSBundle *PCWPrefsBundle(void) {
     PCWConfigSetObject(@"customURL", url);
     UIPasteboard.generalPasteboard.string = url;
     self.stateLabel.text = @"已复制";
+    UIAlertController *copied = [UIAlertController alertControllerWithTitle:@"已复制到剪贴板"
+                                                                     message:url
+                                                              preferredStyle:UIAlertControllerStyleAlert];
+    [copied addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:copied animated:YES completion:nil];
 }
 
 - (void)textFieldDidEndEditing:(UITextField *)textField {

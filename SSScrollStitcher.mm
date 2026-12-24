@@ -50,6 +50,19 @@ static double SSZNCCRange(const uint8_t *a,const uint8_t *b,int w,int dy,
     return (sxy-sx*sy/n)/sqrt(va*vb);
 }
 
+// Practical canvas budget instead of the old 11,000-row hard stop. 300 MB
+// keeps SpringBoard well below Jetsam limits while allowing very long
+// captures (around 20-25 full screens on a 3x phone). The actual number of
+// stored rows is capped at 120k to avoid overflow in image APIs.
+static NSInteger SSMaxCanvasRows(int width) {
+    const uint64_t budget = 300ull * 1024ull * 1024ull;
+    uint64_t rowBytes = (uint64_t)MAX(width, 1) * 4ull;
+    uint64_t rows = budget / MAX(rowBytes, 1ull);
+    if (rows > 120000ull) rows = 120000ull;
+    if (rows < 11000ull) rows = 11000ull;
+    return (NSInteger)rows;
+}
+
 static int SSFindOffset(const uint8_t *a,const uint8_t *b,int w,int h,double &quality) {
     int best=0; quality=-2.0;
     const int contentTop=h*25/100;
@@ -202,7 +215,7 @@ static NSInteger SSTopInsetRows(NSInteger h) {
         return NO;
     }
     self.badPairs=0;
-    const NSInteger maxHeight=11000; // safety cap
+    const NSInteger maxHeight=SSMaxCanvasRows(w); // dynamic memory budget, not a fixed short limit
     NSInteger seam=0;
     if(delta>=h||-delta>=h)return NO;       // no overlap between frames
     if(delta>0) {

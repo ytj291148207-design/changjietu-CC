@@ -184,8 +184,6 @@ UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName) {
 
     CGFloat scale = (CGFloat)screenW / shotW;
     NSInteger longH = (NSInteger)lrint(shotH * scale);
-    const NSInteger maxLong = 16000 - y0 - (H - y1);
-    if (longH > maxLong) longH = MAX(screenH, maxLong);
     NSInteger outH = y0 + longH + (H - y1);
     if (outH <= 0) return screenshot;
 
