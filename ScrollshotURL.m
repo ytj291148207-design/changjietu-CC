@@ -11,8 +11,8 @@
 #import <unistd.h>
 #import <QuartzCore/QuartzCore.h>
 
-// ScrollshotCC 1.1.3 external trigger tweak (SpringBoard + UIKit apps).
-// - URL trigger: ntoria://cjt (or custom URL) via Shortcuts / Safari / any app.
+// ScrollshotCC 1.1.4 external trigger tweak (SpringBoard + UIKit apps).
+// - URL trigger: ntonia://cjt (or the ntoria://cjt compatibility alias / custom URL) via Shortcuts / Safari / any app.
 // - Gestures (SpringBoard): double press volume +/- and long press power button.
 
 static const char kPCWURLStartNotification[] = "com.ntonia.scrollshotcc.urlstart";
@@ -157,6 +157,9 @@ static NSArray<NSString *> *PCWTriggerURLs(void) {
     NSMutableOrderedSet<NSString *> *set = [NSMutableOrderedSet orderedSet];
     NSString *normalizedDefault = PCWNormalizeURLString(kPCWDefaultURL);
     if (normalizedDefault.length) [set addObject:normalizedDefault];
+    // Accept the 1.1.3 settings typo as a compatibility alias.
+    NSString *legacyDefault = PCWNormalizeURLString(@"ntoria://cjt");
+    if (legacyDefault.length) [set addObject:legacyDefault];
     id custom = PCWPrefObject(@"customURL");
     if ([custom isKindOfClass:NSString.class]) {
         NSString *normalized = PCWNormalizeURLString(custom);

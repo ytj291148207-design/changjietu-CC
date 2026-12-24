@@ -184,6 +184,7 @@ static void PCWShowToast(NSString *message);
 
 @interface PCWMonitorController : UIViewController
 @property(nonatomic,strong) UIImageView *previewView;
+@property(nonatomic,strong) UILabel *loadingLabel;
 @property(nonatomic,strong) UIButton *duplicateButton;
 @property(nonatomic,strong) UIButton *saveButton;
 @property(nonatomic,strong) UIButton *deleteButton;
@@ -221,6 +222,13 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     self.previewView.opaque=NO;
     self.previewView.clipsToBounds=NO;
     [self.view addSubview:self.previewView];
+    self.loadingLabel=[UILabel new];
+    self.loadingLabel.text=@"正在加载预览…";
+    self.loadingLabel.textAlignment=NSTextAlignmentCenter;
+    self.loadingLabel.numberOfLines=0;
+    self.loadingLabel.font=[UIFont systemFontOfSize:12.0 weight:UIFontWeightMedium];
+    self.loadingLabel.textColor=UIColor.secondaryLabelColor;
+    [self.view addSubview:self.loadingLabel];
     self.duplicateButton=[self button:@"复制" symbol:@"doc.on.doc" tint:[UIColor colorWithRed:0.07 green:0.58 blue:0.65 alpha:1.0] action:@selector(copyTapped)];
     self.saveButton=[self button:@"保存" symbol:@"square.and.arrow.down" tint:UIColor.systemBlueColor action:@selector(saveTapped)];
     self.deleteButton=[self button:@"删除" symbol:@"trash" tint:UIColor.systemRedColor action:@selector(deleteTapped)];
@@ -250,7 +258,12 @@ static void PCWSetSnapshotExcluded(UIView *view) {
 
 - (void)updatePreview:(UIImage *)preview busy:(BOOL)busy canSave:(BOOL)canSave retry:(BOOL)retry saving:(BOOL)saving {
     if(![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(),^{[self updatePreview:preview busy:busy canSave:canSave retry:retry saving:saving];}); return; }
-    if(preview) [UIView performWithoutAnimation:^{ self.previewView.image=preview; }];
+    if(preview) {
+        [UIView performWithoutAnimation:^{ self.previewView.image=preview; }];
+        self.loadingLabel.hidden=YES;
+    } else if (!busy && !saving && !self.previewView.image) {
+        self.loadingLabel.hidden=NO;
+    }
     UIButtonConfiguration *saveConfig=self.saveButton.configuration;
     saveConfig.title=busy?@"整理中…":(saving?@"保存中…":(retry?@"重试":@"保存"));
     if(busy||saving||retry) {
@@ -275,6 +288,7 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     CGFloat y=CGRectGetHeight(bounds)-safe.bottom-bottom-totalH;
     y=MAX(safe.top+6.0,y);
     self.previewView.frame=CGRectMake(x,y,previewW,previewH);
+    self.loadingLabel.frame=self.previewView.frame;
     CGFloat buttonW=(previewW-buttonGap*2.0)/3.0;
     CGFloat by=y+previewH+gapY;
     self.duplicateButton.frame=CGRectMake(x,by,buttonW,buttonH);
@@ -489,13 +503,21 @@ static NSArray<NSNumber *> *PCWExcludedWindowContexts(void) {
     return set.array;
 }
 
-static PCWFastScreenSource *PCWGetFastSource(void) {
-    if (gPCWFastSource) return gPCWFastSource;
+static void PCWPrepareFastScreenSourceAsync(void) {
     CGSize size = UIScreen.mainScreen.bounds.size;
     CGFloat scale = UIScreen.mainScreen.scale;
-    gPCWFastSource = [[PCWFastScreenSource alloc] initWithSize:size scale:scale excludedContexts:PCWExcludedWindowContexts()];
-    if (!gPCWFastSource) NSLog(@"[ScrollshotCC] CARenderServerSnapshot fast source unavailable");
-    return gPCWFastSource;
+    NSArray<NSNumber *> *contexts = PCWExcludedWindowContexts();
+    NSUInteger generation = gPCWStartGeneration;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        @autoreleasepool {
+            PCWFastScreenSource *source = [[PCWFastScreenSource alloc] initWithSize:size scale:scale excludedContexts:contexts];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (generation != gPCWStartGeneration || !gPCWRecordingActive) return;
+                gPCWFastSource = source;
+                if (!source) NSLog(@"[ScrollshotCC] CARenderServerSnapshot fast source unavailable; using screenshot fallback");
+            });
+        }
+    });
 }
 
 static void PCWTick(void);
@@ -686,9 +708,12 @@ static void PCWTick(void) {
     BOOL ccVisible = PCWControlCenterVisible();
     if (ccVisible && (gPCWFrameCount > 0 || now - gPCWStartTime < 0.9)) return;
     if (gPCWSampleInFlight) return;
-    PCWFastScreenSource *source = PCWGetFastSource();
+    PCWFastScreenSource *source = gPCWFastSource;
     UIImage *fallbackImage = nil;
     if (!source) {
+        // Do not block the main thread while the IOSurface fast source is being
+        // prepared. Keep using the lightweight SpringBoard screenshot fallback
+        // until the fast source is ready, so the first preview appears promptly.
         fallbackImage = _UICreateScreenUIImage();
         if (!fallbackImage) return;
     }
@@ -762,7 +787,7 @@ static void PCWStartCapture(void) {
     }
     [gPCWDisplayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     gPCWFastSource = nil;
-    PCWGetFastSource();
+    PCWPrepareFastScreenSourceAsync();
     PCWSetSelectedProgrammatically(YES);
     NSLog(@"[ScrollshotCC] SpringBoard full-screen capture started; waiting for user save");
 }

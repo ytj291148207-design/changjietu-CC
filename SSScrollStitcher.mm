@@ -286,9 +286,11 @@ static NSInteger SSTopInsetRows(NSInteger h) {
     }
     NSInteger next=self.distance+delta;
     if(delta<0) {
-        // Reverse scroll: the current viewport moved toward the old canvas top.
-        // Keep overlap rows intact. Only prepend/copy rows when the viewport
-        // exposes content above the current canvas origin.
+        // Backtracking/recovery pass: the current viewport moved toward the
+        // canvas origin. Re-write every currently visible content row at its
+        // mapped canvas position. If the user scrolls back over a bad seam and
+        // then forward again, these fresh pixels replace the old overlap instead
+        // of leaving the previously stitched error permanently baked in.
         size_t rowBytes=(size_t)w*4;
         NSInteger newTopRows=0;
         if(next<0) {
@@ -303,22 +305,21 @@ static NSInteger SSTopInsetRows(NSInteger h) {
         if(self.pageData.length<needed)self.pageData.length=needed;
         uint8_t *dst=(uint8_t *)self.pageData.mutableBytes;
         const uint8_t *src=(const uint8_t *)frame.bytes;
+        NSInteger sourceStart=self.topInset;
+        NSInteger sourceRows=MAX(0,h-sourceStart);
+        NSInteger destStart=next+sourceStart;
+        NSInteger canvasRows=(NSInteger)(self.pageData.length/rowBytes);
+        NSInteger writableRows=MAX(0,MIN(sourceRows,canvasRows-destStart));
+        if(writableRows>0 && destStart>=0) {
+            memcpy(dst+(size_t)destStart*rowBytes,
+                   src+(size_t)sourceStart*rowBytes,
+                   (size_t)writableRows*rowBytes);
+        }
         if(newTopRows>0) {
-            // After prependRows, old pixels begin at row newTopRows. The first
-            // frame's scrolling content below the fixed top inset maps into the
-            // newly prepended rows; copy only that visible new prefix, preserving
-            // the overlap already stored in the shifted canvas.
-            NSInteger prefix=MIN(newTopRows,h-self.topInset);
-            if(prefix>0) {
-                size_t destRow=(size_t)(self.topInset+newTopRows-prefix);
-                size_t sourceRow=(size_t)self.topInset;
-                size_t rows=(size_t)prefix;
-                if((destRow+rows)*rowBytes>self.pageData.length)return NO;
-                memcpy(dst+destRow*rowBytes,src+sourceRow*rowBytes,rows*rowBytes);
-            }
             self.topStrip=[frame subdataWithRange:NSMakeRange(0,(NSUInteger)self.topInset*rowBytes)];
         }
         self.distance=next;
+        self.totalRows=MAX(self.totalRows,next+h);
         self.lastFrameData=frame;
         self.count++;
         return YES;

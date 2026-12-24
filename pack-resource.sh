@@ -18,7 +18,7 @@ Package: $PACKAGE
 Name: 滚动长截图套壳素材包
 Version: $VERSION
 Architecture: iphoneos-arm
-Description: 滚动长截图 204 款真机套壳素材资源包（需配合「滚动长截图」主插件 1.1.3+ 使用）
+Description: 滚动长截图 204 款真机套壳素材资源包（需配合「滚动长截图」主插件 1.1.4+ 使用）
 Maintainer: Ntonia
 Author: Ntonia
 Section: 工具

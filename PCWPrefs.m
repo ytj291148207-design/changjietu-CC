@@ -559,7 +559,10 @@ static NSBundle *PCWPrefsBundle(void) {
     }
 
     NSString *customURL = PCWConfigString(@"customURL", @"ntonia://cjt");
-    if (customURL.length == 0) customURL = @"ntonia://cjt";
+    if (customURL.length == 0) {
+        customURL = @"ntonia://cjt";
+        PCWConfigSetObject(@"customURL", customURL);
+    }
     self.urlRow.subtitleLabel.text = [NSString stringWithFormat:@"%@ · 点击自定义", customURL];
 
     CGFloat iconSize = fmax(8.0, fmin(48.0, PCWConfigDouble(@"iconSize", 24.0)));
@@ -943,8 +946,8 @@ static NSBundle *PCWPrefsBundle(void) {
     [copyRow addTarget:self action:@selector(copyTapped) forControlEvents:UIControlEventTouchUpInside];
     [card addArrangedSubview:copyRow];
 
-    [self.stack addArrangedSubview:[self hintView:@"在任意 App、Safari 或快捷指令里打开上方这个自定义 URL 才会启动滚动长截图。只精确匹配该地址，其他 URL（包括 ntoria:// 开头但内容不同的地址）不会被拦截。"]];
-    [self.stack addArrangedSubview:[self hintView:@"快捷指令示例：添加「打开 URL」动作，填入上方显示的自定义 URL，运行后立即震动并开始采集，滑动要截的内容即可（已修复快捷指令无法呼出的问题）。"]];
+    [self.stack addArrangedSubview:[self hintView:@"在任意 App、Safari 或快捷指令里打开上方这个自定义 URL 才会启动滚动长截图。只精确匹配该地址，其他 URL（包括 ntoria:// / ntonia:// 开头但内容不同的地址）不会被拦截。"]];
+    [self.stack addArrangedSubview:[self hintView:@"快捷指令设置：新建快捷指令 → 添加操作 → 搜索「打开 URL」并点蓝色 + 添加（不要只添加「URL」动作）→ 在「打开 URL」里填上方链接 → 点 ▶ 运行。"]];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -954,7 +957,10 @@ static NSBundle *PCWPrefsBundle(void) {
 
 - (void)reloadField {
     NSString *url = PCWConfigString(@"customURL", @"ntonia://cjt");
-    if (url.length == 0) url = @"ntonia://cjt";
+    if (url.length == 0) {
+        url = @"ntonia://cjt";
+        PCWConfigSetObject(@"customURL", url);
+    }
     if (![self.urlField isFirstResponder]) self.urlField.text = url;
     self.stateLabel.text = @"已保存";
 }
