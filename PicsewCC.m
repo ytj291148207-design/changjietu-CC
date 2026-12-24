@@ -487,8 +487,8 @@ static CFStringRef PCWDlsymCFString(void *handle, const char *name) {
         gPCWIOSurfaceUnlock = (PCWIOSurfaceUnlockFn)dlsym(io ? io : RTLD_DEFAULT, "IOSurfaceUnlock");
         gPCWIOSurfaceBase = (PCWIOSurfaceGetBaseAddressFn)dlsym(io ? io : RTLD_DEFAULT, "IOSurfaceGetBaseAddress");
         gPCWIOSurfaceRowBytes = (PCWIOSurfaceGetBytesPerRowFn)dlsym(io ? io : RTLD_DEFAULT, "IOSurfaceGetBytesPerRow");
-        if (!gPCWSnapshot || !gPCWIOSurfaceCreate || !gPCWIOSurfaceLock || !gPCWIOSurfaceUnlock || !gPCWIOSurfaceBase || !gPCWIOSurfaceRowBytes) return nil;
     });
+    if (!gPCWSnapshot || !gPCWIOSurfaceCreate || !gPCWIOSurfaceLock || !gPCWIOSurfaceUnlock || !gPCWIOSurfaceBase || !gPCWIOSurfaceRowBytes) return nil;
     int w = (int)llround(points.width * scale);
     int h = (int)llround(points.height * scale);
     if (w < 64 || h < 64) return nil;
