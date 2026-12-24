@@ -45,13 +45,9 @@ jobs:
           cd ../..
           test -x tools/lldroot/usr/lib/llvm-24/bin/ld64.lld
 
-      - name: Prepare mockups
+      - name: Prepare scripts
         run: |
-          unzip -q -o assets/mockups.zip -d Resources
-          mkdir -p PrefsResources/Mockups
-          cp -a Resources/Mockups/manifest.json PrefsResources/Mockups/
-          cp -a Resources/Mockups/thumbs PrefsResources/Mockups/
-          chmod 0755 roothide-repack.sh layout/DEBIAN/preinst tools/clang-wrap.sh tools/clangxx-wrap.sh tools/ld64-lld-wrapper.sh tools/lld-bin.sh
+          chmod 0755 roothide-repack.sh layout/DEBIAN/preinst pack-resource.sh tools/clang-wrap.sh tools/clangxx-wrap.sh tools/ld64-lld-wrapper.sh tools/lld-bin.sh
 
       - name: Build rootless + roothide
         run: |
@@ -63,6 +59,7 @@ jobs:
           mkdir -p dist
           cp "$ROOTLESS" "dist/滚动长截图-${VERSION}-rootless.deb"
           ./roothide-repack.sh "$ROOTLESS" "dist/滚动长截图-${VERSION}-roothide.deb"
+          ./pack-resource.sh
           for f in dist/*.deb; do
             echo "=== $f"
             dpkg-deb -f "$f" Package Name Version Architecture Section
