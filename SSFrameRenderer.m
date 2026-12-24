@@ -139,9 +139,9 @@ static CGFloat SSHoleRadius(NSString *fileName, CGImageRef image, int x0, int y0
                                              kCGImageAlphaPremultipliedLast);
     CGColorSpaceRelease(cs);
     if (!ctx) { free(buf); return 0.0; }
-    // Draw a 1-px column at the left edge of the screen opening, top row first.
-    CGContextTranslateCTM(ctx, 0.0, (CGFloat)bh);
-    CGContextScaleCTM(ctx, 1.0, -1.0);
+    // Draw a 1-px column at the left edge of the screen opening. Quartz's
+    // bitmap buffer is already stored top-row first (same convention used by
+    // SSRGBAData), so do not flip the context here.
     CGImageRef column = SSCrop(image, CGRectMake(x0, y0, 1, bh));
     if (column) {
         CGContextDrawImage(ctx, CGRectMake(0, 0, 1, (CGFloat)bh), column);
