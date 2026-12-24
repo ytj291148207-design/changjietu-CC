@@ -183,7 +183,7 @@ static void PCWShowToast(NSString *message);
 
 @interface PCWMonitorController : UIViewController
 @property(nonatomic,strong) UIImageView *previewView;
-@property(nonatomic,strong) UIButton *copyButton;
+@property(nonatomic,strong) UIButton *copyImageButton;
 @property(nonatomic,strong) UIButton *saveButton;
 @property(nonatomic,strong) UIButton *deleteButton;
 - (void)updatePreview:(UIImage *)preview busy:(BOOL)busy canSave:(BOOL)canSave retry:(BOOL)retry saving:(BOOL)saving;
@@ -197,7 +197,7 @@ static void PCWShowToast(NSString *message);
     UIView *hit=[super hitTest:point withEvent:event];
     PCWMonitorController *controller=(PCWMonitorController *)self.rootViewController;
     if(!hit||![controller isKindOfClass:PCWMonitorController.class])return nil;
-    if([hit isDescendantOfView:controller.copyButton] || [hit isDescendantOfView:controller.saveButton] || [hit isDescendantOfView:controller.deleteButton]) return hit;
+    if([hit isDescendantOfView:controller.copyImageButton] || [hit isDescendantOfView:controller.saveButton] || [hit isDescendantOfView:controller.deleteButton]) return hit;
     return nil; // Preview itself never intercepts page scrolling.
 }
 @end
@@ -220,10 +220,10 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     self.previewView.opaque=NO;
     self.previewView.clipsToBounds=NO;
     [self.view addSubview:self.previewView];
-    self.copyButton=[self button:@"复制" symbol:@"doc.on.doc" tint:[UIColor colorWithRed:0.07 green:0.58 blue:0.65 alpha:1.0] action:@selector(copyTapped)];
+    self.copyImageButton=[self button:@"复制" symbol:@"doc.on.doc" tint:[UIColor colorWithRed:0.07 green:0.58 blue:0.65 alpha:1.0] action:@selector(copyTapped)];
     self.saveButton=[self button:@"保存" symbol:@"square.and.arrow.down" tint:UIColor.systemBlueColor action:@selector(saveTapped)];
     self.deleteButton=[self button:@"删除" symbol:@"trash" tint:UIColor.systemRedColor action:@selector(deleteTapped)];
-    [self.view addSubview:self.copyButton];
+    [self.view addSubview:self.copyImageButton];
     [self.view addSubview:self.saveButton];
     [self.view addSubview:self.deleteButton];
 }
@@ -237,9 +237,9 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     config.cornerStyle=UIButtonConfigurationCornerStyleCapsule;
     config.baseForegroundColor=tint;
     config.titleLineBreakMode=NSLineBreakByClipping;
-    config.titleTextAttributesTransformer=^NSAttributedString *(NSAttributedString *incoming) {
-        NSMutableAttributedString *out=[incoming mutableCopy];
-        [out addAttribute:NSFontAttributeName value:[UIFont systemFontOfSize:10.5 weight:UIFontWeightSemibold] range:NSMakeRange(0,out.length)];
+    config.titleTextAttributesTransformer=^NSDictionary<NSAttributedStringKey,id> *(NSDictionary<NSAttributedStringKey,id> *incoming) {
+        NSMutableDictionary<NSAttributedStringKey,id> *out=[incoming mutableCopy];
+        out[NSFontAttributeName]=[UIFont systemFontOfSize:10.5 weight:UIFontWeightSemibold];
         return out;
     };
     button.configuration=config;
@@ -259,10 +259,10 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     }
     self.saveButton.configuration=saveConfig;
     self.saveButton.enabled=canSave&&!busy&&!saving;
-    self.copyButton.enabled=canSave&&!busy&&!saving;
+    self.copyImageButton.enabled=canSave&&!busy&&!saving;
     self.deleteButton.enabled=!saving;
     self.saveButton.alpha=self.saveButton.enabled?1.0:0.48;
-    self.copyButton.alpha=self.copyButton.enabled?1.0:0.48;
+    self.copyImageButton.alpha=self.copyImageButton.enabled?1.0:0.48;
     self.deleteButton.alpha=self.deleteButton.enabled?1.0:0.48;
 }
 - (void)viewDidLayoutSubviews {
@@ -276,7 +276,7 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     self.previewView.frame=CGRectMake(x,y,previewW,previewH);
     CGFloat buttonW=(previewW-buttonGap*2.0)/3.0;
     CGFloat by=y+previewH+gapY;
-    self.copyButton.frame=CGRectMake(x,by,buttonW,buttonH);
+    self.copyImageButton.frame=CGRectMake(x,by,buttonW,buttonH);
     self.saveButton.frame=CGRectMake(x+buttonW+buttonGap,by,buttonW,buttonH);
     self.deleteButton.frame=CGRectMake(x+(buttonW+buttonGap)*2.0,by,buttonW,buttonH);
 }
