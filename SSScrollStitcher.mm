@@ -72,10 +72,10 @@ static int SSFindOffset(const uint8_t *a,const uint8_t *b,int w,int h,double &qu
     };
     int coarse=std::max(2,h/640);
     // Sparse coarse sampling keeps the 30 Hz capture budget; refine below uses dense samples.
-    for(int d=-h*60/100;d<h*60/100;d+=coarse)test(d,std::max(3,h/120),std::max(8,w/45));
+    for(int d=-h*45/100;d<h*45/100;d+=coarse)test(d,std::max(6,h/70),std::max(10,w/50));
     int center=best;quality=-2.0;
     int refine=std::max(1,h/1800);
-    for(int d=center-3*refine;d<=center+3*refine;d+=refine)test(d,std::max(2,h/600),std::max(6,w/100));
+    for(int d=center-3*refine;d<=center+3*refine;d+=refine)test(d,std::max(3,h/500),std::max(8,w/80));
     return best;
 }
 @interface SSScrollStitcher ()
