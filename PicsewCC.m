@@ -67,6 +67,7 @@ static SSScrollStitcher *gPCWAccumulator = nil;
 static dispatch_queue_t gPCWFrameQueue;
 static NSUInteger gPCWFrameCount = 0;
 static CFTimeInterval gPCWLastCaptureTime = 0;
+static CFTimeInterval gPCWStartTime = 0;
 static BOOL gPCWCopyToPasteboard = NO;
 static BOOL gPCWCopyWhenReady = NO;
 static NSHashTable *gPCWModuleInstances = nil;
@@ -682,7 +683,8 @@ static void PCWTick(void) {
     CFTimeInterval now = CACurrentMediaTime();
     if (now - gPCWLastCaptureTime < 0.030) return;
     gPCWLastCaptureTime = now;
-    if (PCWControlCenterVisible()) return;
+    BOOL ccVisible = PCWControlCenterVisible();
+    if (ccVisible && (gPCWFrameCount > 0 || now - gPCWStartTime < 0.9)) return;
     if (gPCWSampleInFlight) return;
     PCWFastScreenSource *source = PCWGetFastSource();
     UIImage *fallbackImage = nil;
@@ -738,6 +740,7 @@ static void PCWStartCapture(void) {
     gPCWCopyWhenReady=NO;
     gPCWHasCapturedFrame=NO;
     gPCWLastCaptureTime = 0;
+    gPCWStartTime = CACurrentMediaTime();
     gPCWFrameTemplate = PCWConfigInteger(@"frameTemplate", SSFrameTemplateNone);
     if (gPCWFrameTemplate < 0 || gPCWFrameTemplate >= SSFrameTemplateCount) gPCWFrameTemplate = SSFrameTemplateNone;
     gPCWFrameMockup=PCWConfigString(@"frameMockup", @"");
