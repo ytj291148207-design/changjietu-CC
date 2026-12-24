@@ -29,16 +29,14 @@ static NSData *SSRGBAData(UIImage *image,int *w,int *h) {
     return data;
 }
 
-// Vertical translation search using two separated content bands. Fixed navigation
-// chrome near the top and the home/footer area near the bottom are excluded, which
-// is particularly important when the scroll direction reverses.
-static double SSZNCCRange(const uint8_t *a,const uint8_t *b,int w,int h,int dy,
-                          int bandTop,int bandBottom,int rowStep,int colStep) {
-    int top=std::max(bandTop,bandTop-dy);
-    int end=std::min(std::min(bandBottom,bandBottom-dy),h-dy);
-    if(end<=top)return -2.0;
+// Vertical translation search adapted from ScrollShotCC. Correlate two halves of the
+// actual overlap inside the scrollable region instead of fixed screen rows; this
+// rejects stationary nav/footer chrome and improves reverse-scroll stability.
+static double SSZNCCRange(const uint8_t *a,const uint8_t *b,int w,int dy,
+                          int sampleTop,int sampleBottom,int rowStep,int colStep) {
+    if(sampleBottom<=sampleTop)return -2.0;
     double sx=0,sy=0,sxx=0,syy=0,sxy=0,n=0;
-    for(int y=top;y<end;y+=rowStep) {
+    for(int y=sampleTop;y<sampleBottom;y+=rowStep) {
         const uint8_t *pa=a+(size_t)(y+dy)*w*4;
         const uint8_t *pb=b+(size_t)y*w*4;
         for(int x=w/16;x<w*9/10;x+=colStep) {
@@ -53,20 +51,23 @@ static double SSZNCCRange(const uint8_t *a,const uint8_t *b,int w,int h,int dy,
 }
 
 static int SSFindOffset(const uint8_t *a,const uint8_t *b,int w,int h,double &quality) {
-    int best=0;quality=-2.0;
-    const int band1Top=h*28/100, band1Bottom=h*52/100;
-    const int band2Top=h*56/100, band2Bottom=h*82/100;
+    int best=0; quality=-2.0;
+    const int contentTop=h*25/100;
+    const int contentBottom=h*89/100;
     auto test=[&](int dy,int rowStep,int colStep) {
-        double s1=SSZNCCRange(a,b,w,h,dy,band1Top,band1Bottom,rowStep,colStep);
-        double s2=SSZNCCRange(a,b,w,h,dy,band2Top,band2Bottom,rowStep,colStep);
+        int lo=std::max(contentTop,contentTop-dy);
+        int hi=std::min(contentBottom,contentBottom-dy);
+        if(hi<=lo)return;
+        int mid=lo+(hi-lo)/2;
+        double s1=SSZNCCRange(a,b,w,dy,lo,mid,rowStep,colStep);
+        double s2=SSZNCCRange(a,b,w,dy,mid,hi,rowStep,colStep);
         bool v1=s1>-1.0,v2=s2>-1.0;
         double score=-2.0;
         if(v1&&v2) {
             score=(s1+s2)*0.5;
-            // A repeated header/footer that matches in only one band should not win.
-            if(std::abs(s1-s2)>0.22) score-=0.08;
-        } else if(v1) score=s1-0.05;
-        else if(v2) score=s2-0.05;
+            if(std::abs(s1-s2)>0.26) score-=0.07; // repeated or stationary chrome in one half
+        } else if(v1) score=s1-0.04;
+        else if(v2) score=s2-0.04;
         if(score>quality){quality=score;best=dy;}
     };
     int coarse=std::max(2,h/640);
