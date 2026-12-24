@@ -187,7 +187,6 @@ static BOOL PCWIsTriggerURL(NSURL *url) {
 // exported C entry directly instead of depending on a CC module instance)
 // ---------------------------------------------------------------------------
 
-static void *gCoreHandle = NULL;
 static PCWStartExternalFn gStartExternal = NULL;
 static PCWIsIdleFn gIsIdleExternal = NULL;
 
@@ -251,7 +250,6 @@ static BOOL PCWEnsureCoreLoaded(void) {
             continue;
         }
         PCWURLLog(@"dlopen ok: %@", path);
-        gCoreHandle = handle;
         gStartExternal = (PCWStartExternalFn)dlsym(handle, "PCWStartFromExternalTrigger");
         gIsIdleExternal = (PCWIsIdleFn)dlsym(handle, "PCWIsSessionIdleForTrigger");
         if (gStartExternal && gIsIdleExternal) return YES;
@@ -399,7 +397,6 @@ static void PCWHookMethod(Class cls, SEL sel, IMP replacement, IMP *original) {
 static PCWVolumeButtonIMP gOrigVolumeButton = NULL;
 static PCWPhysicalButtonIMP gOrigPhysicalButton = NULL;
 static BOOL gVolumeHookInstalled = NO;
-static BOOL gPhysicalHookInstalled = NO;
 static BOOL gPendingVolActive = NO;
 static long long gPendingVolType = 0;
 static BOOL gPendingVolUpSeen = NO;
@@ -565,7 +562,6 @@ static void PCWInstallGestureHooks(void) {
         if (method) {
             gOrigPhysicalButton = (PCWPhysicalButtonIMP)method_getImplementation(method);
             method_setImplementation(method, (IMP)PCWPhysicalButtonHook);
-            gPhysicalHookInstalled = YES;
             PCWURLLog(@"physical button hook installed");
         } else {
             PCWURLLog(@"_handlePhysicalButtonEvent: not found");
