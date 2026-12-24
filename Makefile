@@ -3,6 +3,20 @@ export THEOS_PACKAGE_DIR = build
 ARCHS = arm64 arm64e
 TARGET := iphone:clang:16.5:15.0
 
+# The 204 Picsew mockup assets live in assets/mockups.zip (kept out of git
+# worktrees to save space). Prepare them automatically for bare `make package`
+# builds too, not only through build.sh — otherwise the Preferences bundle and
+# the CC capture bundle ship without any frames/material thumbnails.
+MOCKUP_MANIFEST := Resources/Mockups/manifest.json
+PREFS_MOCKUP_MANIFEST := PrefsResources/Mockups/manifest.json
+$(shell if [ ! -f "$(MOCKUP_MANIFEST)" ] || [ ! -f "$(PREFS_MOCKUP_MANIFEST)" ] || [ ! -d Resources/Mockups/thumbs ] || [ ! -d PrefsResources/Mockups/thumbs ]; then \
+    rm -rf Resources/Mockups PrefsResources/Mockups; \
+    unzip -q -o assets/mockups.zip -d Resources; \
+    mkdir -p PrefsResources/Mockups; \
+    cp -a Resources/Mockups/manifest.json PrefsResources/Mockups/; \
+    cp -a Resources/Mockups/thumbs PrefsResources/Mockups/; \
+fi)
+
 include $(THEOS)/makefiles/common.mk
 
 BUNDLE_NAME = PicsewCC ScrollshotCCPrefs
