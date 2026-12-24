@@ -183,7 +183,7 @@ static void PCWShowToast(NSString *message);
 
 @interface PCWMonitorController : UIViewController
 @property(nonatomic,strong) UIImageView *previewView;
-@property(nonatomic,strong) UIButton *copyImageButton;
+@property(nonatomic,strong) UIButton *duplicateButton;
 @property(nonatomic,strong) UIButton *saveButton;
 @property(nonatomic,strong) UIButton *deleteButton;
 - (void)updatePreview:(UIImage *)preview busy:(BOOL)busy canSave:(BOOL)canSave retry:(BOOL)retry saving:(BOOL)saving;
@@ -197,7 +197,7 @@ static void PCWShowToast(NSString *message);
     UIView *hit=[super hitTest:point withEvent:event];
     PCWMonitorController *controller=(PCWMonitorController *)self.rootViewController;
     if(!hit||![controller isKindOfClass:PCWMonitorController.class])return nil;
-    if([hit isDescendantOfView:controller.copyImageButton] || [hit isDescendantOfView:controller.saveButton] || [hit isDescendantOfView:controller.deleteButton]) return hit;
+    if([hit isDescendantOfView:controller.duplicateButton] || [hit isDescendantOfView:controller.saveButton] || [hit isDescendantOfView:controller.deleteButton]) return hit;
     return nil; // Preview itself never intercepts page scrolling.
 }
 @end
@@ -220,10 +220,10 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     self.previewView.opaque=NO;
     self.previewView.clipsToBounds=NO;
     [self.view addSubview:self.previewView];
-    self.copyImageButton=[self button:@"复制" symbol:@"doc.on.doc" tint:[UIColor colorWithRed:0.07 green:0.58 blue:0.65 alpha:1.0] action:@selector(copyTapped)];
+    self.duplicateButton=[self button:@"复制" symbol:@"doc.on.doc" tint:[UIColor colorWithRed:0.07 green:0.58 blue:0.65 alpha:1.0] action:@selector(copyTapped)];
     self.saveButton=[self button:@"保存" symbol:@"square.and.arrow.down" tint:UIColor.systemBlueColor action:@selector(saveTapped)];
     self.deleteButton=[self button:@"删除" symbol:@"trash" tint:UIColor.systemRedColor action:@selector(deleteTapped)];
-    [self.view addSubview:self.copyImageButton];
+    [self.view addSubview:self.duplicateButton];
     [self.view addSubview:self.saveButton];
     [self.view addSubview:self.deleteButton];
 }
@@ -259,10 +259,10 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     }
     self.saveButton.configuration=saveConfig;
     self.saveButton.enabled=canSave&&!busy&&!saving;
-    self.copyImageButton.enabled=canSave&&!busy&&!saving;
+    self.duplicateButton.enabled=canSave&&!busy&&!saving;
     self.deleteButton.enabled=!saving;
     self.saveButton.alpha=self.saveButton.enabled?1.0:0.48;
-    self.copyImageButton.alpha=self.copyImageButton.enabled?1.0:0.48;
+    self.duplicateButton.alpha=self.duplicateButton.enabled?1.0:0.48;
     self.deleteButton.alpha=self.deleteButton.enabled?1.0:0.48;
 }
 - (void)viewDidLayoutSubviews {
@@ -276,7 +276,7 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     self.previewView.frame=CGRectMake(x,y,previewW,previewH);
     CGFloat buttonW=(previewW-buttonGap*2.0)/3.0;
     CGFloat by=y+previewH+gapY;
-    self.copyImageButton.frame=CGRectMake(x,by,buttonW,buttonH);
+    self.duplicateButton.frame=CGRectMake(x,by,buttonW,buttonH);
     self.saveButton.frame=CGRectMake(x+buttonW+buttonGap,by,buttonW,buttonH);
     self.deleteButton.frame=CGRectMake(x+(buttonW+buttonGap)*2.0,by,buttonW,buttonH);
 }
