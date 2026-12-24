@@ -8,6 +8,7 @@
 #import <notify.h>
 #import <string.h>
 #import <stdlib.h>
+#include <dlfcn.h>
 #import "SSScrollStitcher.h"
 #import "SSFrameRenderer.h"
 #import "PCWConfig.h"
@@ -53,7 +54,6 @@ typedef NS_ENUM(NSInteger, PCWCaptureState) { PCWCaptureStateIdle=0, PCWCaptureS
 static PCWCaptureState gPCWState=PCWCaptureStateIdle;
 static UIImage *gPCWPendingImage=nil;
 static BOOL gPCWHasPendingResult=NO;
-static NSUInteger gPCWLastPreviewFrame=0;
 static NSUInteger gPCWStartGeneration = 0;
 static NSInteger gPCWFrameTemplate = SSFrameTemplateNone;
 static NSString *gPCWFrameMockup=nil;
@@ -62,6 +62,8 @@ static BOOL gPCWSaveWhenReady=NO;
 static int gPCWIconToken = -1;
 static NSTimer *gPCWStartTimer = nil;
 static NSTimer *gPCWCaptureTimer = nil;
+static CADisplayLink *gPCWDisplayLink = nil;
+static BOOL gPCWSampleInFlight = NO;
 static SSScrollStitcher *gPCWAccumulator = nil;
 static dispatch_queue_t gPCWFrameQueue;
 static NSUInteger gPCWFrameCount = 0;
@@ -436,9 +438,174 @@ static void PCWMonitorUpdate(UIImage *preview, BOOL busy, BOOL canSave, BOOL ret
     [gPCWMonitorController updatePreview:preview busy:busy canSave:canSave retry:retry saving:saving];
 }
 
+
+#pragma mark - Clippa-style fast capture source (CARenderServerSnapshot + IOSurface)
+
+typedef void *(*PCWIOSurfaceCreateFn)(CFDictionaryRef);
+typedef int (*PCWIOSurfaceLockFn)(void *, uint32_t, void *);
+typedef int (*PCWIOSurfaceUnlockFn)(void *, uint32_t, void *);
+typedef void *(*PCWIOSurfaceGetBaseAddressFn)(void *);
+typedef size_t (*PCWIOSurfaceGetBytesPerRowFn)(void *);
+typedef int (*PCWCARenderServerSnapshotFn)(uint32_t, CFDictionaryRef);
+
+static PCWIOSurfaceCreateFn gPCWIOSurfaceCreate;
+static PCWIOSurfaceLockFn gPCWIOSurfaceLock;
+static PCWIOSurfaceUnlockFn gPCWIOSurfaceUnlock;
+static PCWIOSurfaceGetBaseAddressFn gPCWIOSurfaceBase;
+static PCWIOSurfaceGetBytesPerRowFn gPCWIOSurfaceRowBytes;
+static PCWCARenderServerSnapshotFn gPCWSnapshot;
+
+static CFStringRef PCWDlsymCFString(void *handle, const char *name) {
+    void *p = dlsym(handle ? handle : RTLD_DEFAULT, name);
+    return p ? *(CFStringRef *)p : NULL;
+}
+
+@interface PCWFastScreenSource : NSObject
+@property(nonatomic) int width;
+@property(nonatomic) int height;
+@property(nonatomic,strong) NSDictionary *options;
+@property(nonatomic) uint64_t lastHash;
+@property(nonatomic) BOOL hasHash;
+@property(nonatomic) void *surface;
+- (instancetype)initWithSize:(CGSize)points scale:(CGFloat)scale excludedContexts:(NSArray<NSNumber *> *)contexts;
+- (BOOL)captureChangedWithHandler:(void (^)(const uint8_t *pixels, size_t bytesPerRow, int width, int height))handler;
+@end
+
+@implementation PCWFastScreenSource
+- (instancetype)initWithSize:(CGSize)points scale:(CGFloat)scale excludedContexts:(NSArray<NSNumber *> *)contexts {
+    self = [super init];
+    if (!self) return nil;
+    static dispatch_once_t onceToken;
+    static void *qc = NULL;
+    static void *io = NULL;
+    dispatch_once(&onceToken, ^{
+        qc = dlopen("/System/Library/Frameworks/QuartzCore.framework/QuartzCore", RTLD_LAZY | RTLD_GLOBAL);
+        io = dlopen("/System/Library/PrivateFrameworks/IOSurface.framework/IOSurface", RTLD_LAZY | RTLD_GLOBAL);
+        gPCWSnapshot = (PCWCARenderServerSnapshotFn)dlsym(qc ? qc : RTLD_DEFAULT, "CARenderServerSnapshot");
+        gPCWIOSurfaceCreate = (PCWIOSurfaceCreateFn)dlsym(io ? io : RTLD_DEFAULT, "IOSurfaceCreate");
+        gPCWIOSurfaceLock = (PCWIOSurfaceLockFn)dlsym(io ? io : RTLD_DEFAULT, "IOSurfaceLock");
+        gPCWIOSurfaceUnlock = (PCWIOSurfaceUnlockFn)dlsym(io ? io : RTLD_DEFAULT, "IOSurfaceUnlock");
+        gPCWIOSurfaceBase = (PCWIOSurfaceGetBaseAddressFn)dlsym(io ? io : RTLD_DEFAULT, "IOSurfaceGetBaseAddress");
+        gPCWIOSurfaceRowBytes = (PCWIOSurfaceGetBytesPerRowFn)dlsym(io ? io : RTLD_DEFAULT, "IOSurfaceGetBytesPerRow");
+        if (!gPCWSnapshot || !gPCWIOSurfaceCreate || !gPCWIOSurfaceLock || !gPCWIOSurfaceUnlock || !gPCWIOSurfaceBase || !gPCWIOSurfaceRowBytes) return nil;
+    });
+    int w = (int)llround(points.width * scale);
+    int h = (int)llround(points.height * scale);
+    if (w < 64 || h < 64) return nil;
+    CFStringRef kWidth = PCWDlsymCFString(io, "kIOSurfaceWidth");
+    CFStringRef kHeight = PCWDlsymCFString(io, "kIOSurfaceHeight");
+    CFStringRef kBytesPerElement = PCWDlsymCFString(io, "kIOSurfaceBytesPerElement");
+    CFStringRef kBytesPerRow = PCWDlsymCFString(io, "kIOSurfaceBytesPerRow");
+    CFStringRef kAllocSize = PCWDlsymCFString(io, "kIOSurfaceAllocSize");
+    CFStringRef kPixelFormat = PCWDlsymCFString(io, "kIOSurfacePixelFormat");
+    CFStringRef kAlign = PCWDlsymCFString(io, "kIOSurfaceBytesPerRow");
+    if (!kWidth || !kHeight || !kBytesPerElement || !kBytesPerRow || !kAllocSize || !kPixelFormat) return nil;
+    size_t rowBytes = (size_t)w * 4;
+    // Align rows to 64 bytes; BGRA is the native render-server pixel format.
+    rowBytes = (rowBytes + 63) & ~63ull;
+    NSDictionary *props = @{
+        (__bridge NSString *)kWidth: @(w),
+        (__bridge NSString *)kHeight: @(h),
+        (__bridge NSString *)kBytesPerElement: @(4),
+        (__bridge NSString *)kBytesPerRow: @(rowBytes),
+        (__bridge NSString *)kAllocSize: @(rowBytes * (size_t)h),
+        (__bridge NSString *)kPixelFormat: @(0x42475241u),
+    };
+    (void)kAlign;
+    void *surface = gPCWIOSurfaceCreate((__bridge CFDictionaryRef)props);
+    if (!surface) return nil;
+    CFStringRef kMode = PCWDlsymCFString(qc, "kCASnapshotMode");
+    CFStringRef kModeExclude = PCWDlsymCFString(qc, "kCASnapshotModeExcludeContextList");
+    CFStringRef kContextList = PCWDlsymCFString(qc, "kCASnapshotContextList");
+    CFStringRef kContextId = PCWDlsymCFString(qc, "kCASnapshotContextId");
+    CFStringRef kDisplayName = PCWDlsymCFString(qc, "kCASnapshotDisplayName");
+    CFStringRef kDestination = PCWDlsymCFString(qc, "kCASnapshotDestination");
+    CFStringRef kSizeWidth = PCWDlsymCFString(qc, "kCASnapshotSizeWidth");
+    CFStringRef kSizeHeight = PCWDlsymCFString(qc, "kCASnapshotSizeHeight");
+    if (!kMode || !kModeExclude || !kContextList || !kContextId || !kDisplayName || !kDestination || !kSizeWidth || !kSizeHeight) return nil;
+    NSMutableArray *list = [NSMutableArray array];
+    for (NSNumber *number in contexts) {
+        if (number.unsignedIntValue == 0) continue;
+        [list addObject:@{ (__bridge NSString *)kContextId: number }];
+    }
+    self.options = @{
+        (__bridge NSString *)kMode: (__bridge NSString *)kModeExclude,
+        (__bridge NSString *)kContextList: list,
+        (__bridge NSString *)kDisplayName: @"LCD",
+        (__bridge NSString *)kDestination: (__bridge id)surface,
+        (__bridge NSString *)kSizeWidth: @(w),
+        (__bridge NSString *)kSizeHeight: @(h),
+    };
+    if (!self.options) return nil;
+    self.surface = surface;
+    self.width = w;
+    self.height = h;
+    return self;
+}
+- (void)dealloc {
+    if (_surface) CFRelease(_surface);
+}
+- (BOOL)captureChangedWithHandler:(void (^)(const uint8_t *, size_t, int, int))handler {
+    if (!self.surface || !self.options) return NO;
+    if (!gPCWSnapshot(0, (__bridge CFDictionaryRef)self.options)) return NO;
+    if (gPCWIOSurfaceLock(self.surface, 1, NULL) != 0) return NO;
+    const uint8_t *base = (const uint8_t *)gPCWIOSurfaceBase(self.surface);
+    size_t rowBytes = gPCWIOSurfaceRowBytes(self.surface);
+    uint64_t hash = 1469598103934665603ULL;
+    if (base) {
+        for (size_t i = 0; i + 4 <= rowBytes * (size_t)self.height; i += 12) {
+            hash ^= (uint64_t)(base[i] | ((uint64_t)base[i + 1] << 8) | ((uint64_t)base[i + 2] << 16));
+            hash *= 1099511628211ULL;
+        }
+    }
+    BOOL changed = !self.hasHash || hash != self.lastHash;
+    if (changed && base) {
+        self.lastHash = hash;
+        self.hasHash = YES;
+        handler(base, rowBytes, self.width, self.height);
+    }
+    gPCWIOSurfaceUnlock(self.surface, 1, NULL);
+    return changed;
+}
+@end
+
+static PCWFastScreenSource *gPCWFastSource = nil;
+
+static NSArray<NSNumber *> *PCWExcludedWindowContexts(void) {
+    NSMutableOrderedSet<NSNumber *> *set = [NSMutableOrderedSet orderedSet];
+    NSArray<UIWindow *> *windows = @[];
+    if (gPCWMonitorWindow) windows = [windows arrayByAddingObject:gPCWMonitorWindow];
+    if (gPCWHUDWindow) windows = [windows arrayByAddingObject:gPCWHUDWindow];
+    for (UIWindow *w in windows) {
+        @try {
+            id context = [w.layer valueForKey:@"context"];
+            NSNumber *contextId = [context valueForKey:@"contextId"];
+            if ([contextId isKindOfClass:NSNumber.class] && contextId.unsignedIntValue) [set addObject:contextId];
+        } @catch (__unused NSException *e) {}
+    }
+    return set.array;
+}
+
+static PCWFastScreenSource *PCWGetFastSource(void) {
+    if (gPCWFastSource) return gPCWFastSource;
+    CGSize size = UIScreen.mainScreen.bounds.size;
+    CGFloat scale = UIScreen.mainScreen.scale;
+    gPCWFastSource = [[PCWFastScreenSource alloc] initWithSize:size scale:scale excludedContexts:PCWExcludedWindowContexts()];
+    if (!gPCWFastSource) NSLog(@"[ScrollshotCC] CARenderServerSnapshot fast source unavailable");
+    return gPCWFastSource;
+}
+
+static void PCWTick(void);
+
+@interface PCWDisplayClock : NSObject
+@end
+@implementation PCWDisplayClock
+- (void)tick:(CADisplayLink *)link { PCWTick(); }
+@end
 #pragma mark - SpringBoard full-screen capture
 
 static void PCWVibrate(void) { AudioServicesPlaySystemSound(4095); }
+
 static void PCWTick(void);
 static void PCWFinishCapture(void);
 static void PCWStartCapture(void);
@@ -469,12 +636,17 @@ static UIImage *PCWDownsamplePreview(UIImage *image,CGSize maximum) {
     }];
 }
 
+static void PCWStopCaptureClock(void) {
+    [gPCWCaptureTimer invalidate]; gPCWCaptureTimer = nil;
+    [gPCWDisplayLink invalidate]; gPCWDisplayLink = nil;
+}
+
 static void PCWMonitorDeleteTapped(void) {
     if(![NSThread isMainThread]){dispatch_async(dispatch_get_main_queue(),^{PCWMonitorDeleteTapped();});return;}
     if(gPCWState==PCWCaptureStateIdle || gPCWState==PCWCaptureStateSaving)return;
     ++gPCWStartGeneration;
     [gPCWStartTimer invalidate];gPCWStartTimer=nil;
-    [gPCWCaptureTimer invalidate];gPCWCaptureTimer=nil;
+    PCWStopCaptureClock();
     gPCWRecordingActive=NO;gPCWSaving=NO;gPCWState=PCWCaptureStateIdle;
     SSScrollStitcher *discarded=gPCWAccumulator;
     if(!gPCWFrameQueue)gPCWFrameQueue=dispatch_queue_create("com.minis.scrollshot.capture",DISPATCH_QUEUE_SERIAL);
@@ -534,7 +706,7 @@ static void PCWBeginSavePendingImage(void) {
 static void PCWFinishCapture(void) {
     if(gPCWState!=PCWCaptureStateRecording || !gPCWHasCapturedFrame)return;
     gPCWState=PCWCaptureStateProcessing;gPCWRecordingActive=NO;
-    [gPCWCaptureTimer invalidate];gPCWCaptureTimer=nil;
+    PCWStopCaptureClock();
     NSUInteger generation=gPCWStartGeneration;
     PCWMonitorUpdate(nil,YES,NO,NO,NO);
     if(!gPCWFrameQueue)gPCWFrameQueue=dispatch_queue_create("com.minis.scrollshot.capture",DISPATCH_QUEUE_SERIAL);
@@ -562,12 +734,6 @@ static void PCWFinishCapture(void) {
     });
 }
 
-static UIImage *PCWCreateScreenImageExcludingMonitor(void) {
-    // Never hide/show the monitor for each sample. The monitor layers are marked
-    // with the snapshot-exclusion bit; this avoids the visible flash reported in 1.1.2.
-    return _UICreateScreenUIImage();
-}
-
 static BOOL PCWControlCenterVisible(void) {
     static CFTimeInterval lastLog = 0;
     for (UIWindow *w in UIApplication.sharedApplication.windows) {
@@ -587,42 +753,55 @@ static BOOL PCWControlCenterVisible(void) {
 static void PCWTick(void) {
     if (!gPCWRecordingActive || !gPCWAccumulator) return;
     CFTimeInterval now = CACurrentMediaTime();
-    if (now - gPCWLastCaptureTime < 0.18) return;
+    if (now - gPCWLastCaptureTime < 0.030) return;
     gPCWLastCaptureTime = now;
     if (PCWControlCenterVisible()) return;
-    UIImage *image = PCWCreateScreenImageExcludingMonitor();
-    if (!image) {
-        NSLog(@"[ScrollshotCC] _UICreateScreenUIImage returned nil");
-        // Keep the session active; user decides when to save or delete.
-        return;
+    if (gPCWSampleInFlight) return;
+    PCWFastScreenSource *source = PCWGetFastSource();
+    UIImage *fallbackImage = nil;
+    if (!source) {
+        fallbackImage = _UICreateScreenUIImage();
+        if (!fallbackImage) return;
     }
+    gPCWSampleInFlight = YES;
     NSUInteger generation = gPCWStartGeneration;
     dispatch_async(gPCWFrameQueue, ^{
-        BOOL mayDrainFinalFrames=(gPCWState==PCWCaptureStateProcessing);
-        if ((!gPCWRecordingActive && !mayDrainFinalFrames) || generation != gPCWStartGeneration || !gPCWAccumulator) return;
-        BOOL accepted = [gPCWAccumulator appendImage:image];
-        gPCWFrameCount = gPCWAccumulator.frameCount;
-        if(accepted)gPCWHasCapturedFrame=YES;
-        UIImage *preview=nil;
-        if(accepted && (gPCWFrameCount==1 || gPCWFrameCount>=gPCWLastPreviewFrame+2)) {
-            preview=[gPCWAccumulator previewImageWithMaxSize:CGSizeMake(700,1450)];
-            if(preview) {
-                if(gPCWFrameMockup.length) preview=SSApplyMockupFrame(preview,gPCWFrameMockup) ?: preview;
-                else if(gPCWFrameTemplate!=SSFrameTemplateNone) preview=SSApplyFrameTemplate(preview,gPCWFrameTemplate) ?: preview;
-                preview=PCWDownsamplePreview(preview,CGSizeMake(760,1500));
-                gPCWLastPreviewFrame=gPCWFrameCount;
+        @autoreleasepool {
+            BOOL appended = NO;
+            if (gPCWRecordingActive && generation == gPCWStartGeneration && gPCWAccumulator) {
+                if (source) {
+                    [source captureChangedWithHandler:^(const uint8_t *pixels, size_t bytesPerRow, int w, int h) {
+                        if (!gPCWRecordingActive || generation != gPCWStartGeneration || !gPCWAccumulator) return;
+                        if ([gPCWAccumulator appendPixels:pixels bytesPerRow:bytesPerRow width:w height:h]) {
+                            gPCWFrameCount = gPCWAccumulator.frameCount;
+                            gPCWHasCapturedFrame = YES;
+                            appended = YES;
+                        }
+                    }];
+                } else if (fallbackImage && [gPCWAccumulator appendImage:fallbackImage]) {
+                    gPCWFrameCount = gPCWAccumulator.frameCount;
+                    gPCWHasCapturedFrame = YES;
+                    appended = YES;
+                }
             }
+            if (appended) {
+                UIImage *preview = [gPCWAccumulator previewImageWithMaxSize:CGSizeMake(440, 860)];
+                if (preview) {
+                    if (gPCWFrameMockup.length) preview = SSMockupPreviewImage(preview, gPCWFrameMockup, CGSizeMake(440, 860)) ?: preview;
+                    else if (gPCWFrameTemplate != SSFrameTemplateNone) preview = SSApplyFrameTemplate(preview, gPCWFrameTemplate) ?: preview;
+                    preview = PCWDownsamplePreview(preview, CGSizeMake(440, 860));
+                }
+                if (preview) {
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        if (generation == gPCWStartGeneration && gPCWState == PCWCaptureStateRecording)
+                            PCWMonitorUpdate(preview, NO, YES, NO, NO);
+                    });
+                }
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{ gPCWSampleInFlight = NO; });
         }
-        if(preview) {
-            dispatch_async(dispatch_get_main_queue(),^{
-                if(generation==gPCWStartGeneration && gPCWState==PCWCaptureStateRecording)
-                    PCWMonitorUpdate(preview,NO,YES,NO,NO);
-            });
-        }
-        if (!accepted && gPCWFrameCount==0) NSLog(@"[ScrollshotCC] waiting for scroll overlap");
     });
 }
-
 static void PCWStartCapture(void) {
     if (gPCWRecordingActive || gPCWSaving || gPCWState==PCWCaptureStateReview) return;
     [gPCWStartTimer invalidate]; gPCWStartTimer = nil;
@@ -631,7 +810,6 @@ static void PCWStartCapture(void) {
     gPCWFrameCount = 0;
     gPCWSaveWhenReady=NO;
     gPCWHasCapturedFrame=NO;
-    gPCWLastPreviewFrame=0;
     gPCWLastCaptureTime = 0;
     gPCWFrameTemplate = PCWConfigInteger(@"frameTemplate", SSFrameTemplateNone);
     if (gPCWFrameTemplate < 0 || gPCWFrameTemplate >= SSFrameTemplateCount) gPCWFrameTemplate = SSFrameTemplateNone;
@@ -642,11 +820,19 @@ static void PCWStartCapture(void) {
     gPCWAccumulator = [SSScrollStitcher new];
     PCWMonitorShow();
     PCWMonitorUpdate(nil,NO,NO,NO,NO);
-    [gPCWCaptureTimer invalidate];
-    gPCWCaptureTimer = [NSTimer timerWithTimeInterval:0.18 repeats:YES block:^(__unused NSTimer *timer) {
-        PCWTick();
-    }];
-    [[NSRunLoop mainRunLoop] addTimer:gPCWCaptureTimer forMode:NSRunLoopCommonModes];
+    [gPCWCaptureTimer invalidate]; gPCWCaptureTimer = nil;
+    [gPCWDisplayLink invalidate]; gPCWDisplayLink = nil;
+    static PCWDisplayClock *clockTarget = nil;
+    if (!clockTarget) clockTarget = [PCWDisplayClock new];
+    gPCWDisplayLink = [CADisplayLink displayLinkWithTarget:clockTarget selector:@selector(tick:)];
+    if (@available(iOS 15.0, *)) {
+        gPCWDisplayLink.preferredFrameRateRange = CAFrameRateRangeMake(20.0, 30.0, 30.0);
+    } else {
+        gPCWDisplayLink.preferredFramesPerSecond = 30;
+    }
+    [gPCWDisplayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    gPCWFastSource = nil;
+    PCWGetFastSource();
     PCWSetSelectedProgrammatically(YES);
     NSLog(@"[ScrollshotCC] SpringBoard full-screen capture started; waiting for user save");
 }

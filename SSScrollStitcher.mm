@@ -10,7 +10,7 @@ using SSBytes=std::vector<uint8_t>;
 
 static CGContextRef SSContext(void *bytes,int w,int h) {
     CGColorSpaceRef cs=CGColorSpaceCreateDeviceRGB();
-    CGContextRef ctx=CGBitmapContextCreate(bytes,w,h,8,(size_t)w*4,cs,kCGImageAlphaNoneSkipLast|kCGBitmapByteOrder32Big);
+    CGContextRef ctx=CGBitmapContextCreate(bytes,w,h,8,(size_t)w*4,cs,kCGImageAlphaNoneSkipFirst|kCGBitmapByteOrder32Little);
     CGColorSpaceRelease(cs);
     return ctx;
 }
@@ -71,10 +71,11 @@ static int SSFindOffset(const uint8_t *a,const uint8_t *b,int w,int h,double &qu
         if(score>quality){quality=score;best=dy;}
     };
     int coarse=std::max(2,h/640);
-    for(int d=-h*60/100;d<h*60/100;d+=coarse)test(d,std::max(2,h/320),std::max(8,w/90));
+    // Sparse coarse sampling keeps the 30 Hz capture budget; refine below uses dense samples.
+    for(int d=-h*60/100;d<h*60/100;d+=coarse)test(d,std::max(3,h/120),std::max(8,w/45));
     int center=best;quality=-2.0;
     int refine=std::max(1,h/1800);
-    for(int d=center-3*refine;d<=center+3*refine;d+=refine)test(d,std::max(1,h/720),std::max(6,w/120));
+    for(int d=center-3*refine;d<=center+3*refine;d+=refine)test(d,std::max(2,h/600),std::max(6,w/100));
     return best;
 }
 @interface SSScrollStitcher ()
@@ -91,6 +92,7 @@ static int SSFindOffset(const uint8_t *a,const uint8_t *b,int w,int h,double &qu
 @property(nonatomic) NSInteger badPairs;
 @property(nonatomic) BOOL started;
 @property(nonatomic) BOOL finished;
+- (BOOL)appendFrameData:(NSData *)frame width:(int)w height:(int)h;
 
 @end
 
@@ -159,6 +161,21 @@ static NSInteger SSTopInsetRows(NSInteger h) {
     if(self.finished||!image.CGImage)return NO;
     int w=0,h=0; NSData *frame=SSRGBAData(image,&w,&h);
     if(!frame)return NO;
+    return [self appendFrameData:frame width:w height:h];
+}
+
+- (BOOL)appendPixels:(const uint8_t *)pixels bytesPerRow:(size_t)bytesPerRow width:(int)w height:(int)h {
+    if(self.finished||!pixels||w<1||h<1||bytesPerRow<(size_t)w*4)return NO;
+    size_t tight=(size_t)w*4;
+    NSMutableData *frame=[NSMutableData dataWithLength:(size_t)h*tight];
+    if(!frame)return NO;
+    uint8_t *dst=frame.mutableBytes;
+    for(int y=0;y<h;y++) memcpy(dst+(size_t)y*tight,pixels+(size_t)y*bytesPerRow,tight);
+    return [self appendFrameData:frame width:w height:h];
+}
+
+- (BOOL)appendFrameData:(NSData *)frame width:(int)w height:(int)h {
+    if(self.finished||!frame)return NO;
     if(!self.started) {
         self.topInset=SSTopInsetRows(h);
         self.distance=0;self.peak=0;self.totalRows=h;self.count=1;
@@ -260,7 +277,7 @@ static NSInteger SSTopInsetRows(NSInteger h) {
     CFTypeRef owner=(__bridge_retained CFTypeRef)self.pageData;
     CGDataProviderRef provider=CGDataProviderCreateWithData((void *)owner,self.pageData.bytes,sourceLength,SSProviderRelease);
     CGColorSpaceRef cs=CGColorSpaceCreateDeviceRGB();
-    CGImageRef source=CGImageCreate((size_t)self.width,rows,8,32,rowBytes,cs,kCGImageAlphaNoneSkipLast|kCGBitmapByteOrder32Big,provider,NULL,false,kCGRenderingIntentDefault);
+    CGImageRef source=CGImageCreate((size_t)self.width,rows,8,32,rowBytes,cs,kCGImageAlphaNoneSkipFirst|kCGBitmapByteOrder32Little,provider,NULL,false,kCGRenderingIntentDefault);
     CGDataProviderRelease(provider);
     if(!source){CGColorSpaceRelease(cs);return nil;}
     UIGraphicsImageRendererFormat *format=[UIGraphicsImageRendererFormat defaultFormat];
@@ -285,7 +302,7 @@ static NSInteger SSTopInsetRows(NSInteger h) {
     CFTypeRef owner=(__bridge_retained CFTypeRef)self.pageData;
     CGDataProviderRef provider=CGDataProviderCreateWithData((void *)owner,self.pageData.bytes,self.pageData.length,SSProviderRelease);
     CGColorSpaceRef cs=CGColorSpaceCreateDeviceRGB();
-    CGImageRef cg=CGImageCreate(self.width,(size_t)outRows,8,32,(size_t)self.width*4,cs,kCGImageAlphaNoneSkipLast|kCGBitmapByteOrder32Big,provider,NULL,false,kCGRenderingIntentDefault);
+    CGImageRef cg=CGImageCreate(self.width,(size_t)outRows,8,32,(size_t)self.width*4,cs,kCGImageAlphaNoneSkipFirst|kCGBitmapByteOrder32Little,provider,NULL,false,kCGRenderingIntentDefault);
     CGColorSpaceRelease(cs);CGDataProviderRelease(provider);
     if(!cg)return nil;
     UIImage *result=[UIImage imageWithCGImage:cg scale:1 orientation:UIImageOrientationUp];

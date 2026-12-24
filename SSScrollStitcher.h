@@ -7,6 +7,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) NSUInteger frameCount;
 @property (nonatomic, readonly) NSInteger contentDistance;
 - (BOOL)appendImage:(UIImage *)image;
+- (BOOL)appendPixels:(const uint8_t *)pixels bytesPerRow:(size_t)bytesPerRow width:(int)width height:(int)height;
 - (nullable UIImage *)previewImageWithMaxSize:(CGSize)size; // downsampled immutable preview; does not finish stitching
 - (nullable UIImage *)finish;
 @end

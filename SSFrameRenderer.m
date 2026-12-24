@@ -237,6 +237,38 @@ UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName) {
     return result;
 }
 
+UIImage *SSMockupPreviewImage(UIImage *screenshot, NSString *fileName, CGSize maxSize) {
+    if (!screenshot.CGImage || fileName.length == 0) return screenshot;
+    NSDictionary *item = SSManifest()[fileName];
+    UIImage *frame = SSMockupFrame(fileName);
+    NSArray *sizeArr = item[@"size"], *screenArr = item[@"screen"];
+    if (!frame.CGImage || sizeArr.count != 2 || screenArr.count != 4) return screenshot;
+    CGFloat W = [sizeArr[0] doubleValue], H = [sizeArr[1] doubleValue];
+    CGFloat x0 = [screenArr[0] doubleValue], y0 = [screenArr[1] doubleValue];
+    CGFloat x1 = [screenArr[2] doubleValue], y1 = [screenArr[3] doubleValue];
+    if (W <= 0 || H <= 0 || x1 <= x0 || y1 <= y0) return screenshot;
+    CGFloat longH = screenshot.size.height * ((x1 - x0) / MAX(screenshot.size.width, 1.0));
+    CGFloat fullH = y0 + longH + (H - y1);
+    CGFloat scale = MIN(1.0, MIN(maxSize.width / W, maxSize.height / fullH));
+    if (scale <= 0) return screenshot;
+    CGSize out = CGSizeMake(MAX(1.0, ceil(W * scale)), MAX(1.0, ceil(fullH * scale)));
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.scale = 1.0; format.opaque = NO;
+    return [[[UIGraphicsImageRenderer alloc] initWithSize:out format:format] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        CGContextRef cg = ctx.CGContext;
+        // Same geometry as the full renderer, shrunk to preview size; cached frame image avoids per-frame resampling from disk.
+        [frame drawInRect:CGRectMake(0, 0, out.width, out.height)];
+        CGRect hole = CGRectMake(x0 * scale, (y0) * scale, (x1 - x0) * scale, longH * scale);
+        UIBezierPath *clip = [UIBezierPath bezierPathWithRoundedRect:hole cornerRadius:MIN(24.0 * scale, MIN(hole.size.width, hole.size.height) * 0.08)];
+        CGContextSaveGState(cg);
+        CGContextAddPath(cg, clip.CGPath);
+        CGContextClip(cg);
+        CGContextSetInterpolationQuality(cg, kCGInterpolationLow);
+        [screenshot drawInRect:hole];
+        CGContextRestoreGState(cg);
+    }];
+}
+
 #pragma mark - Synthetic (non-device) templates
 
 static UIImage *SSRenderCanvas(CGSize size, void (^draw)(CGContextRef ctx)) {

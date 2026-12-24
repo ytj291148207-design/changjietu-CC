@@ -20,5 +20,6 @@ UIImage *_Nullable SSMockupThumbnail(NSString *fileName);
 /// Applies a real device mockup. The frame is stretched vertically so a long
 /// screenshot fits inside the screen cut-out without distortion.
 UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName);
+UIImage *_Nullable SSMockupPreviewImage(UIImage *screenshot, NSString *fileName, CGSize maxSize);
 
 NS_ASSUME_NONNULL_END
