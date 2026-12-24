@@ -114,31 +114,52 @@ static CGImageRef SSCrop(CGImageRef image, CGRect rect) {
     return CGImageCreateWithImageInRect(image, rect);
 }
 
-static CGFloat SSHoleRadius(CGImageRef image, int x0, int y0, int x1, int holeH) {
-    // Radius = how many rows it takes for the cut-out to reach full width.
+static CGFloat SSHoleRadius(NSString *fileName, CGImageRef image, int x0, int y0, int x1, int holeH) {
+    // Find the real inner radius of the transparent display opening. The PNG
+    // is transparent both outside the handset silhouette and inside its screen,
+    // so the previous "first transparent pixel from x0" test hit the outside
+    // silhouette and produced a tiny radius (e.g. 51 px instead of ~215 px),
+    // letting screenshot corners leak across the bezel. Track where the opaque
+    // bezel disappears at the left edge of the screen rect instead.
+    static NSMutableDictionary<NSString *, NSNumber *> *cache = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ cache = [NSMutableDictionary dictionary]; });
+    if (fileName.length) {
+        @synchronized (cache) {
+            NSNumber *cached = cache[fileName];
+            if (cached) return cached.doubleValue;
+        }
+    }
+    size_t bh = (size_t)MIN(holeH / 2, 360);
+    if (bh < 1) return 0.0;
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-    size_t bw = (size_t)(x1 - x0), bh = (size_t)MIN(holeH, 140);
-    if (bw == 0 || bh == 0) { CGColorSpaceRelease(cs); return 30.0; }
-    uint8_t *buf = calloc(bw * bh * 4, 1);
-    if (!buf) { CGColorSpaceRelease(cs); return 30.0; }
-    CGContextRef ctx = CGBitmapContextCreate(buf, bw, bh, 8, bw * 4, cs, kCGImageAlphaPremultipliedLast);
+    uint8_t *buf = calloc(bh * 4, 1);
+    if (!buf) { CGColorSpaceRelease(cs); return 0.0; }
+    CGContextRef ctx = CGBitmapContextCreate(buf, 1, bh, 8, 4, cs,
+                                             kCGImageAlphaPremultipliedLast);
     CGColorSpaceRelease(cs);
-    CGImageRef crop = SSCrop(image, CGRectMake(x0, y0, bw, bh));
-    CGContextDrawImage(ctx, CGRectMake(0, 0, bw, bh), crop);
+    if (!ctx) { free(buf); return 0.0; }
+    // Draw a 1-px column at the left edge of the screen opening, top row first.
+    CGContextTranslateCTM(ctx, 0.0, (CGFloat)bh);
+    CGContextScaleCTM(ctx, 1.0, -1.0);
+    CGImageRef column = SSCrop(image, CGRectMake(x0, y0, 1, bh));
+    if (column) {
+        CGContextDrawImage(ctx, CGRectMake(0, 0, 1, (CGFloat)bh), column);
+        CGImageRelease(column);
+    }
     CGContextRelease(ctx);
-    CGImageRelease(crop);
-    CGFloat radius = 30.0;
+    NSInteger lastOpaque = -1;
     for (size_t y = 0; y < bh; y++) {
-        uint8_t *row = buf + y * bw * 4;
-        size_t left = 0;
-        while (left < bw && row[left * 4 + 3] < 64) left++;
-        if (left == 0) { radius = (CGFloat)y; break; }
+        if (buf[y * 4 + 3] >= 128) lastOpaque = (NSInteger)y;
     }
     free(buf);
-    if (radius <= 0) radius = 1.0;
-    return MIN(radius, 90.0);
+    CGFloat radius = lastOpaque >= 0 ? (CGFloat)(lastOpaque + 1) : 0.0;
+    radius = MIN(radius, (CGFloat)bh);
+    if (fileName.length) {
+        @synchronized (cache) { cache[fileName] = @(radius); }
+    }
+    return radius;
 }
-
 UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName) {
     if (!screenshot || fileName.length == 0) return screenshot;
     NSDictionary *item = SSManifest()[fileName];
@@ -191,7 +212,7 @@ UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName) {
 
     CGFloat footH = (CGFloat)(H - y1);
     // 1. Screenshot inside the cut-out, clipped to the rounded screen shape.
-    CGFloat radius = SSHoleRadius(frame, x0, y0, x1, screenH);
+    CGFloat radius = SSHoleRadius(fileName, frame, x0, y0, x1, screenH);
     CGContextSaveGState(ctx);
     UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(x0, footH, screenW, longH)
                                                        cornerRadius:radius];
@@ -278,7 +299,7 @@ UIImage *SSMockupPreviewImage(UIImage *screenshot, NSString *fileName, CGSize ma
         if (stripIH < 2) stripIH = 2;
 
         CGRect hole = CGRectMake(x0 * scale, y0 * scale, screenW * scale, longH * scale);
-        CGFloat radius = SSHoleRadius(frame, (int)x0, (int)y0, (int)x1, (int)screenH);
+        CGFloat radius = SSHoleRadius(fileName, frame, (int)x0, (int)y0, (int)x1, (int)screenH);
         UIBezierPath *clip = [UIBezierPath bezierPathWithRoundedRect:hole cornerRadius:radius * scale];
         CGContextSaveGState(cg);
         CGContextAddPath(cg, clip.CGPath);

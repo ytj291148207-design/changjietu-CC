@@ -491,7 +491,7 @@ static NSBundle *PCWPrefsBundle(void) {
     UIStackView *featureCard = [self addCard];
 
     self.urlRow = [self rowWithIcon:@"ps_url"
-                               title:@"URL 链接"
+                               title:@"URL链接"
                             subtitle:@"ntonia://cjt · 点击自定义"
                            accessory:nil
                              chevron:YES];
@@ -771,7 +771,7 @@ static NSBundle *PCWPrefsBundle(void) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"URL 链接";
+    self.title = @"URL链接";
 
     UIStackView *card = [self addCard];
 

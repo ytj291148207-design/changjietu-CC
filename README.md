@@ -1,4 +1,4 @@
-# 滚动长截图 1.1.5 — SpringBoard 全屏采集 + 套壳模板
+# 滚动长截图 1.1 — SpringBoard 全屏采集 + 套壳模板
 
 这个版本直接在 SpringBoard 的 CC 模块里采集整块屏幕，不再注入前台 App，也不要求先打开目标 App。
 

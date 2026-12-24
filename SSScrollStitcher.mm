@@ -189,7 +189,11 @@ static NSInteger SSTopInsetRows(NSInteger h) {
     int delta=SSFindOffset((const uint8_t *)self.lastFrameData.bytes,(const uint8_t *)frame.bytes,w,h,quality);
     if(quality<0.79||abs(delta)<std::max(2,h/1200)) {
         self.badPairs++;
-        if(self.distance<4&&self.badPairs>=5) {
+        // Only replace the reference frame while this session has not gained
+        // any real content yet. Reverse scrolling continually resets `distance`
+        // to 0 after prepending, so the old `distance<4` test kept wiping out
+        // the entire stitched preview after a few unmatched samples.
+        if(self.count<=1&&self.badPairs>=5) {
             [self resetCanvasWithFrame:frame width:w height:h];
             self.distance=0;self.totalRows=h;self.peak=0;
             self.lastFrameData=frame;self.badPairs=0;self.count++;
