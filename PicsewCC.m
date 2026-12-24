@@ -553,7 +553,7 @@ static CFStringRef PCWDlsymCFString(void *handle, const char *name) {
     size_t rowBytes = gPCWIOSurfaceRowBytes(self.surface);
     uint64_t hash = 1469598103934665603ULL;
     if (base) {
-        for (size_t i = 0; i + 4 <= rowBytes * (size_t)self.height; i += 12) {
+        for (size_t i = 0; i + 4 <= rowBytes * (size_t)self.height; i += 64) {
             hash ^= (uint64_t)(base[i] | ((uint64_t)base[i + 1] << 8) | ((uint64_t)base[i + 2] << 16));
             hash *= 1099511628211ULL;
         }
