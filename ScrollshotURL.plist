@@ -12,8 +12,8 @@
 		<key>Bundles</key>
 		<array>
 			<string>com.apple.springboard</string>
-			<string>com.apple.mobilesafari</string>
 			<string>com.apple.shortcuts</string>
+			<string>com.apple.mobilesafari</string>
 			<string>com.apple.Preferences</string>
 			<string>com.apple.mobiletimer</string>
 			<string>com.apple.Notes</string>
@@ -22,6 +22,12 @@
 			<string>com.apple.mobilemail</string>
 			<string>com.apple.Maps</string>
 			<string>com.apple.AppStore</string>
+		</array>
+		<key>Executables</key>
+		<array>
+			<string>SpringBoard</string>
+			<string>Shortcuts</string>
+			<string>shortcutsd</string>
 		</array>
 		<key>Mode</key>
 		<string>Any</string>

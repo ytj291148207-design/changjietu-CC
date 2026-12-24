@@ -46,6 +46,20 @@
     for (NSString *f in order) { NSArray *arr = bucket[f]; if (arr.count) [fams addObject:f]; }
     self.families = fams;
     self.grouped = bucket;
+    if (all.count == 0) {
+        UILabel *empty = [UILabel new];
+        empty.text = @"未安装套壳素材包\n请先安装「滚动长截图套壳素材包」deb";
+        empty.numberOfLines = 0;
+        empty.textAlignment = NSTextAlignmentCenter;
+        empty.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+        empty.textColor = UIColor.secondaryLabelColor;
+        [empty sizeToFit];
+        self.tableView.backgroundView = empty;
+        self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
+    } else {
+        self.tableView.backgroundView = nil;
+        self.tableView.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
+    }
     [self.tableView reloadData];
 }
 

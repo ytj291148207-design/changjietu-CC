@@ -1,8 +1,8 @@
 Package: com.ntonia.scrollshotcc
 Name: 滚动长截图
-Version: 1.1.2
+Version: 1.1.3
 Architecture: iphoneos-arm
-Description: 滚动长截图-控制中心模块CC，自行到控制中心添加模块。❶SpringBoard全屏采集，❷透明实时预览（含套壳效果），❸手动保留/删除，保留时PNG保存并可复制到粘贴板，❹内置Picsew的套壳素材204款。
+Description: 滚动长截图-控制中心模块CC，自行到控制中心添加模块。❶SpringBoard全屏采集，❷透明实时预览（含套壳效果），❸复制/保存/删除，❹快捷指令 URL 与按键手势触发，❺真机套壳 204 款需另装「套壳素材包」。
 Icon: https://raw.githubusercontent.com/ytj291148207-design/changjietu-CC/main/icons/ScrollshotCC-F.png
 Maintainer: Ntonia
 Author: Ntonia

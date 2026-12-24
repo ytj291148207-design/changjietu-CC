@@ -49,11 +49,7 @@ jobs:
           set -euo pipefail
           export THEOS="$HOME/theos"
           export PATH="$THEOS/bin:/opt/homebrew/bin:$PATH"
-          chmod 0755 layout/DEBIAN/preinst roothide-repack.sh
-          unzip -q -o assets/mockups.zip -d Resources
-          mkdir -p PrefsResources/Mockups
-          cp -a Resources/Mockups/manifest.json PrefsResources/Mockups/
-          cp -a Resources/Mockups/thumbs PrefsResources/Mockups/
+          chmod 0755 layout/DEBIAN/preinst roothide-repack.sh pack-resource.sh
           rm -rf build packages dist .theos
           make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
           rootless=$(ls -t build/*.deb | head -1)
@@ -62,8 +58,8 @@ jobs:
           mkdir -p dist
           cp "$rootless" "dist/滚动长截图-${VERSION}-rootless.deb"
           ./roothide-repack.sh "$rootless" "dist/滚动长截图-${VERSION}-roothide.deb"
-          dpkg-deb -f "dist/滚动长截图-${VERSION}-rootless.deb" Package Version Architecture
-          dpkg-deb -f "dist/滚动长截图-${VERSION}-roothide.deb" Package Version Architecture
+          ./pack-resource.sh
+          for deb in dist/*.deb; do dpkg-deb -f "$deb" Package Version Architecture; done
 
       - name: Upload deb artifacts
         uses: actions/upload-artifact@v4

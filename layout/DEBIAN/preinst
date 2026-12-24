@@ -1,6 +1,8 @@
 #!/bin/sh
 set +e
 for root in "" "/var/jb"; do
+  rm -rf "${root}/Library/ControlCenter/Bundles/PicsewCC.bundle/Mockups"
+  rm -rf "${root}/Library/PreferenceBundles/ScrollshotCCPrefs.bundle/Mockups"
   for name in PCWCaptureAgent PCWPrefs PicsewIdle; do
     rm -f "${root}/Library/MobileSubstrate/DynamicLibraries/${name}.dylib"
     rm -f "${root}/Library/MobileSubstrate/DynamicLibraries/${name}.plist"

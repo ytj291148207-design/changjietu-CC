@@ -4,34 +4,65 @@
 
 static NSString *const kSSMockupDir = @"Mockups";
 
-static NSBundle *SSResourceBundle(void) {
-    static NSBundle *bundle = nil;
+static NSString *SSMockupRoot(void) {
+    static NSString *root = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        NSArray *classNames = @[@"PicsewCC", @"PCWSettingsController"];
+        NSMutableArray<NSString *> *dirs = [NSMutableArray array];
+        NSFileManager *fm = [NSFileManager defaultManager];
+        NSArray<NSString *> *classNames = @[@"PicsewCC", @"PCWSettingsController"];
         for (NSString *name in classNames) {
             Class cls = NSClassFromString(name);
             if (!cls) continue;   // class not loaded in this process
-            NSBundle *b = [NSBundle bundleForClass:cls];
-            if ([b pathForResource:@"manifest" ofType:@"json" inDirectory:kSSMockupDir]) {
-                bundle = b;
+            NSString *bundlePath = [NSBundle bundleForClass:cls].bundlePath;
+            if (bundlePath.length == 0) continue;
+            // Legacy layout (1.1.2): Mockups shipped inside the bundle.
+            [dirs addObject:[bundlePath stringByAppendingPathComponent:kSSMockupDir]];
+            // Resource pack layout: <jbroot>/Library/Application Support/ScrollshotCC/Mockups
+            NSRange cc = [bundlePath rangeOfString:@"/Library/ControlCenter/Bundles/"];
+            NSRange prefs = [bundlePath rangeOfString:@"/Library/PreferenceBundles/"];
+            NSRange marker = cc.location != NSNotFound ? cc : prefs;
+            if (marker.location != NSNotFound) {
+                NSString *jbroot = [bundlePath substringToIndex:marker.location];
+                [dirs addObject:[jbroot stringByAppendingPathComponent:@"Library/Application Support/ScrollshotCC/Mockups"]];
+            }
+        }
+        NSString *mainRes = [NSBundle mainBundle].resourcePath;
+        if (mainRes.length) [dirs addObject:[mainRes stringByAppendingPathComponent:kSSMockupDir]];
+        // roothide randomized jbroot directories.
+        NSArray<NSString *> *parents = @[ @"/var/containers/Bundle/Application", @"/private/var/containers/Bundle/Application" ];
+        for (NSString *parent in parents) {
+            NSArray<NSString *> *entries = [fm contentsOfDirectoryAtPath:parent error:nil];
+            for (NSString *entry in entries) {
+                if (![entry hasPrefix:@".jbroot"]) continue;
+                NSString *base = [parent stringByAppendingPathComponent:entry];
+                [dirs addObject:[base stringByAppendingPathComponent:@"Library/Application Support/ScrollshotCC/Mockups"]];
+            }
+        }
+        [dirs addObjectsFromArray:@[
+            @"/var/jb/Library/Application Support/ScrollshotCC/Mockups",
+            @"/Library/Application Support/ScrollshotCC/Mockups"
+        ]];
+        for (NSString *dir in dirs) {
+            if ([fm fileExistsAtPath:[dir stringByAppendingPathComponent:@"manifest.json"]]) {
+                root = dir;
                 break;
             }
         }
-        if (!bundle) {
-            NSBundle *main = [NSBundle mainBundle];
-            if ([main pathForResource:@"manifest" ofType:@"json" inDirectory:kSSMockupDir]) bundle = main;
-        }
     });
-    return bundle;
+    return root;
+}
+
+BOOL SSMockupPackInstalled(void) {
+    return SSMockupRoot().length > 0;
 }
 
 static NSDictionary *SSManifest(void) {
     static NSDictionary *manifest = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        NSBundle *b = SSResourceBundle();
-        NSString *path = [b pathForResource:@"manifest" ofType:@"json" inDirectory:kSSMockupDir];
+        NSString *root = SSMockupRoot();
+        NSString *path = root.length ? [root stringByAppendingPathComponent:@"manifest.json"] : nil;
         NSData *data = path ? [NSData dataWithContentsOfFile:path] : nil;
         id json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
         manifest = [json isKindOfClass:[NSDictionary class]] ? json : @{};
@@ -89,10 +120,8 @@ UIImage *SSMockupThumbnail(NSString *fileName) {
     });
     UIImage *cached = [cache objectForKey:fileName];
     if (cached) return cached;
-    NSBundle *b = SSResourceBundle();
-    NSString *path = [b pathForResource:fileName.stringByDeletingPathExtension
-                                ofType:fileName.pathExtension
-                           inDirectory:[kSSMockupDir stringByAppendingPathComponent:@"thumbs"]];
+    NSString *root = SSMockupRoot();
+    NSString *path = root.length ? [[root stringByAppendingPathComponent:@"thumbs"] stringByAppendingPathComponent:fileName] : nil;
     UIImage *img = path ? [UIImage imageWithContentsOfFile:path] : nil;
     if (img) [cache setObject:img forKey:fileName];
     return img;
@@ -101,10 +130,8 @@ UIImage *SSMockupThumbnail(NSString *fileName) {
 static UIImage *SSMockupFrame(NSString *fileName) {
     UIImage *cached = [SSFrameCache() objectForKey:fileName];
     if (cached) return cached;
-    NSBundle *b = SSResourceBundle();
-    NSString *path = [b pathForResource:fileName.stringByDeletingPathExtension
-                                ofType:fileName.pathExtension
-                           inDirectory:kSSMockupDir];
+    NSString *root = SSMockupRoot();
+    NSString *path = root.length ? [root stringByAppendingPathComponent:fileName] : nil;
     UIImage *img = path ? [UIImage imageWithContentsOfFile:path] : nil;
     if (img) [SSFrameCache() setObject:img forKey:fileName];
     return img;

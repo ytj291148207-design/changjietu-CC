@@ -3,19 +3,9 @@ export THEOS_PACKAGE_DIR = build
 ARCHS = arm64 arm64e
 TARGET := iphone:clang:16.5:15.0
 
-# The 204 Picsew mockup assets live in assets/mockups.zip (kept out of git
-# worktrees to save space). Prepare them automatically for bare `make package`
-# builds too, not only through build.sh — otherwise the Preferences bundle and
-# the CC capture bundle ship without any frames/material thumbnails.
-MOCKUP_MANIFEST := Resources/Mockups/manifest.json
-PREFS_MOCKUP_MANIFEST := PrefsResources/Mockups/manifest.json
-$(shell if [ ! -f "$(MOCKUP_MANIFEST)" ] || [ ! -f "$(PREFS_MOCKUP_MANIFEST)" ] || [ ! -d Resources/Mockups/thumbs ] || [ ! -d PrefsResources/Mockups/thumbs ]; then \
-    rm -rf Resources/Mockups PrefsResources/Mockups; \
-    unzip -q -o assets/mockups.zip -d Resources; \
-    mkdir -p PrefsResources/Mockups; \
-    cp -a Resources/Mockups/manifest.json PrefsResources/Mockups/; \
-    cp -a Resources/Mockups/thumbs PrefsResources/Mockups/; \
-fi)
+# The 204 real-device mockups are shipped separately in the optional
+# 「滚动长截图套壳素材包」 resource package (pack-resource.sh).
+# The plugin bundles only contain the 4 built-in style templates.
 
 include $(THEOS)/makefiles/common.mk
 
@@ -39,7 +29,7 @@ ScrollshotCCPrefs_LDFLAGS = -Wl,-fixup_chains -Wl,-undefined,dynamic_lookup
 TWEAK_NAME = ScrollshotURL
 ScrollshotURL_FILES = ScrollshotURL.m
 ScrollshotURL_CFLAGS = -fobjc-arc -O2 -Wno-deprecated-declarations
-ScrollshotURL_FRAMEWORKS = UIKit Foundation
+ScrollshotURL_FRAMEWORKS = UIKit Foundation QuartzCore
 ScrollshotURL_LDFLAGS = -Wl,-fixup_chains -Wl,-undefined,dynamic_lookup
 
 include $(THEOS_MAKE_PATH)/bundle.mk

@@ -5,27 +5,83 @@
 #import <notify.h>
 #import <dlfcn.h>
 #import <string.h>
+#import <stdlib.h>
+#import <fcntl.h>
+#import <sys/stat.h>
+#import <unistd.h>
+#import <QuartzCore/QuartzCore.h>
 
-// ScrollshotCC URL trigger. Loaded into SpringBoard and apps; opening any
-// ntoria://... (or the alias schemes below) starts the long screenshot flow.
+// ScrollshotCC 1.1.3 external trigger tweak (SpringBoard + UIKit apps).
+// - URL trigger: ntoria://cjt (or custom URL) via Shortcuts / Safari / any app.
+// - Gestures (SpringBoard): double press volume +/- and long press power button.
+
 static const char kPCWURLStartNotification[] = "com.ntonia.scrollshotcc.urlstart";
+static NSString * const kPCWPrefsDomain = @"com.ntonia.scrollshotcc";
+static NSString * const kPCWDefaultURL = @"ntonia://cjt";
+static const long long kPCWVolumeUpType = 102;
+static const long long kPCWVolumeDownType = 103;
+static const long long kPCWPowerButtonType = 104;
 
-typedef void (*PCWOpenURLBlock)(BOOL success);
+typedef void (^PCWOpenURLBlock)(BOOL success);
 typedef void (*PCWOpenURLIMP)(id, SEL, NSURL *, NSDictionary *, PCWOpenURLBlock);
 typedef BOOL (*PCWOpenURLLegacyIMP)(id, SEL, NSURL *);
+typedef BOOL (*PCWCanOpenURLIMP)(id, SEL, NSURL *);
+typedef BOOL (*PCWCanOpenURLWithOptionsIMP)(id, SEL, NSURL *, NSDictionary *);
 typedef BOOL (*PCWSBOpenURLIMP)(id, SEL, id, NSURL *, NSDictionary *);
 typedef BOOL (*PCWLSOneIMP)(id, SEL, NSURL *);
 typedef BOOL (*PCWLSTwoIMP)(id, SEL, NSURL *, NSDictionary *);
 typedef BOOL (*PCWLSThreeIMP)(id, SEL, NSURL *, NSDictionary *, NSError **);
+typedef BOOL (*PCWPhysicalButtonIMP)(id, SEL, id);
+typedef void (*PCWVolumeButtonIMP)(id, SEL, long long, BOOL);
+typedef void (*PCWStartExternalFn)(void);
+typedef BOOL (*PCWIsIdleFn)(void);
 
 static PCWOpenURLIMP gOrigOpenURL = NULL;
 static PCWOpenURLLegacyIMP gOrigOpenURLLegacy = NULL;
+static PCWCanOpenURLIMP gOrigCanOpenURL = NULL;
+static PCWCanOpenURLIMP gOrigLSCanOpenURL = NULL;
+static PCWCanOpenURLWithOptionsIMP gOrigLSCanOpenURLWithOptions = NULL;
 static PCWSBOpenURLIMP gOrigSBOpenURL = NULL;
 static PCWLSOneIMP gOrigLSOne = NULL;
 static PCWLSTwoIMP gOrigLSTwo = NULL;
 static PCWLSThreeIMP gOrigLSThree = NULL;
+static PCWLSTwoIMP gOrigLSSensitiveTwo = NULL;
+static PCWLSThreeIMP gOrigLSSensitiveThree = NULL;
 static int gURLNotifyToken = -1;
 static BOOL gURLBootstrapped = NO;
+
+// ---------------------------------------------------------------------------
+// Logging (syslog + small file for device diagnostics)
+// ---------------------------------------------------------------------------
+
+static NSString * const kPCWURLLogPath = @"/var/mobile/Library/Preferences/com.ntonia.scrollshotcc.url.log";
+
+static void PCWURLLog(NSString *format, ...) {
+    va_list args;
+    va_start(args, format);
+    NSString *message = [[NSString alloc] initWithFormat:format arguments:args];
+    va_end(args);
+    NSLog(@"[ScrollshotCC] %@", message);
+    @try {
+        NSDateFormatter *formatter = [NSDateFormatter new];
+        formatter.dateFormat = @"MM-dd HH:mm:ss.SSS";
+        NSString *line = [NSString stringWithFormat:@"%@ %@\n", [formatter stringFromDate:[NSDate date]], message];
+        NSData *data = [line dataUsingEncoding:NSUTF8StringEncoding];
+        int fd = open(kPCWURLLogPath.UTF8String, O_WRONLY | O_CREAT | O_APPEND, 0644);
+        if (fd >= 0) {
+            struct stat st;
+            if (fstat(fd, &st) == 0 && st.st_size > 32768) {
+                close(fd);
+                fd = open(kPCWURLLogPath.UTF8String, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            }
+            if (fd >= 0) {
+                ssize_t ignored = write(fd, data.bytes, data.length);
+                (void)ignored;
+                close(fd);
+            }
+        }
+    } @catch (__unused NSException *e) {}
+}
 
 static BOOL PCWIsSpringBoardProcess(void) {
     static int cached = -1;
@@ -38,144 +94,499 @@ static BOOL PCWIsSpringBoardProcess(void) {
     return cached == 1;
 }
 
-static NSString *PCWConfiguredURL(void) {
-    CFStringRef domain = CFSTR("com.ntonia.scrollshotcc");
+// ---------------------------------------------------------------------------
+// Settings (multi-path; sandboxed apps may not read the file, so defaults are
+// always accepted for URL matching and gesture switches default to OFF)
+// ---------------------------------------------------------------------------
+
+static id PCWPrefObject(NSString *key) {
+    CFStringRef domain = (__bridge CFStringRef)kPCWPrefsDomain;
     CFPreferencesAppSynchronize(domain);
-    NSString *custom = (__bridge_transfer NSString *)CFPreferencesCopyAppValue(CFSTR("customURL"), domain);
-    if (custom.length == 0)
-        custom = (__bridge_transfer NSString *)CFPreferencesCopyAppValue(
-            CFSTR("customURL"), CFSTR("com.minis.scrollshotcc"));
-    if (custom.length == 0) {
-        NSDictionary *file = [NSDictionary dictionaryWithContentsOfFile:
-            @"/var/mobile/Library/Preferences/com.ntonia.scrollshotcc.plist"];
-        id value = file[@"customURL"];
-        if ([value isKindOfClass:[NSString class]]) custom = value;
+    CFPropertyListRef value = CFPreferencesCopyAppValue((__bridge CFStringRef)key, domain);
+    if (value) {
+        id object = (__bridge_transfer id)value;
+        if (object) return object;
     }
-    if (custom.length == 0) {
-        NSDictionary *file = [NSDictionary dictionaryWithContentsOfFile:
-            @"/var/jb/var/mobile/Library/Preferences/com.ntonia.scrollshotcc.plist"];
-        id value = file[@"customURL"];
-        if ([value isKindOfClass:[NSString class]]) custom = value;
-    }
-    custom = [custom stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if (custom.length == 0) custom = @"ntonia://cjt";
-    return custom;
-}
-
-static BOOL PCWIsTriggerURL(NSURL *url) {
-    if (!url) return NO;
-    if (url.scheme.length == 0 || url.absoluteString.length == 0) return NO;
-    NSString *custom = PCWConfiguredURL();
-    // Exact custom URL only. Never treat arbitrary ntoria:// links as triggers:
-    // Clippa and other tweaks use their own ntoria:// shortcuts (e.g. ntoria://tk).
-    BOOL match = [url.absoluteString.lowercaseString isEqualToString:custom.lowercaseString];
-    if (match) NSLog(@"[ScrollshotCC] URL trigger matched: %@", url.absoluteString);
-    return match;
-}
-
-static NSString *PCWCCBundleExecutablePath(void) {
-    Dl_info info;
-    memset(&info, 0, sizeof(info));
-    if (dladdr((const void *)&PCWIsTriggerURL, &info) && info.dli_fname) {
-        NSString *dylib = [NSString stringWithUTF8String:info.dli_fname];
-        NSRange marker = [dylib rangeOfString:@"/Library/MobileSubstrate/DynamicLibraries/"];
-        if (marker.location != NSNotFound) {
-            NSString *root = [dylib substringToIndex:marker.location];
-            NSString *candidate = [root stringByAppendingString:@"/Library/ControlCenter/Bundles/PicsewCC.bundle/PicsewCC"];
-            if ([[NSFileManager defaultManager] fileExistsAtPath:candidate]) return candidate;
-        }
-    }
-    for (NSString *candidate in @[
-             @"/var/jb/Library/ControlCenter/Bundles/PicsewCC.bundle/PicsewCC",
-             @"/Library/ControlCenter/Bundles/PicsewCC.bundle/PicsewCC"]) {
-        if ([[NSFileManager defaultManager] fileExistsAtPath:candidate]) return candidate;
+    NSArray<NSString *> *paths = @[
+        @"/var/mobile/Library/Preferences/com.ntonia.scrollshotcc.plist",
+        @"/var/jb/var/mobile/Library/Preferences/com.ntonia.scrollshotcc.plist"
+    ];
+    for (NSString *path in paths) {
+        NSDictionary *dict = [NSDictionary dictionaryWithContentsOfFile:path];
+        if ([dict isKindOfClass:NSDictionary.class] && dict[key]) return dict[key];
     }
     return nil;
 }
 
-static void PCWStartFromSpringBoard(void) {
+static BOOL PCWPrefBool(NSString *key) {
+    id value = PCWPrefObject(key);
+    return [value respondsToSelector:@selector(boolValue)] ? [value boolValue] : NO;
+}
+
+static double PCWPrefDouble(NSString *key, double fallback) {
+    id value = PCWPrefObject(key);
+    return [value isKindOfClass:NSNumber.class] ? [value doubleValue] : fallback;
+}
+
+// ---------------------------------------------------------------------------
+// URL matching (normalized: lowercase, trimmed, no trailing slash, query and
+// fragment ignored)
+// ---------------------------------------------------------------------------
+
+static NSString *PCWNormalizeURLString(NSString *string) {
+    if (![string isKindOfClass:NSString.class]) return nil;
+    NSString *value = [string stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (value.length == 0) return nil;
+    NSString *decoded = value.stringByRemovingPercentEncoding ?: value;
+    decoded = [decoded stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSURLComponents *components = [NSURLComponents componentsWithString:decoded];
+    if (components && components.scheme.length) {
+        NSString *scheme = components.scheme.lowercaseString;
+        NSString *host = components.host.lowercaseString ?: @"";
+        NSString *path = components.path ?: @"";
+        while (path.length > 0 && [path hasSuffix:@"/"]) path = [path substringToIndex:path.length - 1];
+        if (host.length || path.length) return [NSString stringWithFormat:@"%@://%@%@", scheme, host, path];
+        return [NSString stringWithFormat:@"%@://", scheme];
+    }
+    NSString *lower = decoded.lowercaseString;
+    while ([lower hasSuffix:@"/"]) lower = [lower substringToIndex:lower.length - 1];
+    return lower;
+}
+
+static NSArray<NSString *> *PCWTriggerURLs(void) {
+    NSMutableOrderedSet<NSString *> *set = [NSMutableOrderedSet orderedSet];
+    NSString *normalizedDefault = PCWNormalizeURLString(kPCWDefaultURL);
+    if (normalizedDefault.length) [set addObject:normalizedDefault];
+    id custom = PCWPrefObject(@"customURL");
+    if ([custom isKindOfClass:NSString.class]) {
+        NSString *normalized = PCWNormalizeURLString(custom);
+        if (normalized.length) [set addObject:normalized];
+    }
+    // Legacy domain used by older builds.
+    CFPreferencesAppSynchronize(CFSTR("com.minis.scrollshotcc"));
+    NSString *legacy = (__bridge_transfer NSString *)CFPreferencesCopyAppValue(CFSTR("customURL"), CFSTR("com.minis.scrollshotcc"));
+    if ([legacy isKindOfClass:NSString.class]) {
+        NSString *normalized = PCWNormalizeURLString(legacy);
+        if (normalized.length) [set addObject:normalized];
+    }
+    return set.array;
+}
+
+static BOOL PCWIsTriggerURL(NSURL *url) {
+    if (!url) return NO;
+    NSString *normalized = PCWNormalizeURLString(url.absoluteString);
+    if (normalized.length == 0) return NO;
+    for (NSString *candidate in PCWTriggerURLs()) {
+        if ([normalized isEqualToString:candidate]) return YES;
+    }
+    return NO;
+}
+
+// ---------------------------------------------------------------------------
+// Capture core loader (CC bundle is loaded once into SpringBoard; calls the
+// exported C entry directly instead of depending on a CC module instance)
+// ---------------------------------------------------------------------------
+
+static void *gCoreHandle = NULL;
+static PCWStartExternalFn gStartExternal = NULL;
+static PCWIsIdleFn gIsIdleExternal = NULL;
+
+static NSArray<NSString *> *PCWCoreCandidatePaths(void) {
+    NSMutableOrderedSet<NSString *> *set = [NSMutableOrderedSet orderedSet];
+    Dl_info info;
+    memset(&info, 0, sizeof(info));
+    if (dladdr((const void *)&PCWCoreCandidatePaths, &info) && info.dli_fname) {
+        NSString *dylib = [NSString stringWithUTF8String:info.dli_fname];
+        NSRange marker = [dylib rangeOfString:@"/Library/MobileSubstrate/DynamicLibraries/"];
+        if (marker.location != NSNotFound) {
+            NSString *root = [dylib substringToIndex:marker.location];
+            [set addObject:[root stringByAppendingString:@"/Library/ControlCenter/Bundles/PicsewCC.bundle/PicsewCC"]];
+        }
+    }
+    Class moduleClass = NSClassFromString(@"PicsewCC");
+    if (moduleClass) {
+        NSString *exe = [NSBundle bundleForClass:moduleClass].executablePath;
+        if (exe.length) [set addObject:exe];
+    }
+    NSArray<NSString *> *parents = @[ @"/var/containers/Bundle/Application", @"/private/var/containers/Bundle/Application" ];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *parent in parents) {
+        NSArray<NSString *> *entries = [fm contentsOfDirectoryAtPath:parent error:nil];
+        for (NSString *entry in entries) {
+            if (![entry hasPrefix:@".jbroot"]) continue;
+            NSString *candidate = [parent stringByAppendingPathComponent:entry];
+            candidate = [candidate stringByAppendingString:@"/Library/ControlCenter/Bundles/PicsewCC.bundle/PicsewCC"];
+            [set addObject:candidate];
+        }
+    }
+    [set addObjectsFromArray:@[
+        @"/var/jb/Library/ControlCenter/Bundles/PicsewCC.bundle/PicsewCC",
+        @"/Library/ControlCenter/Bundles/PicsewCC.bundle/PicsewCC"
+    ]];
+    return set.array;
+}
+
+static void PCWPreloadCCFrameworks(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        dlopen("/System/Library/PrivateFrameworks/ControlCenterUIKit.framework/ControlCenterUIKit", RTLD_LAZY | RTLD_GLOBAL);
+    });
+}
+
+static BOOL PCWEnsureCoreLoaded(void) {
+    if (gStartExternal && gIsIdleExternal) return YES;
+    PCWPreloadCCFrameworks();
+    gStartExternal = (PCWStartExternalFn)dlsym(RTLD_DEFAULT, "PCWStartFromExternalTrigger");
+    gIsIdleExternal = (PCWIsIdleFn)dlsym(RTLD_DEFAULT, "PCWIsSessionIdleForTrigger");
+    if (gStartExternal && gIsIdleExternal) {
+        PCWURLLog(@"core symbols already loaded");
+        return YES;
+    }
+    for (NSString *path in PCWCoreCandidatePaths()) {
+        if (![[NSFileManager defaultManager] fileExistsAtPath:path]) continue;
+        void *handle = dlopen(path.UTF8String, RTLD_NOW | RTLD_GLOBAL);
+        if (!handle) {
+            const char *err = dlerror();
+            PCWURLLog(@"dlopen failed: %@ (%s)", path, err ? err : "?");
+            continue;
+        }
+        PCWURLLog(@"dlopen ok: %@", path);
+        gCoreHandle = handle;
+        gStartExternal = (PCWStartExternalFn)dlsym(handle, "PCWStartFromExternalTrigger");
+        gIsIdleExternal = (PCWIsIdleFn)dlsym(handle, "PCWIsSessionIdleForTrigger");
+        if (gStartExternal && gIsIdleExternal) return YES;
+        PCWURLLog(@"core entry symbols missing after dlopen");
+    }
+    return NO;
+}
+
+static BOOL PCWSessionIdle(void) {
+    if (PCWEnsureCoreLoaded() && gIsIdleExternal) return gIsIdleExternal();
+    return YES;
+}
+
+static void PCWStartFromSpringBoard(NSString *reason) {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ PCWStartFromSpringBoard(reason); });
+        return;
+    }
+    if (PCWEnsureCoreLoaded() && gStartExternal) {
+        PCWURLLog(@"starting capture via core entry (%@)", reason);
+        gStartExternal();
+        return;
+    }
+    // Legacy fallback: instantiate the CC module class directly.
     Class moduleClass = NSClassFromString(@"PicsewCC");
     if (!moduleClass) {
-        NSString *path = PCWCCBundleExecutablePath();
-        if (path.length) dlopen(path.UTF8String, RTLD_NOW | RTLD_GLOBAL);
-        moduleClass = NSClassFromString(@"PicsewCC");
-    }
-    if (!moduleClass) {
-        NSLog(@"[ScrollshotCC] URL trigger: unable to load PicsewCC module");
+        PCWURLLog(@"unable to load PicsewCC core or class (%@)", reason);
         return;
     }
     id module = [[moduleClass alloc] init];
-    if (!module) return;
-    ((void (*)(id, SEL, BOOL))objc_msgSend)(module, sel_registerName("setSelected:"), YES);
-}
-
-static void PCWTriggerCapture(void) {
-    if (PCWIsSpringBoardProcess()) {
-        PCWStartFromSpringBoard();
+    if (!module) {
+        PCWURLLog(@"module init failed");
         return;
     }
-    // Any app process: ask SpringBoard to run the CC module.
+    ((void (*)(id, SEL, BOOL))objc_msgSend)(module, sel_registerName("setSelected:"), YES);
+    PCWURLLog(@"started via legacy CC module instance (%@)", reason);
+}
+
+static void PCWTriggerCapture(NSString *source) {
+    if (PCWIsSpringBoardProcess()) {
+        PCWStartFromSpringBoard(source);
+        return;
+    }
+    PCWURLLog(@"posting urlstart notification source=%@", source);
     notify_post(kPCWURLStartNotification);
 }
 
+// ---------------------------------------------------------------------------
+// URL hooks
+// ---------------------------------------------------------------------------
+
 static void PCWOpenURLHook(id self, SEL _cmd, NSURL *url, NSDictionary *options, PCWOpenURLBlock completion) {
     if (PCWIsTriggerURL(url)) {
-        PCWTriggerCapture();
+        PCWURLLog(@"UIApplication openURL matched: %@", url.absoluteString);
+        PCWTriggerCapture(@"UIApplication openURL:options:");
         if (completion) completion(YES);
         return;
     }
     if (gOrigOpenURL) gOrigOpenURL(self, _cmd, url, options, completion);
+    else if (completion) completion(NO);
 }
 
 static BOOL PCWOpenURLLegacyHook(id self, SEL _cmd, NSURL *url) {
     if (PCWIsTriggerURL(url)) {
-        PCWTriggerCapture();
+        PCWURLLog(@"UIApplication openURL matched (legacy): %@", url.absoluteString);
+        PCWTriggerCapture(@"UIApplication openURL:");
         return YES;
     }
     return gOrigOpenURLLegacy ? gOrigOpenURLLegacy(self, _cmd, url) : NO;
 }
 
+static BOOL PCWCanOpenURLHook(id self, SEL _cmd, NSURL *url) {
+    if (PCWIsTriggerURL(url)) {
+        PCWURLLog(@"canOpenURL -> YES (%@)", NSStringFromClass([self class]));
+        return YES;
+    }
+    return gOrigCanOpenURL ? gOrigCanOpenURL(self, _cmd, url) : NO;
+}
+
+static BOOL PCWLSCanOpenURLHook(id self, SEL _cmd, NSURL *url) {
+    if (PCWIsTriggerURL(url)) {
+        PCWURLLog(@"LS canOpenURL -> YES");
+        return YES;
+    }
+    return gOrigLSCanOpenURL ? gOrigLSCanOpenURL(self, _cmd, url) : NO;
+}
+
+static BOOL PCWLSCanOpenURLWithOptionsHook(id self, SEL _cmd, NSURL *url, NSDictionary *options) {
+    if (PCWIsTriggerURL(url)) {
+        PCWURLLog(@"LS canOpenURL:withOptions: -> YES");
+        return YES;
+    }
+    return gOrigLSCanOpenURLWithOptions ? gOrigLSCanOpenURLWithOptions(self, _cmd, url, options) : NO;
+}
+
 static BOOL PCWSBOpenURLHook(id self, SEL _cmd, id application, NSURL *url, NSDictionary *options) {
     if (PCWIsTriggerURL(url)) {
-        PCWTriggerCapture();
+        PCWURLLog(@"SpringBoard application:openURL:options: matched: %@", url.absoluteString);
+        PCWTriggerCapture(@"SpringBoard application:openURL:options:");
         return YES;
     }
     return gOrigSBOpenURL ? gOrigSBOpenURL(self, _cmd, application, url, options) : NO;
 }
 
 static BOOL PCWLSOneHook(id self, SEL _cmd, NSURL *url) {
-    if (PCWIsTriggerURL(url)) { PCWTriggerCapture(); return YES; }
+    if (PCWIsTriggerURL(url)) { PCWURLLog(@"LS openURL matched: %@", url.absoluteString); PCWTriggerCapture(@"LS openURL:"); return YES; }
     return gOrigLSOne ? gOrigLSOne(self, _cmd, url) : NO;
 }
 
 static BOOL PCWLSTwoHook(id self, SEL _cmd, NSURL *url, NSDictionary *options) {
-    if (PCWIsTriggerURL(url)) { PCWTriggerCapture(); return YES; }
+    if (PCWIsTriggerURL(url)) { PCWURLLog(@"LS openURL:withOptions: matched: %@", url.absoluteString); PCWTriggerCapture(@"LS openURL:withOptions:"); return YES; }
     return gOrigLSTwo ? gOrigLSTwo(self, _cmd, url, options) : NO;
 }
 
 static BOOL PCWLSThreeHook(id self, SEL _cmd, NSURL *url, NSDictionary *options, NSError **error) {
-    if (PCWIsTriggerURL(url)) { PCWTriggerCapture(); return YES; }
+    if (PCWIsTriggerURL(url)) { PCWURLLog(@"LS openURL:withOptions:error: matched: %@", url.absoluteString); PCWTriggerCapture(@"LS openURL:withOptions:error:"); return YES; }
     return gOrigLSThree ? gOrigLSThree(self, _cmd, url, options, error) : NO;
+}
+
+static BOOL PCWLSSensitiveTwoHook(id self, SEL _cmd, NSURL *url, NSDictionary *options) {
+    if (PCWIsTriggerURL(url)) { PCWURLLog(@"LS openSensitiveURL:withOptions: matched: %@", url.absoluteString); PCWTriggerCapture(@"LS openSensitiveURL:withOptions:"); return YES; }
+    return gOrigLSSensitiveTwo ? gOrigLSSensitiveTwo(self, _cmd, url, options) : NO;
+}
+
+static BOOL PCWLSSensitiveThreeHook(id self, SEL _cmd, NSURL *url, NSDictionary *options, NSError **error) {
+    if (PCWIsTriggerURL(url)) { PCWURLLog(@"LS openSensitiveURL:withOptions:error: matched: %@", url.absoluteString); PCWTriggerCapture(@"LS openSensitiveURL:withOptions:error:"); return YES; }
+    return gOrigLSSensitiveThree ? gOrigLSSensitiveThree(self, _cmd, url, options, error) : NO;
 }
 
 static void PCWHookMethod(Class cls, SEL sel, IMP replacement, IMP *original) {
     if (!cls) return;
     Method method = class_getInstanceMethod(cls, sel);
-    if (!method) return;
-    *original = method_getImplementation(method);
+    if (!method) {
+        PCWURLLog(@"hook skipped: -[%@ %@] not found", NSStringFromClass(cls), NSStringFromSelector(sel));
+        return;
+    }
+    if (original) *original = method_getImplementation(method);
     method_setImplementation(method, replacement);
 }
+
+// ---------------------------------------------------------------------------
+// Gesture triggers (SpringBoard only)
+// ---------------------------------------------------------------------------
+
+static PCWVolumeButtonIMP gOrigVolumeButton = NULL;
+static PCWPhysicalButtonIMP gOrigPhysicalButton = NULL;
+static BOOL gVolumeHookInstalled = NO;
+static BOOL gPhysicalHookInstalled = NO;
+static BOOL gPendingVolActive = NO;
+static long long gPendingVolType = 0;
+static BOOL gPendingVolUpSeen = NO;
+static NSUInteger gPendingVolGen = 0;
+static NSInteger gSwallowVolUp[2] = { 0, 0 };
+static BOOL gPowerDownActive = NO;
+static NSUInteger gPowerGen = 0;
+static CFTimeInterval gFallbackLastVolume[2] = { 0, 0 };
+
+static BOOL PCWDeviceIsLocked(void) {
+    Class lockManagerClass = objc_getClass("SBLockScreenManager");
+    if (!lockManagerClass) return NO;
+    id manager = nil;
+    SEL sharedIfExists = sel_registerName("sharedInstanceIfExists");
+    SEL shared = sel_registerName("sharedInstance");
+    if ([(id)lockManagerClass respondsToSelector:sharedIfExists]) manager = ((id (*)(id, SEL))objc_msgSend)((id)lockManagerClass, sharedIfExists);
+    else if ([(id)lockManagerClass respondsToSelector:shared]) manager = ((id (*)(id, SEL))objc_msgSend)((id)lockManagerClass, shared);
+    if (!manager) return NO;
+    SEL lockedSel = sel_registerName("isUILocked");
+    if (![(id)manager respondsToSelector:lockedSel]) lockedSel = sel_registerName("isLocked");
+    if ([(id)manager respondsToSelector:lockedSel]) return ((BOOL (*)(id, SEL))objc_msgSend)(manager, lockedSel);
+    return NO;
+}
+
+static void PCWTriggerGesture(NSString *name) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (PCWDeviceIsLocked()) {
+            PCWURLLog(@"gesture %@ ignored (device locked)", name);
+            return;
+        }
+        if (!PCWSessionIdle()) {
+            PCWURLLog(@"gesture %@ ignored (session busy)", name);
+            return;
+        }
+        PCWURLLog(@"gesture triggered: %@", name);
+        PCWStartFromSpringBoard([NSString stringWithFormat:@"gesture %@", name]);
+    });
+}
+
+static void PCWVolumeButtonHook(id self, SEL _cmd, long long type, BOOL isDown) {
+    PCWVolumeButtonIMP orig = gOrigVolumeButton;
+    if (!orig) return;
+    if (type != kPCWVolumeUpType && type != kPCWVolumeDownType) {
+        orig(self, _cmd, type, isDown);
+        return;
+    }
+    NSInteger idx = (type == kPCWVolumeUpType) ? 0 : 1;
+    NSString *key = (type == kPCWVolumeUpType) ? @"gestureVolumeUp" : @"gestureVolumeDown";
+    BOOL enabled = PCWPrefBool(key);
+    if (!enabled || !PCWSessionIdle()) {
+        if (gPendingVolActive && gPendingVolType == type) {
+            gPendingVolGen++;
+            gPendingVolActive = NO;
+            gPendingVolType = 0;
+            gPendingVolUpSeen = NO;
+        }
+        orig(self, _cmd, type, isDown);
+        return;
+    }
+    if (isDown) {
+        if (gPendingVolActive && gPendingVolType == type) {
+            BOOL firstUpSeen = gPendingVolUpSeen;
+            gPendingVolActive = NO;
+            gPendingVolType = 0;
+            gPendingVolUpSeen = NO;
+            gPendingVolGen++;
+            gSwallowVolUp[idx] += (firstUpSeen ? 0 : 1) + 1;
+            PCWTriggerGesture(type == kPCWVolumeUpType ? @"volume+ double" : @"volume- double");
+            return;
+        }
+        gPendingVolType = type;
+        gPendingVolActive = YES;
+        gPendingVolUpSeen = NO;
+        NSUInteger generation = ++gPendingVolGen;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.30 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (!gPendingVolActive || gPendingVolGen != generation || gPendingVolType != type) return;
+            BOOL upSeen = gPendingVolUpSeen;
+            gPendingVolActive = NO;
+            gPendingVolType = 0;
+            gPendingVolUpSeen = NO;
+            orig(self, _cmd, type, YES);
+            if (upSeen) orig(self, _cmd, type, NO);
+        });
+        return;
+    }
+    if (gPendingVolActive && gPendingVolType == type) {
+        gPendingVolUpSeen = YES;
+        return;
+    }
+    if (gSwallowVolUp[idx] > 0) {
+        gSwallowVolUp[idx] -= 1;
+        return;
+    }
+    orig(self, _cmd, type, isDown);
+}
+
+static void PCWPhysicalButtonHook(id self, SEL _cmd, id event) {
+    @try {
+        if ([event respondsToSelector:@selector(allPresses)]) {
+            NSSet *presses = ((NSSet *(*)(id, SEL))objc_msgSend)(event, sel_registerName("allPresses"));
+            for (id press in presses) {
+                NSInteger pressType = ((NSInteger (*)(id, SEL))objc_msgSend)(press, sel_registerName("type"));
+                float force = ((float (*)(id, SEL))objc_msgSend)(press, sel_registerName("force"));
+                BOOL down = force >= 0.5f;
+                if (pressType == kPCWPowerButtonType) {
+                    if (down) {
+                        if (gPowerDownActive) continue;
+                        gPowerDownActive = YES;
+                        NSUInteger generation = ++gPowerGen;
+                        if (PCWPrefBool(@"gestureLockLongPress")) {
+                            double duration = PCWPrefDouble(@"gestureLockDuration", 0.8);
+                            if (duration < 0.5) duration = 0.5;
+                            if (duration > 2.0) duration = 2.0;
+                            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(duration * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                                if (!gPowerDownActive || gPowerGen != generation) return;
+                                gPowerDownActive = NO;
+                                PCWURLLog(@"lock button long press detected (%.2f s)", duration);
+                                PCWTriggerGesture(@"lock long press");
+                            });
+                        }
+                    } else {
+                        gPowerDownActive = NO;
+                        gPowerGen++;
+                    }
+                } else if (!gVolumeHookInstalled && down && (pressType == kPCWVolumeUpType || pressType == kPCWVolumeDownType)) {
+                    // Fallback detection if SBVolumeControl hook is unavailable.
+                    NSString *key = (pressType == kPCWVolumeUpType) ? @"gestureVolumeUp" : @"gestureVolumeDown";
+                    if (PCWPrefBool(key)) {
+                        NSInteger idx = (pressType == kPCWVolumeUpType) ? 0 : 1;
+                        CFTimeInterval now = CACurrentMediaTime();
+                        if (gFallbackLastVolume[idx] > 0 && now - gFallbackLastVolume[idx] < 0.45) {
+                            gFallbackLastVolume[idx] = 0;
+                            PCWTriggerGesture(idx == 0 ? @"volume+ double (fallback)" : @"volume- double (fallback)");
+                        } else {
+                            gFallbackLastVolume[idx] = now;
+                        }
+                    }
+                }
+            }
+        }
+    } @catch (__unused NSException *e) {}
+    if (gOrigPhysicalButton) gOrigPhysicalButton(self, _cmd, event);
+}
+
+static void PCWInstallGestureHooks(void) {
+    Class volumeClass = objc_getClass("SBVolumeControl");
+    if (volumeClass) {
+        Method method = class_getInstanceMethod(volumeClass, sel_registerName("handleVolumeButtonWithType:down:"));
+        if (method) {
+            gOrigVolumeButton = (PCWVolumeButtonIMP)method_getImplementation(method);
+            method_setImplementation(method, (IMP)PCWVolumeButtonHook);
+            gVolumeHookInstalled = YES;
+            PCWURLLog(@"volume gesture hook installed");
+        } else {
+            PCWURLLog(@"SBVolumeControl handleVolumeButtonWithType:down: not found (fallback enabled)");
+        }
+    } else {
+        PCWURLLog(@"SBVolumeControl class not found (fallback enabled)");
+    }
+    Class sbClass = objc_getClass("SpringBoard");
+    if (sbClass) {
+        Method method = class_getInstanceMethod(sbClass, sel_registerName("_handlePhysicalButtonEvent:"));
+        if (method) {
+            gOrigPhysicalButton = (PCWPhysicalButtonIMP)method_getImplementation(method);
+            method_setImplementation(method, (IMP)PCWPhysicalButtonHook);
+            gPhysicalHookInstalled = YES;
+            PCWURLLog(@"physical button hook installed");
+        } else {
+            PCWURLLog(@"_handlePhysicalButtonEvent: not found");
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Bootstrap
+// ---------------------------------------------------------------------------
 
 static void PCWInstallURLHooks(void) {
     if (gURLBootstrapped) return;
     gURLBootstrapped = YES;
+    PCWURLLog(@"installing hooks process=%@", [NSProcessInfo processInfo].processName);
 
     Class appClass = objc_getClass("UIApplication");
     if (appClass) {
-        PCWHookMethod(appClass, sel_registerName("openURL:options:completionHandler:"),
-                      (IMP)PCWOpenURLHook, (IMP *)&gOrigOpenURL);
-        PCWHookMethod(appClass, sel_registerName("openURL:"),
-                      (IMP)PCWOpenURLLegacyHook, (IMP *)&gOrigOpenURLLegacy);
+        PCWHookMethod(appClass, sel_registerName("openURL:options:completionHandler:"), (IMP)PCWOpenURLHook, (IMP *)&gOrigOpenURL);
+        PCWHookMethod(appClass, sel_registerName("openURL:"), (IMP)PCWOpenURLLegacyHook, (IMP *)&gOrigOpenURLLegacy);
+        PCWHookMethod(appClass, sel_registerName("canOpenURL:"), (IMP)PCWCanOpenURLHook, (IMP *)&gOrigCanOpenURL);
     }
 
     Class lsClass = objc_getClass("LSApplicationWorkspace");
@@ -187,17 +598,25 @@ static void PCWInstallURLHooks(void) {
         PCWHookMethod(lsClass, sel_registerName("openURL:"), (IMP)PCWLSOneHook, (IMP *)&gOrigLSOne);
         PCWHookMethod(lsClass, sel_registerName("openURL:withOptions:"), (IMP)PCWLSTwoHook, (IMP *)&gOrigLSTwo);
         PCWHookMethod(lsClass, sel_registerName("openURL:withOptions:error:"), (IMP)PCWLSThreeHook, (IMP *)&gOrigLSThree);
+        PCWHookMethod(lsClass, sel_registerName("openSensitiveURL:withOptions:"), (IMP)PCWLSSensitiveTwoHook, (IMP *)&gOrigLSSensitiveTwo);
+        PCWHookMethod(lsClass, sel_registerName("openSensitiveURL:withOptions:error:"), (IMP)PCWLSSensitiveThreeHook, (IMP *)&gOrigLSSensitiveThree);
+        PCWHookMethod(lsClass, sel_registerName("canOpenURL:"), (IMP)PCWLSCanOpenURLHook, (IMP *)&gOrigLSCanOpenURL);
+        PCWHookMethod(lsClass, sel_registerName("canOpenURL:withOptions:"), (IMP)PCWLSCanOpenURLWithOptionsHook, (IMP *)&gOrigLSCanOpenURLWithOptions);
+    } else {
+        PCWURLLog(@"LSApplicationWorkspace class not found");
     }
 
     if (PCWIsSpringBoardProcess()) {
         Class sbClass = objc_getClass("SpringBoard");
-        PCWHookMethod(sbClass, sel_registerName("application:openURL:options:"),
-                      (IMP)PCWSBOpenURLHook, (IMP *)&gOrigSBOpenURL);
+        PCWHookMethod(sbClass, sel_registerName("application:openURL:options:"), (IMP)PCWSBOpenURLHook, (IMP *)&gOrigSBOpenURL);
+        PCWInstallGestureHooks();
 
         notify_register_dispatch(kPCWURLStartNotification, &gURLNotifyToken,
                                  dispatch_get_main_queue(), ^(__unused int token) {
-            PCWStartFromSpringBoard();
+            PCWURLLog(@"SpringBoard received urlstart notification");
+            PCWStartFromSpringBoard(@"urlstart notification");
         });
+        PCWURLLog(@"SpringBoard notify listener registered");
     }
 }
 

@@ -455,11 +455,15 @@ static NSBundle *PCWPrefsBundle(void) {
 @property (nonatomic, strong) PCWPillLabel *stateLabel;
 @end
 
+@interface PCWGestureSettingsController : PCWBaseController
+@end
+
 @interface PCWSettingsController : PCWBaseController
 @property (nonatomic, strong) UISwitch *pasteboardSwitch;
 @property (nonatomic, strong) PCWRowControl *frameRow;
 @property (nonatomic, strong) PCWRowControl *urlRow;
 @property (nonatomic, strong) PCWRowControl *iconRow;
+@property (nonatomic, strong) PCWRowControl *gestureRow;
 @property (nonatomic, strong) PCWRowControl *aboutRow;
 @end
 
@@ -502,6 +506,14 @@ static NSBundle *PCWPrefsBundle(void) {
     [self.iconRow addTarget:self action:@selector(openIcon) forControlEvents:UIControlEventTouchUpInside];
     [featureCard addArrangedSubview:self.iconRow];
 
+    self.gestureRow = [self rowWithIcon:@"ps_hud"
+                                  title:@"按键触发"
+                               subtitle:@" "
+                              accessory:nil
+                                chevron:YES];
+    [self.gestureRow addTarget:self action:@selector(openGesture) forControlEvents:UIControlEventTouchUpInside];
+    [featureCard addArrangedSubview:self.gestureRow];
+
     self.frameRow = [self rowWithIcon:@"ps_layers"
                                 title:@"长截图套壳"
                              subtitle:@" "
@@ -532,16 +544,18 @@ static NSBundle *PCWPrefsBundle(void) {
     self.pasteboardSwitch.on = PCWConfigInteger(@"copyToPasteboard", 1) != 0;
 
     NSString *mockup = PCWConfigString(@"frameMockup", @"");
-    if (mockup.length) {
+    if (mockup.length && SSMockupPackInstalled()) {
         NSString *display = nil;
         for (NSDictionary *item in SSMockupList()) {
             if ([item[@"file"] isEqualToString:mockup]) { display = SSMockupDisplayName(item); break; }
         }
         self.frameRow.subtitleLabel.text = display.length ? [NSString stringWithFormat:@"真机套壳：%@", display] : @"真机套壳";
+    } else if (mockup.length && !SSMockupPackInstalled()) {
+        self.frameRow.subtitleLabel.text = @"真机套壳（未安装素材包）";
     } else {
         NSInteger template = PCWConfigInteger(@"frameTemplate", SSFrameTemplateNone);
         if (template < 0 || template >= SSFrameTemplateCount) template = SSFrameTemplateNone;
-        self.frameRow.subtitleLabel.text = [NSString stringWithFormat:@"风格模板：%@", SSFrameTemplateName(template)];
+        self.frameRow.subtitleLabel.text = [NSString stringWithFormat:@"风格模板：%@%@", SSFrameTemplateName(template), SSMockupPackInstalled() ? @"" : @" · 未安装素材包"];
     }
 
     NSString *customURL = PCWConfigString(@"customURL", @"ntonia://cjt");
@@ -550,6 +564,15 @@ static NSBundle *PCWPrefsBundle(void) {
 
     CGFloat iconSize = fmax(8.0, fmin(48.0, PCWConfigDouble(@"iconSize", 24.0)));
     self.iconRow.subtitleLabel.text = [NSString stringWithFormat:@"图标大小 %.0f pt", iconSize];
+
+    NSMutableArray<NSString *> *gestures = [NSMutableArray array];
+    if (PCWConfigInteger(@"gestureVolumeUp", 0)) [gestures addObject:@"音量+双击"];
+    if (PCWConfigInteger(@"gestureVolumeDown", 0)) [gestures addObject:@"音量-双击"];
+    if (PCWConfigInteger(@"gestureLockLongPress", 0)) {
+        CGFloat lockDuration = fmax(0.5, fmin(2.0, PCWConfigDouble(@"gestureLockDuration", 0.8)));
+        [gestures addObject:[NSString stringWithFormat:@"锁屏长按 %.1fs", lockDuration]];
+    }
+    self.gestureRow.subtitleLabel.text = gestures.count ? [gestures componentsJoinedByString:@" · "] : @"默认关闭 · 双击音量± / 锁屏长按";
 
     NSBundle *bundle = PCWPrefsBundle();
     NSString *version = bundle.infoDictionary[@"CFBundleShortVersionString"] ?: @"1.0";
@@ -561,9 +584,117 @@ static NSBundle *PCWPrefsBundle(void) {
 }
 
 - (void)openFrame { [self.navigationController pushViewController:[PCWFrameSettingsController new] animated:YES]; }
+- (void)openGesture { [self.navigationController pushViewController:[PCWGestureSettingsController new] animated:YES]; }
 - (void)openURLPage { [self.navigationController pushViewController:[PCWURLController new] animated:YES]; }
 - (void)openIcon { [self.navigationController pushViewController:[PCWIconSettingsController new] animated:YES]; }
 - (void)openAbout { [self.navigationController pushViewController:[PCWAboutController new] animated:YES]; }
+
+@end
+
+#pragma mark - Gesture settings page
+
+@implementation PCWGestureSettingsController {
+    UISwitch *_volumeUpSwitch;
+    UISwitch *_volumeDownSwitch;
+    UISwitch *_lockSwitch;
+    UISlider *_durationSlider;
+    PCWPillLabel *_durationPill;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"按键触发";
+
+    UIStackView *switchCard = [self addCard];
+
+    _volumeUpSwitch = [UISwitch new];
+    _volumeUpSwitch.onTintColor = UIColor.systemGreenColor;
+    [_volumeUpSwitch addTarget:self action:@selector(volumeUpChanged:) forControlEvents:UIControlEventValueChanged];
+    [_volumeUpSwitch setOn:PCWConfigInteger(@"gestureVolumeUp", 0) != 0 animated:NO];
+    [_volumeUpSwitch setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [_volumeUpSwitch setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [_volumeUpSwitch.widthAnchor constraintEqualToConstant:51.0].active = YES;
+    [switchCard addArrangedSubview:[self rowWithIcon:@"ps_hud"
+                                               title:@"双击音量 +"
+                                            subtitle:@"连按两下音量加键开始长截图"
+                                           accessory:_volumeUpSwitch
+                                             chevron:NO]];
+
+    _volumeDownSwitch = [UISwitch new];
+    _volumeDownSwitch.onTintColor = UIColor.systemGreenColor;
+    [_volumeDownSwitch addTarget:self action:@selector(volumeDownChanged:) forControlEvents:UIControlEventValueChanged];
+    [_volumeDownSwitch setOn:PCWConfigInteger(@"gestureVolumeDown", 0) != 0 animated:NO];
+    [_volumeDownSwitch setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [_volumeDownSwitch setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [_volumeDownSwitch.widthAnchor constraintEqualToConstant:51.0].active = YES;
+    [switchCard addArrangedSubview:[self rowWithIcon:@"ps_hud"
+                                               title:@"双击音量 −"
+                                            subtitle:@"连按两下音量减键开始长截图"
+                                           accessory:_volumeDownSwitch
+                                             chevron:NO]];
+
+    _lockSwitch = [UISwitch new];
+    _lockSwitch.onTintColor = UIColor.systemGreenColor;
+    [_lockSwitch addTarget:self action:@selector(lockChanged:) forControlEvents:UIControlEventValueChanged];
+    [_lockSwitch setOn:PCWConfigInteger(@"gestureLockLongPress", 0) != 0 animated:NO];
+    [_lockSwitch setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [_lockSwitch setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [_lockSwitch.widthAnchor constraintEqualToConstant:51.0].active = YES;
+    [switchCard addArrangedSubview:[self rowWithIcon:@"ps_clock"
+                                               title:@"长按锁屏键"
+                                            subtitle:@"按住侧边/电源键达到设定时长开始长截图"
+                                           accessory:_lockSwitch
+                                             chevron:NO]];
+
+    UIStackView *durationCard = [self addCard];
+    _durationPill = [self valuePillWithText:@"0.8 s"];
+    PCWRowControl *durationRow = [self rowWithIcon:@"ps_clock"
+                                             title:@"锁屏长按时长"
+                                          subtitle:nil
+                                         accessory:_durationPill
+                                           chevron:NO];
+    [durationCard addArrangedSubview:durationRow];
+
+    _durationSlider = [UISlider new];
+    _durationSlider.minimumValue = 0.5f;
+    _durationSlider.maximumValue = 2.0f;
+    _durationSlider.continuous = YES;
+    [_durationSlider.heightAnchor constraintEqualToConstant:kPCWSize40].active = YES;
+    [_durationSlider addTarget:self action:@selector(durationChanged:) forControlEvents:UIControlEventValueChanged];
+    [durationCard addArrangedSubview:[self insetView:_durationSlider horizontal:kPCWRowPadX vertical:kPCWSpace8]];
+    [durationCard addArrangedSubview:[self hintView:@"范围 0.5–2.0 秒，默认 0.8 秒；调整后立即生效。"]];
+
+    [self.stack addArrangedSubview:[self hintView:@"三个开关默认关闭。开启后可在任意界面（解锁状态）用手势开始滚动长截图，触发时不会弹出控制中心；关闭则保持系统默认行为。截图进行中再手势不会重复触发。"]];
+    [self reloadDuration];
+}
+
+- (void)volumeUpChanged:(UISwitch *)sender {
+    PCWConfigSetObject(@"gestureVolumeUp", @(sender.isOn));
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"PCWGestureSettingsChanged" object:nil];
+}
+
+- (void)volumeDownChanged:(UISwitch *)sender {
+    PCWConfigSetObject(@"gestureVolumeDown", @(sender.isOn));
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"PCWGestureSettingsChanged" object:nil];
+}
+
+- (void)lockChanged:(UISwitch *)sender {
+    PCWConfigSetObject(@"gestureLockLongPress", @(sender.isOn));
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"PCWGestureSettingsChanged" object:nil];
+}
+
+- (void)reloadDuration {
+    CGFloat duration = fmax(0.5, fmin(2.0, PCWConfigDouble(@"gestureLockDuration", 0.8)));
+    _durationSlider.value = (float)duration;
+    _durationPill.text = [NSString stringWithFormat:@"%.1f s", duration];
+}
+
+- (void)durationChanged:(UISlider *)slider {
+    float v = roundf(slider.value * 10.0f) / 10.0f;
+    slider.value = v;
+    _durationPill.text = [NSString stringWithFormat:@"%.1f s", v];
+    PCWConfigSetObject(@"gestureLockDuration", @(round(v * 100.0) / 100.0));
+}
 
 @end
 
@@ -626,12 +757,18 @@ static NSBundle *PCWPrefsBundle(void) {
     NSString *mockup = PCWConfigString(@"frameMockup", @"");
     NSInteger template = PCWConfigInteger(@"frameTemplate", SSFrameTemplateNone);
     if (template < 0 || template >= SSFrameTemplateCount) template = SSFrameTemplateNone;
+    BOOL pack = SSMockupPackInstalled();
+    if (!pack) mockup = @"";
     self.selectedTemplate = mockup.length ? -1 : template;
 
     for (NSInteger i = 0; i < (NSInteger)self.templateChecks.count; i++) {
         self.templateChecks[(NSUInteger)i].hidden = (i != self.selectedTemplate);
     }
 
+    if (!pack) {
+        self.mockupRow.subtitleLabel.text = @"未安装素材包（点击查看安装说明）";
+        return;
+    }
     NSString *title = @"未选择（点击选择机型）";
     if (mockup.length) {
         for (NSDictionary *item in SSMockupList()) {
@@ -657,6 +794,14 @@ static NSBundle *PCWPrefsBundle(void) {
 }
 
 - (void)mockupTapped {
+    if (!SSMockupPackInstalled()) {
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"未安装套壳素材包"
+                                                                         message:@"请在「设置 → 滚动长截图 → 长截图套壳」安装「滚动长截图套壳素材包」deb（rootless / roothide 对应版本）。安装后返回本页即可选择 204 款真机套壳。"
+                                                                  preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:alert animated:YES completion:nil];
+        return;
+    }
     SSMockupPickerController *picker = [SSMockupPickerController new];
     [self.navigationController pushViewController:picker animated:YES];
 }
@@ -799,7 +944,7 @@ static NSBundle *PCWPrefsBundle(void) {
     [card addArrangedSubview:copyRow];
 
     [self.stack addArrangedSubview:[self hintView:@"在任意 App、Safari 或快捷指令里打开上方这个自定义 URL 才会启动滚动长截图。只精确匹配该地址，其他 URL（包括 ntoria:// 开头但内容不同的地址）不会被拦截。"]];
-    [self.stack addArrangedSubview:[self hintView:@"快捷指令示例：添加「打开 URL」动作，填入上方显示的自定义 URL，运行后立即震动并开始采集，滑动要截的内容即可。"]];
+    [self.stack addArrangedSubview:[self hintView:@"快捷指令示例：添加「打开 URL」动作，填入上方显示的自定义 URL，运行后立即震动并开始采集，滑动要截的内容即可（已修复快捷指令无法呼出的问题）。"]];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -911,6 +1056,10 @@ static NSBundle *PCWPrefsBundle(void) {
     PCWConfigSetObject(@"frameMockup", @"");
     PCWConfigSetObject(@"copyToPasteboard", @(YES));
     PCWConfigSetObject(@"customURL", @"ntonia://cjt");
+    PCWConfigSetObject(@"gestureVolumeUp", @(0));
+    PCWConfigSetObject(@"gestureVolumeDown", @(0));
+    PCWConfigSetObject(@"gestureLockLongPress", @(0));
+    PCWConfigSetObject(@"gestureLockDuration", @(0.8));
     PCWPostIconChanged();
 
     UIAlertController *done = [UIAlertController alertControllerWithTitle:@"已恢复默认设置"

@@ -13,6 +13,8 @@ typedef NS_ENUM(NSInteger, SSFrameTemplate) {
 NSString *SSFrameTemplateName(NSInteger templateIndex);
 UIImage *SSApplyFrameTemplate(UIImage *screenshot, NSInteger templateIndex);
 
+/// True when the optional mockup resource pack (or legacy bundled mockups) is installed.
+BOOL SSMockupPackInstalled(void);
 /// Sorted manifest entries of the real (decrypted) Picsew device mockups.
 NSArray<NSDictionary *> *SSMockupList(void);
 NSString *SSMockupDisplayName(NSDictionary *item);

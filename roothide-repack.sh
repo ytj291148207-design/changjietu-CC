@@ -11,9 +11,10 @@ if [[ -d "$root/var/jb" ]]; then
     rm -rf "$root/var"
 fi
 bundle="$root/Library/ControlCenter/Bundles/PicsewCC.bundle"
-test -x "$bundle/PicsewCC"
-install_name_tool -id '@loader_path/.jbroot/Library/ControlCenter/Bundles/PicsewCC.bundle/PicsewCC' "$bundle/PicsewCC"
-if command -v ldid >/dev/null 2>&1; then ldid -S "$bundle/PicsewCC" || true; fi
+if [[ -f "$bundle/PicsewCC" ]]; then
+    install_name_tool -id '@loader_path/.jbroot/Library/ControlCenter/Bundles/PicsewCC.bundle/PicsewCC' "$bundle/PicsewCC"
+    if command -v ldid >/dev/null 2>&1; then ldid -S "$bundle/PicsewCC" || true; fi
+fi
 
 prefs_bundle="$root/Library/PreferenceBundles/ScrollshotCCPrefs.bundle"
 if [[ -x "$prefs_bundle/ScrollshotCCPrefs" ]]; then
