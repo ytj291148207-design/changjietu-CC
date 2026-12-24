@@ -63,6 +63,59 @@ static NSInteger SSMaxCanvasRows(int width) {
     return (NSInteger)rows;
 }
 
+// Row-profile fallback matcher. ZNCC on 2D patches can fail on sparse pages
+// (lots of white space, mostly text rows) or when a swipe jumps more than 45%
+// of the height between accepted frames. Collapse each row to its mean green
+// value and correlate the 1-D profiles across the full scrollable range; this
+// gives a fast fallback that keeps the preview updating instead of freezing.
+static std::vector<float> SSRowProfile(const uint8_t *frame,int w,int h,int top) {
+    std::vector<float> p;
+    if(!frame||w<1||h<=top)return p;
+    p.resize((size_t)(h-top));
+    int step=std::max(2,w/120);
+    for(int y=top;y<h;y++){
+        const uint8_t *row=frame+(size_t)y*w*4;
+        uint32_t sum=0;int n=0;
+        for(int x=w/16;x<w*9/10;x+=step){sum+=row[(size_t)x*4+1];n++;}
+        p[(size_t)(y-top)]=n?((float)sum/n):0.0f;
+    }
+    return p;
+}
+
+static double SSProfileScore(const std::vector<float>&a,const std::vector<float>&b,int dy) {
+    int n=(int)b.size();
+    if(n<32)return -2.0;
+    int lo=std::max(0,-dy),hi=std::min(n,n-dy);
+    int count=hi-lo;
+    if(count<24)return -2.0;
+    double sx=0,sy=0,sxx=0,syy=0,sxy=0;
+    for(int i=lo;i<hi;i++){
+        double u=a[(size_t)(i+dy)],v=b[(size_t)i];
+        sx+=u;sy+=v;sxx+=u*u;syy+=v*v;sxy+=u*v;
+    }
+    double va=sxx-sx*sx/count,vb=syy-sy*sy/count;
+    if(va<1.5*count||vb<1.5*count)return -2.0;
+    return (sxy-sx*sy/count)/sqrt(va*vb);
+}
+
+static int SSFindProfileOffset(const uint8_t *a,const uint8_t *b,int w,int h,int top,double &quality) {
+    quality=-2.0;int best=0;
+    std::vector<float> pa=SSRowProfile(a,w,h,top),pb=SSRowProfile(b,w,h,top);
+    int n=(int)pb.size();
+    if(n<48)return 0;
+    int maxD=n-24;
+    auto test=[&](int dy){
+        if(std::abs(dy)>maxD)return;
+        double sc=SSProfileScore(pa,pb,dy);
+        if(sc>quality){quality=sc;best=dy;}
+    };
+    int coarse=std::max(2,h/640);
+    for(int d=-maxD;d<=maxD;d+=coarse)test(d);
+    int center=best;quality=-2.0;
+    for(int d=center-coarse;d<=center+coarse;d++)test(d);
+    return best;
+}
+
 static int SSFindOffset(const uint8_t *a,const uint8_t *b,int w,int h,double &quality) {
     int best=0; quality=-2.0;
     const int contentTop=h*25/100;
@@ -200,7 +253,15 @@ static NSInteger SSTopInsetRows(NSInteger h) {
     if(w!=self.width||h!=self.height)return NO;
     double quality=-2;
     int delta=SSFindOffset((const uint8_t *)self.lastFrameData.bytes,(const uint8_t *)frame.bytes,w,h,quality);
-    if(quality<0.79||abs(delta)<std::max(2,h/1200)) {
+    int dead=std::max(2,h/1200);
+    if(quality<0.79||abs(delta)<dead) {
+        double profileQuality=-2;
+        int profileDelta=SSFindProfileOffset((const uint8_t *)self.lastFrameData.bytes,(const uint8_t *)frame.bytes,w,h,self.topInset,profileQuality);
+        if(profileQuality>0.88&&abs(profileDelta)>=dead&&std::abs(profileDelta)<h-24) {
+            delta=profileDelta;quality=profileQuality;
+        }
+    }
+    if(quality<0.79||abs(delta)<dead) {
         self.badPairs++;
         // Only replace the reference frame while this session has not gained
         // any real content yet. Reverse scrolling continually resets `distance`
