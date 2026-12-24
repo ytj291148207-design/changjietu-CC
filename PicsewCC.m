@@ -532,7 +532,7 @@ static CFStringRef PCWDlsymCFString(void *handle, const char *name) {
         (__bridge NSString *)kMode: (__bridge NSString *)kModeExclude,
         (__bridge NSString *)kContextList: list,
         (__bridge NSString *)kDisplayName: @"LCD",
-        (__bridge NSString *)kDestination: (__bridge id)surface,
+        (__bridge NSString *)kDestination: (__bridge id)(CFTypeRef)surface,
         (__bridge NSString *)kSizeWidth: @(w),
         (__bridge NSString *)kSizeHeight: @(h),
     };
@@ -543,7 +543,7 @@ static CFStringRef PCWDlsymCFString(void *handle, const char *name) {
     return self;
 }
 - (void)dealloc {
-    if (_surface) CFRelease(_surface);
+    if (_surface) CFRelease((CFTypeRef)_surface);
 }
 - (BOOL)captureChangedWithHandler:(void (^)(const uint8_t *, size_t, int, int))handler {
     if (!self.surface || !self.options) return NO;
