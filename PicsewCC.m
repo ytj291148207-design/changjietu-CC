@@ -67,7 +67,6 @@ static SSScrollStitcher *gPCWAccumulator = nil;
 static dispatch_queue_t gPCWFrameQueue;
 static NSUInteger gPCWFrameCount = 0;
 static CFTimeInterval gPCWLastCaptureTime = 0;
-static CFTimeInterval gPCWStartTime = 0;
 static BOOL gPCWCopyToPasteboard = NO;
 static BOOL gPCWCopyWhenReady = NO;
 static NSHashTable *gPCWModuleInstances = nil;
