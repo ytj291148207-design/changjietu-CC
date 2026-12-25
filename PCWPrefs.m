@@ -1091,7 +1091,3 @@ static NSBundle *PCWPrefsBundle(void) {
 }
 
 @end
-r:done animated:YES completion:nil];
-}
-
-@end
