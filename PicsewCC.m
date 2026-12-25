@@ -785,7 +785,6 @@ static void PCWStartCapture(void) {
     gPCWCopyWhenReady=NO;
     gPCWHasCapturedFrame=NO;
     gPCWLastCaptureTime = 0;
-    gPCWStartTime = CACurrentMediaTime();
     gPCWFrameTemplate = PCWConfigInteger(@"frameTemplate", SSFrameTemplateNone);
     if (gPCWFrameTemplate < 0 || gPCWFrameTemplate >= SSFrameTemplateCount) gPCWFrameTemplate = SSFrameTemplateNone;
     gPCWFrameMockup=PCWConfigString(@"frameMockup", @"");
