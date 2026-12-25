@@ -1,4 +1,4 @@
-# 滚动长截图 1.1.4 — SpringBoard 全屏采集 + 套壳模板
+# 滚动长截图 1.1.5 — 触发模式归类 + 预览启动优化
 
 这个版本直接在 SpringBoard 的 CC 模块里采集整块屏幕，不再注入前台 App，也不要求先打开目标 App。
 
@@ -49,7 +49,8 @@
 
 - `PicsewCC.m`：沿用 2.2.0 的 CC 图标和点击/震动逻辑；SpringBoard 全屏采集、闲置自动停止、PNG 相册保存。
 - `SSScrollStitcher.mm/.h`：从用户给的 0.1.3 移植全像素分辨率 ZNCC 位移匹配与 seam 合成。
-- `PCWPrefs.m`：独立系统设置项（PreferenceLoader）含停止等待时间、键盘粘贴板开关、套壳模板、图标大小和素材目录。
+- `PCWPrefs.m`：独立系统设置项；统一「触发模式」页，将自定义 URL 链接入口与按键手势归类到同一页。
+- 控制中心点击后立即显示监控窗；控制中心收起前临时提高监控窗层级，避免预览被控制中心遮住，收起后自动回到普通悬浮层级。
 - `layout/Library/PreferenceLoader/Preferences/ScrollshotCC.plist`：在「设置」根级显示入口，不再挂到控制中心设置。
 - `SSFrameRenderer.m/.h`：套壳模板渲染器：无套壳、iPhone 黑色钛金属、iPhone 银色、iPad 深空灰、极简卡片。
 - `PCWConfig.m/.h`：直接文件 + CFPreferences 双写设置；含 `copyToPasteboard` 布尔项。

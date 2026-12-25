@@ -206,6 +206,7 @@ static void PCWShowToast(NSString *message);
 
 static PCWMonitorController *gPCWMonitorController=nil;
 static PCWMonitorWindow *gPCWMonitorWindow=nil;
+static BOOL PCWControlCenterVisible(void);
 static void PCWSetSnapshotExcluded(UIView *view) {
     if(!view)return;
     @try { [view.layer setValue:@(1<<1) forKey:@"disableUpdateMask"]; } @catch(__unused NSException *e) {}
@@ -311,16 +312,30 @@ static UIWindowScene *PCWMonitorScene(void) {
     }
     return fallback;
 }
+static void PCWMonitorLowerAfterControlCenterDismisses(PCWMonitorWindow *window) {
+    if(!window || window!=gPCWMonitorWindow)return;
+    if(PCWControlCenterVisible()) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.12*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+            PCWMonitorLowerAfterControlCenterDismisses(window);
+        });
+        return;
+    }
+    window.windowLevel=UIWindowLevelAlert+1000;
+}
 static void PCWMonitorShow(void) {
     if(![NSThread isMainThread]){dispatch_async(dispatch_get_main_queue(),^{PCWMonitorShow();});return;}
     if(gPCWMonitorWindow){gPCWMonitorWindow.hidden=NO;return;}
+    BOOL ccVisible=PCWControlCenterVisible();
     UIWindowScene *scene=PCWMonitorScene();
     PCWMonitorController *controller=[PCWMonitorController new]; [controller loadViewIfNeeded];
     PCWMonitorWindow *window=scene?[[PCWMonitorWindow alloc]initWithWindowScene:scene]:[[PCWMonitorWindow alloc]initWithFrame:UIScreen.mainScreen.bounds];
     window.frame=scene?scene.coordinateSpace.bounds:UIScreen.mainScreen.bounds;
-    window.backgroundColor=UIColor.clearColor; window.windowLevel=UIWindowLevelAlert+1000; window.rootViewController=controller; window.hidden=NO;
+    window.backgroundColor=UIColor.clearColor; window.windowLevel=ccVisible?(UIWindowLevelAlert+10000):(UIWindowLevelAlert+1000); window.rootViewController=controller; window.hidden=NO;
     gPCWMonitorController=controller; gPCWMonitorWindow=window;
     PCWSetSnapshotExcluded(window);
+    if(ccVisible) dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.12*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        PCWMonitorLowerAfterControlCenterDismisses(window);
+    });
 }
 static void PCWMonitorHide(void) {
     if(![NSThread isMainThread]){dispatch_async(dispatch_get_main_queue(),^{PCWMonitorHide();});return;}
@@ -709,7 +724,10 @@ static void PCWTick(void) {
     if (now - gPCWLastCaptureTime < minimumInterval) return;
     gPCWLastCaptureTime = now;
     BOOL ccVisible = PCWControlCenterVisible();
-    if (ccVisible && (gPCWFrameCount > 0 || now - gPCWStartTime < 0.9)) return;
+    // Never stitch Control Center itself into the capture. As soon as it has
+    // fully dismissed, take the first fallback frame without an extra grace
+    // delay so the monitor preview can appear immediately on the underlying app.
+    if (ccVisible) return;
     if (gPCWSampleInFlight) return;
     PCWFastScreenSource *source = gPCWFastSource;
     UIImage *fallbackImage = nil;

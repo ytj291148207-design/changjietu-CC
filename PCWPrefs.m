@@ -456,12 +456,12 @@ static NSBundle *PCWPrefsBundle(void) {
 @end
 
 @interface PCWGestureSettingsController : PCWBaseController
+@property (nonatomic, strong) PCWRowControl *urlRow;
 @end
 
 @interface PCWSettingsController : PCWBaseController
 @property (nonatomic, strong) UISwitch *pasteboardSwitch;
 @property (nonatomic, strong) PCWRowControl *frameRow;
-@property (nonatomic, strong) PCWRowControl *urlRow;
 @property (nonatomic, strong) PCWRowControl *iconRow;
 @property (nonatomic, strong) PCWRowControl *gestureRow;
 @property (nonatomic, strong) PCWRowControl *aboutRow;
@@ -487,16 +487,8 @@ static NSBundle *PCWPrefsBundle(void) {
                                         chevron:NO];
     [switchCard addArrangedSubview:pasteRow];
 
-    // Feature card: four navigable rows.
+    // Feature card: three navigable rows.
     UIStackView *featureCard = [self addCard];
-
-    self.urlRow = [self rowWithIcon:@"ps_url"
-                               title:@"URL链接"
-                            subtitle:@"ntonia://cjt · 点击自定义"
-                           accessory:nil
-                             chevron:YES];
-    [self.urlRow addTarget:self action:@selector(openURLPage) forControlEvents:UIControlEventTouchUpInside];
-    [featureCard addArrangedSubview:self.urlRow];
 
     self.iconRow = [self rowWithIcon:@"ps_widget"
                                title:@"模块图标"
@@ -507,8 +499,8 @@ static NSBundle *PCWPrefsBundle(void) {
     [featureCard addArrangedSubview:self.iconRow];
 
     self.gestureRow = [self rowWithIcon:@"ps_hud"
-                                  title:@"按键触发"
-                               subtitle:@" "
+                                  title:@"触发模式"
+                               subtitle:@"URL 链接 + 按键手势"
                               accessory:nil
                                 chevron:YES];
     [self.gestureRow addTarget:self action:@selector(openGesture) forControlEvents:UIControlEventTouchUpInside];
@@ -563,8 +555,6 @@ static NSBundle *PCWPrefsBundle(void) {
         customURL = @"ntonia://cjt";
         PCWConfigSetObject(@"customURL", customURL);
     }
-    self.urlRow.subtitleLabel.text = [NSString stringWithFormat:@"%@ · 点击自定义", customURL];
-
     CGFloat iconSize = fmax(8.0, fmin(48.0, PCWConfigDouble(@"iconSize", 24.0)));
     self.iconRow.subtitleLabel.text = [NSString stringWithFormat:@"图标大小 %.0f pt", iconSize];
 
@@ -575,7 +565,8 @@ static NSBundle *PCWPrefsBundle(void) {
         CGFloat lockDuration = fmax(0.5, fmin(2.0, PCWConfigDouble(@"gestureLockDuration", 0.8)));
         [gestures addObject:[NSString stringWithFormat:@"锁屏长按 %.1fs", lockDuration]];
     }
-    self.gestureRow.subtitleLabel.text = gestures.count ? [gestures componentsJoinedByString:@" · "] : @"默认关闭 · 双击音量± / 锁屏长按";
+    NSString *triggerSummary = gestures.count ? [gestures componentsJoinedByString:@" · "] : @"按键手势默认关闭";
+    self.gestureRow.subtitleLabel.text = [NSString stringWithFormat:@"%@ · %@", customURL, triggerSummary];
 
     NSBundle *bundle = PCWPrefsBundle();
     NSString *version = bundle.infoDictionary[@"CFBundleShortVersionString"] ?: @"1.0";
@@ -606,9 +597,21 @@ static NSBundle *PCWPrefsBundle(void) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"按键触发";
+    self.title = @"触发模式";
+
+    UIStackView *urlCard = [self addCard];
+    [urlCard addArrangedSubview:[self captionView:@"链接触发"]];
+    self.urlRow = [self rowWithIcon:@"ps_url"
+                               title:@"URL 链接触发"
+                            subtitle:@"ntonia://cjt · 点击自定义"
+                           accessory:nil
+                             chevron:YES];
+    [self.urlRow addTarget:self action:@selector(openURLPage) forControlEvents:UIControlEventTouchUpInside];
+    [urlCard addArrangedSubview:self.urlRow];
+    [self.stack addArrangedSubview:[self hintView:@"快捷指令请添加「URL」+「打开 URL」两个动作；完成编辑后先点右上角「完成」保存，再从快捷指令库点该快捷指令运行。编辑页里看到绿色动作卡，只代表动作已添加，并不代表已执行。"]];
 
     UIStackView *switchCard = [self addCard];
+    [switchCard addArrangedSubview:[self captionView:@"按键手势"]];
 
     _volumeUpSwitch = [UISwitch new];
     _volumeUpSwitch.onTintColor = UIColor.systemGreenColor;
@@ -670,6 +673,15 @@ static NSBundle *PCWPrefsBundle(void) {
     [self.stack addArrangedSubview:[self hintView:@"三个开关默认关闭。开启后可在任意界面（解锁状态）用手势开始滚动长截图，触发时不会弹出控制中心；关闭则保持系统默认行为。截图进行中再手势不会重复触发。"]];
     [self reloadDuration];
 }
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    NSString *url = PCWConfigString(@"customURL", @"ntonia://cjt");
+    if (url.length == 0) url = @"ntonia://cjt";
+    self.urlRow.subtitleLabel.text = [NSString stringWithFormat:@"%@ · 点击自定义", url];
+}
+
+- (void)openURLPage { [self.navigationController pushViewController:[PCWURLController new] animated:YES]; }
 
 - (void)volumeUpChanged:(UISwitch *)sender {
     PCWConfigSetObject(@"gestureVolumeUp", @(sender.isOn));
@@ -947,7 +959,7 @@ static NSBundle *PCWPrefsBundle(void) {
     [card addArrangedSubview:copyRow];
 
     [self.stack addArrangedSubview:[self hintView:@"在任意 App、Safari 或快捷指令里打开上方这个自定义 URL 才会启动滚动长截图。只精确匹配该地址，其他 URL（包括 ntoria:// / ntonia:// 开头但内容不同的地址）不会被拦截。"]];
-    [self.stack addArrangedSubview:[self hintView:@"快捷指令设置：新建快捷指令 → 添加操作 → 搜索「打开 URL」并点蓝色 + 添加（不要只添加「URL」动作）→ 在「打开 URL」里填上方链接 → 点 ▶ 运行。"]];
+    [self.stack addArrangedSubview:[self hintView:@"快捷指令中先添加「URL」+「打开 URL」两个动作；点右上「完成」保存后，返回快捷指令库再点该快捷指令卡片运行。若一直停留在编辑页，表示尚未执行。"]];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -1076,6 +1088,10 @@ static NSBundle *PCWPrefsBundle(void) {
         [weakSelf.navigationController popToRootViewControllerAnimated:YES];
     }]];
     [self presentViewController:done animated:YES completion:nil];
+}
+
+@end
+r:done animated:YES completion:nil];
 }
 
 @end
