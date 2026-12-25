@@ -703,7 +703,10 @@ static BOOL PCWControlCenterVisible(void) {
 static void PCWTick(void) {
     if (!gPCWRecordingActive || !gPCWAccumulator) return;
     CFTimeInterval now = CACurrentMediaTime();
-    if (now - gPCWLastCaptureTime < 0.030) return;
+    // The private screenshot fallback is heavier than the IOSurface source.
+    // Throttle it while the fast source is being initialized off-main-thread.
+    CFTimeInterval minimumInterval = gPCWFastSource ? 0.030 : 0.120;
+    if (now - gPCWLastCaptureTime < minimumInterval) return;
     gPCWLastCaptureTime = now;
     BOOL ccVisible = PCWControlCenterVisible();
     if (ccVisible && (gPCWFrameCount > 0 || now - gPCWStartTime < 0.9)) return;

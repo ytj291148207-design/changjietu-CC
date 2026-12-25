@@ -6,7 +6,7 @@
 
 - CC 模块运行在 SpringBoard，使用 `UICreateScreenUIImage()` 读取当前显示内容。
 - SpringBoard 拥有 `com.apple.QuartzCore.global-capture` 与 `com.apple.private.tcc.allow[kTCCServicePhotosAdd]`，因此可以全屏采集并直接写照片图库。
-- 采集期间跳过控制中心自身窗口，避免把 CC 叠层拼进长图；监控窗通过快照排除位隐藏，旧系统在同步抓帧时短暂隐藏监控窗并立刻恢复。
+- 采集期间跳过控制中心自身窗口；预览在后台异步准备 IOSurface 快源，准备期间先用 SpringBoard 截图 fallback 更新首帧，避免点模块后长时间空白。
 - 拼接替换为用户提供的 `ScrollShotCC 0.1.3` 核心：垂直位移 ZNCC 两级搜索、均匀区域拒绝、约 50% 重叠 seam 复制、峰值回退保护；输出保留每帧原始像素尺寸，不再缩到 900px 宽。
 
 ## 使用
