@@ -242,8 +242,8 @@ BOOL SImportMockupPackAtURL(NSURL *zipURL, NSString **outMessage) {
     [resetRow addTarget:self action:@selector(resetTapped) forControlEvents:UIControlEventTouchUpInside];
     [infoCard addArrangedSubview:resetRow];
 
-    [self.stack addArrangedSubview:[self hintView:[NSString stringWithFormat:@"%@ %@ · 作者 Ntonia\n仅用于证书签名注入微信，不依赖越狱环境。", WCWeChatDisplayName, WCWeChatVersionString]]];
-    [self.stack addArrangedSubview:[self hintView:@"设置即时生效，无需重开微信。"]];
+    [self.stack addArrangedSubview:[self hintView:[NSString stringWithFormat:@"%@ %@ · 作者 Ntonia\n独立 App（IPA）· 方案 A：ReplayKit 广播扩展采集，自签安装。", SAppDisplayName, SAppVersionString]]];
+    [self.stack addArrangedSubview:[self hintView:@"设置即时生效；URL：scrollshot://start。"]];
 }
 
 - (void)resetTapped {
