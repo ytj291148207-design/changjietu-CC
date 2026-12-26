@@ -719,7 +719,7 @@ static void PCWTick(void) {
     CFTimeInterval now = CACurrentMediaTime();
     // The private screenshot fallback is heavier than the IOSurface source.
     // Throttle it while the fast source is being initialized off-main-thread.
-    CFTimeInterval minimumInterval = gPCWFastSource ? 0.030 : 0.120;
+    CFTimeInterval minimumInterval = gPCWFastSource ? 1.0 / 60.0 : 0.120;
     if (now - gPCWLastCaptureTime < minimumInterval) return;
     gPCWLastCaptureTime = now;
     BOOL ccVisible = PCWControlCenterVisible();
@@ -759,11 +759,11 @@ static void PCWTick(void) {
                 }
             }
             if (appended) {
-                UIImage *preview = [gPCWAccumulator previewImageWithMaxSize:CGSizeMake(440, 860)];
+                UIImage *preview = [gPCWAccumulator previewImageWithMaxSize:CGSizeMake(264, 528)];
                 if (preview) {
-                    if (gPCWFrameMockup.length) preview = SSMockupPreviewImage(preview, gPCWFrameMockup, CGSizeMake(440, 860)) ?: preview;
+                    if (gPCWFrameMockup.length) preview = SSMockupPreviewImage(preview, gPCWFrameMockup, CGSizeMake(264, 528)) ?: preview;
                     else if (gPCWFrameTemplate != SSFrameTemplateNone) preview = SSApplyFrameTemplate(preview, gPCWFrameTemplate) ?: preview;
-                    preview = PCWDownsamplePreview(preview, CGSizeMake(440, 860));
+                    preview = PCWDownsamplePreview(preview, CGSizeMake(264, 528));
                 }
                 if (preview) {
                     dispatch_async(dispatch_get_main_queue(), ^{
@@ -800,9 +800,9 @@ static void PCWStartCapture(void) {
     if (!clockTarget) clockTarget = [PCWDisplayClock new];
     gPCWDisplayLink = [CADisplayLink displayLinkWithTarget:clockTarget selector:@selector(tick:)];
     if (@available(iOS 15.0, *)) {
-        gPCWDisplayLink.preferredFrameRateRange = CAFrameRateRangeMake(20.0, 30.0, 30.0);
+        gPCWDisplayLink.preferredFrameRateRange = CAFrameRateRangeMake(30.0, 60.0, 60.0);
     } else {
-        gPCWDisplayLink.preferredFramesPerSecond = 30;
+        gPCWDisplayLink.preferredFramesPerSecond = 60;
     }
     [gPCWDisplayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     gPCWFastSource = nil;

@@ -360,7 +360,7 @@ static NSBundle *PCWPrefsBundle(void) {
 
     UILabel *subtitleLabel = nil;
     if (hasSubtitle) {
-        [icon.centerYAnchor constraintEqualToAnchor:titleLabel.centerYAnchor].active = YES;
+        [icon.centerYAnchor constraintEqualToAnchor:row.centerYAnchor].active = YES;
         [titleLabel.topAnchor constraintEqualToAnchor:row.topAnchor constant:kPCWSpace8].active = YES;
 
         subtitleLabel = [UILabel new];
@@ -389,8 +389,6 @@ static NSBundle *PCWPrefsBundle(void) {
 }
 
 - (UIStackView *)makeHeaderView {
-    NSBundle *bundle = PCWPrefsBundle();
-    NSString *version = bundle.infoDictionary[@"CFBundleShortVersionString"] ?: @"1.0";
     UIImage *image = [self prefsImageNamed:@"HeaderIcon"];
 
     UIImageView *iconView = [[UIImageView alloc] initWithImage:image];
@@ -464,7 +462,6 @@ static NSBundle *PCWPrefsBundle(void) {
 @property (nonatomic, strong) PCWRowControl *frameRow;
 @property (nonatomic, strong) PCWRowControl *iconRow;
 @property (nonatomic, strong) PCWRowControl *gestureRow;
-@property (nonatomic, strong) PCWRowControl *aboutRow;
 @end
 
 @implementation PCWSettingsController
@@ -515,15 +512,6 @@ static NSBundle *PCWPrefsBundle(void) {
     [featureCard addArrangedSubview:self.frameRow];
 
 
-    // Bottom card: about.
-    UIStackView *aboutCard = [self addCard];
-    self.aboutRow = [self rowWithIcon:@"ps_info"
-                                title:@"关于滚动长截图"
-                             subtitle:@" "
-                            accessory:nil
-                              chevron:YES];
-    [self.aboutRow addTarget:self action:@selector(openAbout) forControlEvents:UIControlEventTouchUpInside];
-    [aboutCard addArrangedSubview:self.aboutRow];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -567,10 +555,6 @@ static NSBundle *PCWPrefsBundle(void) {
     }
     NSString *triggerSummary = gestures.count ? [gestures componentsJoinedByString:@" · "] : @"按键手势默认关闭";
     self.gestureRow.subtitleLabel.text = [NSString stringWithFormat:@"%@ · %@", customURL, triggerSummary];
-
-    NSBundle *bundle = PCWPrefsBundle();
-    NSString *version = bundle.infoDictionary[@"CFBundleShortVersionString"] ?: @"1.0";
-    self.aboutRow.subtitleLabel.text = [NSString stringWithFormat:@"v%@ · 作者 Ntonia", version];
 }
 
 - (void)pasteboardChanged:(UISwitch *)sender {
@@ -581,7 +565,6 @@ static NSBundle *PCWPrefsBundle(void) {
 - (void)openGesture { [self.navigationController pushViewController:[PCWGestureSettingsController new] animated:YES]; }
 - (void)openURLPage { [self.navigationController pushViewController:[PCWURLController new] animated:YES]; }
 - (void)openIcon { [self.navigationController pushViewController:[PCWIconSettingsController new] animated:YES]; }
-- (void)openAbout { [self.navigationController pushViewController:[PCWAboutController new] animated:YES]; }
 
 @end
 
