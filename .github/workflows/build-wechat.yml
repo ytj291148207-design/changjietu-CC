@@ -1,0 +1,57 @@
+name: Build ScrollshotCC WeChat dylib (Linux Theos)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y wget gnupg ca-certificates software-properties-common
+          sudo wget -qO /etc/apt/trusted.gpg.d/llvm-snapshot.asc https://apt.llvm.org/llvm-snapshot.gpg.key
+          echo "deb [signed-by=/etc/apt/trusted.gpg.d/llvm-snapshot.asc] http://apt.llvm.org/noble/ llvm-toolchain-noble main" | sudo tee /etc/apt/sources.list.d/llvm-snapshot.list
+          sudo apt-get update
+          sudo apt-get install -y build-essential curl perl git xz-utils libxml2-utils libtinfo6 libplist-2.0-4 libz3-4 libedit2 libxml2 libffi8 libzstd1 zlib1g clang-24
+
+      - name: Install Theos + Linux toolchain + SDK
+        run: |
+          set -euo pipefail
+          export THEOS="$RUNNER_TEMP/theos"
+          git clone --depth 1 --recursive https://github.com/theos/theos.git "$THEOS"
+          mkdir -p "$THEOS/toolchain" "$THEOS/sdks" "$THEOS/bin"
+          curl -fsSL --retry 3 https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain-x86_64.tar.xz | tar -xJ -C "$THEOS/toolchain"
+          curl -fsSL --retry 3 https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz | tar -xJ -C "$THEOS/sdks"
+          ln -sf "$THEOS/toolchain/linux/iphone/bin/ldid" "$THEOS/bin/ldid"
+          echo "THEOS=$THEOS" >> "$GITHUB_ENV"
+          echo "$THEOS/toolchain/linux/iphone/bin" >> "$GITHUB_PATH"
+
+      - name: Build WeChat dylib
+        run: |
+          set -euo pipefail
+          chmod 0755 tools/clang-wrap.sh tools/clangxx-wrap.sh
+          cd wechat
+          make clean || true
+          make ARCHS=arm64 TARGET_CC="$PWD/../tools/clang-wrap.sh" TARGET_CXX="$PWD/../tools/clangxx-wrap.sh"
+          DYLIB=$(find .theos -name 'ScrollshotCCWeChat.dylib' | head -1)
+          test -n "$DYLIB"
+          mkdir -p ../dist-wechat
+          cp "$DYLIB" ../dist-wechat/ScrollshotCCWeChat.dylib
+          cd ..
+          cp assets/mockups.zip "dist-wechat/滚动长截图套壳素材包-1.0-微信版.zip"
+          ls -lh dist-wechat
+          file dist-wechat/ScrollshotCCWeChat.dylib
+          strings -a dist-wechat/ScrollshotCCWeChat.dylib | grep -E 'weixin://scrollshot|com\.tencent\.xin' | head -5 || true
+
+      - name: Upload WeChat artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: wechat-dylib
+          path: dist-wechat/*
+          if-no-files-found: error
