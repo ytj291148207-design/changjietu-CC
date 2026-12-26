@@ -409,6 +409,8 @@ static NSBundle *PCWPrefsBundle(void) {
     authorLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightRegular];
     authorLabel.textColor = UIColor.secondaryLabelColor;
 
+    NSBundle *bundle = PCWPrefsBundle();
+    NSString *version = bundle.infoDictionary[@"CFBundleShortVersionString"] ?: @"1.0";
     PCWPillLabel *versionPill = [self valuePillWithText:[NSString stringWithFormat:@"v%@", version]];
 
     UIStackView *meta = [[UIStackView alloc] initWithArrangedSubviews:@[ authorLabel, versionPill ]];
