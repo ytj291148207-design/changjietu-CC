@@ -54,12 +54,13 @@ static double SSZNCCRange(const uint8_t *a,const uint8_t *b,int w,int dy,
 // keeps SpringBoard well below Jetsam limits while allowing very long
 // captures (around 20-25 full screens on a 3x phone). The actual number of
 // stored rows is capped at 120k to avoid overflow in image APIs.
-static NSInteger SSMaxCanvasRows(int width) {
-    const uint64_t budget = 300ull * 1024ull * 1024ull;
+static NSInteger SSMaxCanvasRows(int width, uint64_t budget) {
+    if (budget < 4ull * 1024ull * 1024ull) budget = 4ull * 1024ull * 1024ull;
     uint64_t rowBytes = (uint64_t)MAX(width, 1) * 4ull;
     uint64_t rows = budget / MAX(rowBytes, 1ull);
     if (rows > 120000ull) rows = 120000ull;
-    if (rows < 11000ull) rows = 11000ull;
+    uint64_t minRows = budget < (100ull * 1024ull * 1024ull) ? 4000ull : 11000ull;
+    if (rows < minRows) rows = minRows;
     return (NSInteger)rows;
 }
 
@@ -172,6 +173,7 @@ static void SSProviderRelease(void *info,const void *data,size_t size) {
 
 static NSInteger SSTopInsetRows(NSInteger h) {
     NSInteger rows=0;
+#ifndef SS_EXTENSION_SAFE
     @try {
         UIApplication *app=[UIApplication sharedApplication];
         CGFloat sb=app.statusBarFrame.size.height;
@@ -179,6 +181,7 @@ static NSInteger SSTopInsetRows(NSInteger h) {
         if(scale<=0) scale=UIScreen.mainScreen.scale;
         if(sb>0) rows=(NSInteger)llround(sb*scale);
     } @catch (__unused NSException *e) {}
+#endif
     if(rows<=0) rows=(NSInteger)llround(h*0.058);
     // Reserve the whole fixed top chrome (status bar + navigation bar/search
     // field), not just the status bar. Otherwise fast scrolls copy the fixed
@@ -276,7 +279,8 @@ static NSInteger SSTopInsetRows(NSInteger h) {
         return NO;
     }
     self.badPairs=0;
-    const NSInteger maxHeight=SSMaxCanvasRows(w); // dynamic memory budget, not a fixed short limit
+    uint64_t budget = self.maxCanvasBytes > 0 ? self.maxCanvasBytes : (300ull * 1024ull * 1024ull);
+    const NSInteger maxHeight=SSMaxCanvasRows(w, budget); // dynamic memory budget, not a fixed short limit
     NSInteger seam=0;
     if(delta>=h||-delta>=h)return NO;       // no overlap between frames
     if(delta>0) {

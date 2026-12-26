@@ -11,6 +11,7 @@
 
 static NSString * const kSCaptureDirectoryName = @"BroadcastCapture";
 static NSString * const kSBroadcastExtensionID = @"com.ntonia.scrollshot.broadcast";
+static NSString * const kSPasteboardMarkerType = @"com.ntonia.scrollshot.capture";
 
 @interface SAppHomeController : SBaseController
 @end
@@ -168,7 +169,7 @@ static NSString * const kSBroadcastExtensionID = @"com.ntonia.scrollshot.broadca
 
     NSURL *group = [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:SAppGroupIdentifier];
     if (!group) {
-        [card addArrangedSubview:[self hintView:@"⚠️ 当前签名没有 App Group（group.com.ntonia.scrollshot）权限：录屏扩展无法把采集结果传回本 App。请使用支持 App Group 的签名方式（TrollStore 或付费开发者证书）重新签名。"]];
+        [card addArrangedSubview:[self hintView:@"⚠️ 当前签名没有 App Group（group.com.ntonia.scrollshot）权限：已自动切换「剪贴板降级通道」——录屏结束后打开本 App 即可取回结果（约 600 宽，可套壳；如弹「允许粘贴」请点允许）。想要完整画质请用支持 App Group 的签名（付费开发者证书 / TrollStore）。"]];
     }
 }
 
@@ -223,7 +224,10 @@ static NSString * const kSBroadcastExtensionID = @"com.ntonia.scrollshot.broadca
 - (void)scanForCaptureIfNeeded {
     if (_processing) return;
     NSURL *dirURL = [self captureDirectoryURL];
-    if (!dirURL) return;
+    if (!dirURL) {
+        [self consumePasteboardResultIfNeeded];
+        return;
+    }
     NSString *dir = dirURL.path;
     NSString *manifestPath = [dir stringByAppendingPathComponent:@"manifest.json"];
     NSData *data = [NSData dataWithContentsOfFile:manifestPath];
@@ -245,6 +249,36 @@ static NSString * const kSBroadcastExtensionID = @"com.ntonia.scrollshot.broadca
                                  status:[NSString stringWithFormat:@"正在录屏中（已采集 %ld 帧）… 停止录屏后回到本 App 会自动拼接生成。", (long)frameCount]
                                 canSave:NO];
     }
+}
+
+// Fallback channel when the signing has no App Group: the broadcast extension
+// stitches a reduced-resolution copy inside the extension and publishes it on
+// the system pasteboard. We pick it up the next time the app becomes active.
+- (void)consumePasteboardResultIfNeeded {
+    UIPasteboard *pasteboard = UIPasteboard.generalPasteboard;
+    NSArray<NSString *> *types = pasteboard.pasteboardTypes;
+    if (![types containsObject:kSPasteboardMarkerType]) return;
+    NSInteger seenChangeCount = WCConfigInteger(@"pasteboardChangeCount", -1);
+    if ((NSInteger)pasteboard.changeCount == seenChangeCount) return;
+    if (_pendingResult && [_pendingCaptureID isEqualToString:@"pasteboard"]) return;
+    UIImage *image = pasteboard.image;
+    WCConfigSetObject(@"pasteboardChangeCount", @((NSInteger)pasteboard.changeCount));
+    if (!image) {
+        NSLog(@"[ScrollshotIPA] pasteboard result present but unreadable (paste permission denied?)");
+        return;
+    }
+    NSInteger template = WCConfigInteger(@"frameTemplate", SSFrameTemplateNone);
+    if (template < 0 || template >= SSFrameTemplateCount) template = SSFrameTemplateNone;
+    NSString *mockup = WCConfigString(@"frameMockup", @"");
+    if (!SSMockupPackInstalled()) mockup = @"";
+    UIImage *output = image;
+    if (mockup.length) output = SSApplyMockupFrame(image, mockup) ?: image;
+    else if (template != SSFrameTemplateNone) output = SSApplyFrameTemplate(image, template) ?: image;
+    _pendingCaptureID = @"pasteboard";
+    _pendingResult = output;
+    [self showResultCardWithPreview:SDownsampleForDisplay(output, CGSizeMake(1200.0, 2600.0))
+                             status:[NSString stringWithFormat:@"来自剪贴板（降级模式，约 600 宽）%ld×%ld", (long)output.size.width, (long)output.size.height]
+                            canSave:YES];
 }
 
 - (NSInteger)frameCountInDirectory:(NSString *)dir {

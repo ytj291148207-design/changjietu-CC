@@ -35,7 +35,7 @@
 
 - **TrollStore**：直接安装即可（保留 App Group 权限）。
 - **付费开发者证书**：签名时保留 App Group `group.com.ntonia.scrollshot`（entitlements 文件在 `App/Scrollshot.entitlements`、`Broadcast/ScrollshotBroadcast.entitlements`、`Widget/ScrollshotWidget.entitlements`）。
-- **免费个人证书**：不支持 App Group，此时扩展无法把帧传回 App（App 会显示警告），套壳/设置仍可用。
+- **免费个人证书**：不支持 App Group。此时自动启用「剪贴板降级通道」：录制期间帧存在扩展私有临时目录，停止录屏时扩展内用降低后的画布预算（20MB）拼接约 600 宽的结果（帧用 ImageIO 缩略图解码，避免扩展 50MB 内存上限），把 PNG 写入系统剪贴板（带自定义类型 `com.ntonia.scrollshot.capture` 标记）；打开 App 时自动从剪贴板取回并套壳（如弹「允许粘贴」请点允许）。画质约 600 宽、不支持真机套壳细节？——套壳在主 App 中照常应用。想要全分辨率请用带 App Group 的签名。
 
 ## 源码结构
 

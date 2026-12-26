@@ -6,6 +6,7 @@
 #import <ImageIO/ImageIO.h>
 #import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
+#import "SSScrollStitcher.h"
 
 // Broadcast Upload Extension (Plan A):
 // While a ReplayKit system broadcast is running, this extension watches the
@@ -20,6 +21,7 @@ static const NSInteger kSBMaxFrames = 80;
 static const NSTimeInterval kSBCheckInterval = 0.1;
 static const int kSBThumbW = 36;
 static const int kSBThumbH = 78;
+static NSString * const kSBPasteboardMarkerType = @"com.ntonia.scrollshot.capture";
 
 @interface SampleHandler : RPBroadcastSampleHandler {
     CIContext *_ciContext;
@@ -32,6 +34,7 @@ static const int kSBThumbH = 78;
     uint8_t _lastThumb[kSBThumbW * kSBThumbH];
     BOOL _hasLastThumb;
     BOOL _finalized;
+    BOOL _fallbackMode;
     NSInteger _frameWidth;
     NSInteger _frameHeight;
 }
@@ -51,13 +54,17 @@ static const int kSBThumbH = 78;
     _startedAt = [NSDate date].timeIntervalSince1970;
     _captureID = [NSString stringWithFormat:@"%.0f", _startedAt * 1000.0];
 
+    _fallbackMode = NO;
     NSURL *group = [[NSFileManager defaultManager] containerURLForSecurityApplicationGroupIdentifier:@"group.com.ntonia.scrollshot"];
     if (!group) {
-        NSLog(@"[ScrollshotBroadcast] App Group container unavailable (group.com.ntonia.scrollshot); capture disabled");
-        _captureDir = nil;
-        return;
+        // No App Group entitlement (e.g. free signing certificate): fall back to a
+        // private temp directory and stitch inside the extension when recording stops.
+        _fallbackMode = YES;
+        _captureDir = [NSTemporaryDirectory() stringByAppendingPathComponent:kSBCaptureDirName];
+        NSLog(@"[ScrollshotBroadcast] App Group unavailable; private fallback dir: %@", _captureDir);
+    } else {
+        _captureDir = [group.path stringByAppendingPathComponent:kSBCaptureDirName];
     }
-    _captureDir = [group.path stringByAppendingPathComponent:kSBCaptureDirName];
     NSFileManager *fm = [NSFileManager defaultManager];
     [fm removeItemAtPath:_captureDir error:nil];
     [fm createDirectoryAtPath:_captureDir withIntermediateDirectories:YES attributes:nil error:nil];
@@ -165,11 +172,77 @@ static const int kSBThumbH = 78;
     }
 }
 
+static UIImage *SBFallbackThumbnailForPath(NSString *path, CGFloat maxPixel) {
+    CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
+    if (!source) return nil;
+    NSDictionary *options = @{
+        (id)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+        (id)kCGImageSourceThumbnailMaxPixelSize: @(maxPixel),
+        (id)kCGImageSourceCreateThumbnailWithTransform: @YES
+    };
+    CGImageRef cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
+    CFRelease(source);
+    if (!cgImage) return nil;
+    UIImage *image = [UIImage imageWithCGImage:cgImage];
+    CGImageRelease(cgImage);
+    return image;
+}
+
+- (void)publishFallbackResultToPasteboard:(NSData *)png {
+    if (png.length == 0) return;
+    void (^publish)(void) = ^{
+        UIPasteboard *pasteboard = UIPasteboard.generalPasteboard;
+        NSData *marker = [@"1" dataUsingEncoding:NSUTF8StringEncoding];
+        [pasteboard setItems:@[ @{ @"public.png": png, kSBPasteboardMarkerType: marker } ]];
+    };
+    if ([NSThread isMainThread]) publish();
+    else dispatch_sync(dispatch_get_main_queue(), publish);
+}
+
+// Fallback when there is no App Group: stitch inside the extension with a
+// reduced-resolution canvas (extension memory limit is ~50 MB) and hand the
+// result to the host app through the system pasteboard.
+- (void)stitchAndPublishFallback {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray<NSString *> *names = [fm contentsOfDirectoryAtPath:_captureDir error:nil];
+    NSMutableArray<NSString *> *frames = [NSMutableArray array];
+    for (NSString *name in names) {
+        if ([name hasPrefix:@"frame_"] && [name hasSuffix:@".jpg"]) [frames addObject:name];
+    }
+    [frames sortUsingSelector:@selector(compare:)];
+    if (frames.count == 0) {
+        NSLog(@"[ScrollshotBroadcast] fallback: no frames to stitch");
+        return;
+    }
+    SSScrollStitcher *stitcher = [SSScrollStitcher new];
+    stitcher.maxCanvasBytes = 20ull * 1024ull * 1024ull;
+    for (NSString *name in frames) {
+        @autoreleasepool {
+            UIImage *image = SBFallbackThumbnailForPath([_captureDir stringByAppendingPathComponent:name], 1300.0);
+            if (image) [stitcher appendImage:image];
+        }
+    }
+    UIImage *output = [stitcher finish];
+    if (!output) {
+        NSLog(@"[ScrollshotBroadcast] fallback: stitch failed");
+        return;
+    }
+    NSData *png = UIImagePNGRepresentation(output);
+    if (!png) {
+        NSLog(@"[ScrollshotBroadcast] fallback: PNG encode failed");
+        return;
+    }
+    [self publishFallbackResultToPasteboard:png];
+    NSLog(@"[ScrollshotBroadcast] fallback result published to pasteboard %ldx%ld png=%lu bytes",
+          (long)output.size.width, (long)output.size.height, (unsigned long)png.length);
+}
+
 - (void)finalizeCapture {
     if (_finalized) return;
     _finalized = YES;
     [self writeManifestFinished:YES];
-    NSLog(@"[ScrollshotBroadcast] finished frames=%ld size=%ldx%ld", (long)_savedFrames, (long)_frameWidth, (long)_frameHeight);
+    if (_fallbackMode && _savedFrames > 0) [self stitchAndPublishFallback];
+    NSLog(@"[ScrollshotBroadcast] finished frames=%ld size=%ldx%ld fallback=%d", (long)_savedFrames, (long)_frameWidth, (long)_frameHeight, _fallbackMode);
 }
 
 - (void)broadcastFinished {

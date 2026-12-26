@@ -44,6 +44,8 @@ targets:
         excludes:
           - "Info.plist"
           - "*.entitlements"
+      - path: App/SSScrollStitcher.mm
+      - path: App/SSScrollStitcher.h
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.ntonia.scrollshot.broadcast
@@ -52,6 +54,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Broadcast/ScrollshotBroadcast.entitlements
         TARGETED_DEVICE_FAMILY: "1,2"
         SKIP_INSTALL: YES
+        GCC_PREPROCESSOR_DEFINITIONS: ["SS_EXTENSION_SAFE=1"]
 
   ScrollshotWidget:
     type: app-extension
