@@ -326,18 +326,17 @@ void WCNotifyTouchActivity(void) {
 
 static void WCProducePreviewOnStitchQueue(BOOL force) {
     if (!gWCStitcher) return;
-    // Rendering a preview (plus any mockup frame) for every accepted frame
-    // blocked the serial stitch queue that ReplayKit feeds synchronously,
-    // dropping frames during fast swipes until consecutive frames no longer
-    // overlapped enough to match. ~4 fps is plenty for a monitor thumbnail.
+    // Preview refreshes at the same 33 fps as frame acceptance. The render
+    // size is kept at the monitor's 2x pixel size (264x528) so producing a
+    // preview every frame stays cheap enough not to stall the stitch queue.
     CFTimeInterval now = CACurrentMediaTime();
-    if (!force && now - gWCLastPreviewProduceTime < 0.30) return;
+    if (!force && now - gWCLastPreviewProduceTime < 0.030) return;
     gWCLastPreviewProduceTime = now;
-    UIImage *preview = [gWCStitcher previewImageWithMaxSize:CGSizeMake(440, 860)];
+    UIImage *preview = [gWCStitcher previewImageWithMaxSize:CGSizeMake(264, 528)];
     if (!preview) return;
-    if (gWCFrameMockup.length) preview = SSMockupPreviewImage(preview, gWCFrameMockup, CGSizeMake(440, 860)) ?: preview;
+    if (gWCFrameMockup.length) preview = SSMockupPreviewImage(preview, gWCFrameMockup, CGSizeMake(264, 528)) ?: preview;
     else if (gWCFrameTemplate != SSFrameTemplateNone) preview = SSApplyFrameTemplate(preview, gWCFrameTemplate) ?: preview;
-    preview = WCDownsamplePreview(preview, CGSizeMake(440, 860));
+    preview = WCDownsamplePreview(preview, CGSizeMake(264, 528));
     gWCLastPreview = preview;
     dispatch_async(dispatch_get_main_queue(), ^{
         if (gWCState == WCCaptureStateCapturing) WCApplyMonitorUpdate();
