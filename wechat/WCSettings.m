@@ -13,12 +13,10 @@
 // ---------------------------------------------------------------------------
 static const CGFloat kWCWSpace4  = 4.0;
 static const CGFloat kWCWSpace8  = 8.0;
-static const CGFloat kWCWSpace12 = 12.0;
 static const CGFloat kWCWSpace24 = 24.0;
 
 static const CGFloat kWCWSize16   = 16.0;
 static const CGFloat kWCWSize32   = 32.0;
-static const CGFloat kWCWSize40   = 40.0;
 static const CGFloat kWCWHeroSize = 80.0;
 
 static const CGFloat kWCWCardGap    = 24.0;
