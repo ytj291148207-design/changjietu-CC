@@ -39,8 +39,16 @@ jobs:
           cd wechat
           make clean || true
           make ARCHS=arm64 TARGET_CC="$PWD/../tools/clang-wrap.sh" TARGET_CXX="$PWD/../tools/clangxx-wrap.sh"
-          DYLIB=$(find .theos -name 'ScrollshotCCWeChat.dylib' | head -1)
+          DYLIB=$(find .theos -type f -name 'ScrollshotCCWeChat.dylib' ! -path '*.dSYM/*' | head -1)
           test -n "$DYLIB"
+          python3 - "$DYLIB" <<'PYCHK'
+          import struct, sys
+          d = open(sys.argv[1], 'rb').read(32)
+          assert d[:4] == b'\xcf\xfa\xed\xfe', 'not Mach-O 64'
+          ft = struct.unpack_from('<I', d, 12)[0]
+          assert ft == 6, 'filetype %d != MH_DYLIB' % ft
+          print('MH_DYLIB ok:', sys.argv[1])
+          PYCHK
           mkdir -p ../dist-wechat
           cp "$DYLIB" ../dist-wechat/ScrollshotCCWeChat.dylib
           cd ..
