@@ -69,7 +69,7 @@ void WCMonitorDeleteTapped(void);
     UIView *hit = [super hitTest:point withEvent:event];
     WCMonitorController *controller = (WCMonitorController *)self.rootViewController;
     if (!hit || ![controller isKindOfClass:WCMonitorController.class]) return nil;
-        [hit isDescendantOfView:controller.duplicateButton] ||
+    if ([hit isDescendantOfView:controller.duplicateButton] ||
         [hit isDescendantOfView:controller.saveButton] ||
         [hit isDescendantOfView:controller.deleteButton]) return hit;
     return nil;
