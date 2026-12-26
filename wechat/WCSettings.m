@@ -382,6 +382,20 @@ static UIImage *WCGradientHeaderIcon(void) {
 @property (nonatomic, strong) WCRowControl *aboutRow;
 @end
 
+@interface WCTriggerSettingsController : WCBaseController
+@property (nonatomic, strong) WCRowControl *urlRow;
+@end
+
+@interface WCFrameSettingsController : WCBaseController <UIDocumentPickerDelegate>
+@property (nonatomic, strong) WCRowControl *mockupRow;
+@property (nonatomic, copy) NSArray<WCRowControl *> *templateRows;
+@property (nonatomic, copy) NSArray<UIImageView *> *templateChecks;
+@property (nonatomic) NSInteger selectedTemplate;
+@end
+
+@interface WCAboutController : WCBaseController
+@end
+
 @implementation WCSettingsController
 
 - (void)viewDidLoad {
@@ -481,10 +495,6 @@ UIViewController *WCSettingsViewControllerCreate(void) {
 
 #pragma mark - Trigger settings page
 
-@interface WCTriggerSettingsController : WCBaseController
-@property (nonatomic, strong) WCRowControl *urlRow;
-@end
-
 @implementation WCTriggerSettingsController {
     UISwitch *_volumeUpSwitch;
     UISwitch *_volumeDownSwitch;
@@ -565,13 +575,6 @@ UIViewController *WCSettingsViewControllerCreate(void) {
 @end
 
 #pragma mark - Frame settings page
-
-@interface WCFrameSettingsController : WCBaseController <UIDocumentPickerDelegate>
-@property (nonatomic, strong) WCRowControl *mockupRow;
-@property (nonatomic, copy) NSArray<WCRowControl *> *templateRows;
-@property (nonatomic, copy) NSArray<UIImageView *> *templateChecks;
-@property (nonatomic) NSInteger selectedTemplate;
-@end
 
 @implementation WCFrameSettingsController
 
@@ -780,9 +783,6 @@ BOOL WCImportMockupPackAtURL(NSURL *zipURL, NSString **outMessage) {
 }
 
 #pragma mark - About page
-
-@interface WCAboutController : WCBaseController
-@end
 
 @implementation WCAboutController
 

@@ -28,7 +28,6 @@ static WCCaptureState gWCState = WCCaptureStateIdle;
 static NSUInteger gWCSessionGeneration = 0;
 static SSScrollStitcher *gWCStitcher = nil;
 static dispatch_queue_t gWCStitchQueue = NULL;
-static NSUInteger gWCFrameCount = 0;
 static BOOL gWCHasFrame = NO;
 static CFTimeInterval gWCLastFrameTime = 0;
 static CFTimeInterval gWCLastTouchTime = 0;
@@ -408,7 +407,6 @@ static void WCStitchSampleBufferOnQueue(CMSampleBufferRef sampleBuffer) {
         }
     }
     if (appended) {
-        gWCFrameCount = gWCStitcher.frameCount;
         gWCHasFrame = YES;
         WCProducePreviewOnStitchQueue();
     }
@@ -443,7 +441,6 @@ static void WCStartFallbackTimer(NSUInteger generation) {
             dispatch_async(gWCStitchQueue, ^{
                 if (generation != gWCSessionGeneration || gWCState != WCCaptureStateCapturing || !gWCStitcher) return;
                 if ([gWCStitcher appendImage:snapshot]) {
-                    gWCFrameCount = gWCStitcher.frameCount;
                     gWCHasFrame = YES;
                     WCProducePreviewOnStitchQueue();
                 }
@@ -467,7 +464,7 @@ static void WCStartReplayKit(NSUInteger generation) {
     } completionHandler:^(NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (generation != gWCSessionGeneration || gWCState != WCCaptureStateCapturing) {
-                if (!error) [recorder stopCaptureWithCompletionHandler:nil];
+                if (!error) [recorder stopCaptureWithHandler:nil];
                 return;
             }
             if (error) {
@@ -491,7 +488,7 @@ static void WCEndSession(void) {
     [gWCIdleTimer invalidate]; gWCIdleTimer = nil;
     [gWCFallbackTimer invalidate]; gWCFallbackTimer = nil;
     if (gWCUsingReplayKit && gWCRecorder.isRecording) {
-        [gWCRecorder stopCaptureWithCompletionHandler:nil];
+        [gWCRecorder stopCaptureWithHandler:nil];
     }
     gWCUsingReplayKit = NO;
     gWCRecorder = nil;
@@ -507,7 +504,6 @@ static void WCEndSession(void) {
     gWCPendingImage = nil;
     gWCLastPreview = nil;
     gWCHasFrame = NO;
-    gWCFrameCount = 0;
     gWCSaveWhenReady = NO;
     gWCCopyWhenReady = NO;
     gWCStitcher = nil;
@@ -536,7 +532,6 @@ void WCCaptureStart(void) {
     gWCPaused = NO;
     gWCMonitorShown = NO;
     gWCDiscardRemaining = 0;
-    gWCFrameCount = 0;
     gWCHasFrame = NO;
     gWCPendingImage = nil;
     gWCLastPreview = nil;
@@ -637,7 +632,7 @@ static void WCRequestFinish(void) {
     NSUInteger generation = gWCSessionGeneration;
     [gWCIdleTimer invalidate]; gWCIdleTimer = nil;
     [gWCFallbackTimer invalidate]; gWCFallbackTimer = nil;
-    if (gWCUsingReplayKit && gWCRecorder.isRecording) [gWCRecorder stopCaptureWithCompletionHandler:nil];
+    if (gWCUsingReplayKit && gWCRecorder.isRecording) [gWCRecorder stopCaptureWithHandler:nil];
     gWCUsingReplayKit = NO;
     WCApplyMonitorUpdate();
     SSScrollStitcher *stitcher = gWCStitcher;
