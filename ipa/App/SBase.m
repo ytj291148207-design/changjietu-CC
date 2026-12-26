@@ -28,21 +28,11 @@ static const CGFloat kWCWRadiusPill  = 12.0;
 
 #pragma mark - Row control / pill label
 
-@interface SRowControl : UIControl
-@property (nonatomic, strong) UIImageView *iconView;
-@property (nonatomic, strong) UILabel *titleLabel;
-@property (nonatomic, strong) UILabel *subtitleLabel;
-@property (nonatomic, strong) UIView *accessoryView;
-@end
-
 @implementation SRowControl
 - (void)setHighlighted:(BOOL)highlighted {
     [super setHighlighted:highlighted];
     self.backgroundColor = highlighted ? UIColor.tertiarySystemFillColor : UIColor.clearColor;
 }
-@end
-
-@interface SPillLabel : UILabel
 @end
 
 @implementation SPillLabel
@@ -57,12 +47,6 @@ static const CGFloat kWCWRadiusPill  = 12.0;
 @end
 
 #pragma mark - Base settings controller
-
-@interface SBaseController : UIViewController
-@property (nonatomic, strong) CAGradientLayer *backgroundGradient;
-@property (nonatomic, strong) UIScrollView *scrollView;
-@property (nonatomic, strong) UIStackView *stack;
-@end
 
 @implementation SBaseController
 
