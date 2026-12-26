@@ -13,7 +13,7 @@
 #import "SSFrameRenderer.h"
 
 NSString * const WCWeChatDisplayName = @"滚动长截图(微信版)";
-NSString * const WCWeChatVersionString = @"1.1";
+NSString * const WCWeChatVersionString = @"1.0";
 NSString * const WCWeChatTriggerURLString = @"weixin://scrollshot";
 
 typedef NS_ENUM(NSInteger, WCCaptureState) {
@@ -31,7 +31,6 @@ static dispatch_queue_t gWCStitchQueue = NULL;
 static BOOL gWCHasFrame = NO;
 static CFTimeInterval gWCLastFrameTime = 0;
 static CFTimeInterval gWCLastPreviewProduceTime = 0;
-static BOOL gWCPaused = NO;
 static BOOL gWCUsingReplayKit = NO;
 static RPScreenRecorder *gWCRecorder = nil;
 static NSTimer *gWCFallbackTimer = nil;
@@ -55,13 +54,10 @@ void WCMonitorDeleteTapped(void);
 @interface WCMonitorController : UIViewController
 @property (nonatomic, strong) UIImageView *previewView;
 @property (nonatomic, strong) UILabel *loadingLabel;
-@property (nonatomic, strong) UILabel *pausedLabel;
-@property (nonatomic, strong) UIButton *pauseButton;
 @property (nonatomic, strong) UIButton *duplicateButton;
 @property (nonatomic, strong) UIButton *saveButton;
 @property (nonatomic, strong) UIButton *deleteButton;
 - (void)updatePreview:(UIImage *)preview busy:(BOOL)busy canSave:(BOOL)canSave retry:(BOOL)retry saving:(BOOL)saving;
-- (void)setPaused:(BOOL)paused capturing:(BOOL)capturing;
 @end
 
 @interface WCMonitorWindow : UIWindow
@@ -73,7 +69,6 @@ void WCMonitorDeleteTapped(void);
     UIView *hit = [super hitTest:point withEvent:event];
     WCMonitorController *controller = (WCMonitorController *)self.rootViewController;
     if (!hit || ![controller isKindOfClass:WCMonitorController.class]) return nil;
-    if ([hit isDescendantOfView:controller.pauseButton] ||
         [hit isDescendantOfView:controller.duplicateButton] ||
         [hit isDescendantOfView:controller.saveButton] ||
         [hit isDescendantOfView:controller.deleteButton]) return hit;
@@ -84,7 +79,6 @@ void WCMonitorDeleteTapped(void);
 static WCMonitorWindow *gWCMonitorWindow = nil;
 static WCMonitorController *gWCMonitorController = nil;
 
-static void WCTogglePaused(void);
 
 @implementation WCMonitorController
 
@@ -112,23 +106,9 @@ static void WCTogglePaused(void);
     self.loadingLabel.userInteractionEnabled = NO;
     [self.view addSubview:self.loadingLabel];
 
-    self.pausedLabel = [UILabel new];
-    self.pausedLabel.text = @"已暂停";
-    self.pausedLabel.textAlignment = NSTextAlignmentCenter;
-    self.pausedLabel.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightSemibold];
-    self.pausedLabel.textColor = UIColor.whiteColor;
-    self.pausedLabel.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.62];
-    self.pausedLabel.layer.cornerRadius = 10.0;
-    self.pausedLabel.layer.masksToBounds = YES;
-    self.pausedLabel.hidden = YES;
-    self.pausedLabel.userInteractionEnabled = NO;
-    [self.view addSubview:self.pausedLabel];
-
-    self.pauseButton = [self button:@"暂停" tint:UIColor.labelColor action:@selector(pauseTapped)];
     self.duplicateButton = [self button:@"复制" tint:[UIColor colorWithRed:0.07 green:0.58 blue:0.65 alpha:1.0] action:@selector(copyTapped)];
     self.saveButton = [self button:@"保存" tint:UIColor.systemBlueColor action:@selector(saveTapped)];
     self.deleteButton = [self button:@"删除" tint:UIColor.systemRedColor action:@selector(deleteTapped)];
-    [self.view addSubview:self.pauseButton];
     [self.view addSubview:self.duplicateButton];
     [self.view addSubview:self.saveButton];
     [self.view addSubview:self.deleteButton];
@@ -140,12 +120,13 @@ static void WCTogglePaused(void);
     config.title = title; // text only, no icon UI
     config.image = nil;
     config.contentInsets = NSDirectionalEdgeInsetsMake(4.0, 2.0, 4.0, 2.0);
-    config.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    config.cornerStyle = UIButtonConfigurationCornerStyleFixed;
+    config.background.cornerRadius = 16.0;
     config.baseForegroundColor = tint;
     config.titleLineBreakMode = NSLineBreakByClipping;
     config.titleTextAttributesTransformer = ^NSDictionary<NSAttributedStringKey, id> *(NSDictionary<NSAttributedStringKey, id> *incoming) {
         NSMutableDictionary<NSAttributedStringKey, id> *out = [incoming mutableCopy];
-        out[NSFontAttributeName] = [UIFont systemFontOfSize:10.5 weight:UIFontWeightSemibold];
+        out[NSFontAttributeName] = [UIFont systemFontOfSize:14.0 weight:UIFontWeightSemibold];
         return out;
     };
     button.configuration = config;
@@ -173,38 +154,28 @@ static void WCTogglePaused(void);
     self.deleteButton.alpha = self.deleteButton.enabled ? 1.0 : 0.48;
 }
 
-- (void)setPaused:(BOOL)paused capturing:(BOOL)capturing {
-    if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ^{ [self setPaused:paused capturing:capturing]; }); return; }
-    self.pausedLabel.hidden = !(capturing && paused);
-    UIButtonConfiguration *config = self.pauseButton.configuration;
-    config.title = paused ? @"继续" : @"暂停";
-    self.pauseButton.configuration = config;
-    self.pauseButton.enabled = capturing;
-    self.pauseButton.alpha = capturing ? 1.0 : 0.48;
-    [self.view setNeedsLayout];
-}
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGRect bounds = self.view.bounds;
     UIEdgeInsets safe = self.view.safeAreaInsets;
-    CGFloat previewW = 132.0, previewH = 264.0, buttonH = 34.0, gapY = 8.0, bottom = 10.0, side = 10.0, buttonGap = 5.0;
-    CGFloat totalH = previewH + gapY + buttonH;
+    CGFloat previewW = 132.0, previewH = 264.0;
+    CGFloat buttonW = 64.0, buttonH = 44.0, buttonGap = 10.0;
+    CGFloat side = 10.0, bottom = 10.0;
     CGFloat x = side;
-    CGFloat y = CGRectGetHeight(bounds) - safe.bottom - bottom - totalH;
+    CGFloat y = CGRectGetHeight(bounds) - safe.bottom - bottom - previewH;
     y = MAX(safe.top + 6.0, y);
     self.previewView.frame = CGRectMake(x, y, previewW, previewH);
     self.loadingLabel.frame = self.previewView.frame;
-    self.pausedLabel.frame = CGRectMake(x + 8.0, y + 8.0, 56.0, 22.0);
-    self.pauseButton.frame = CGRectMake(x + previewW - 60.0, y + 6.0, 54.0, 28.0);
-    CGFloat buttonW = (previewW - buttonGap * 2.0) / 3.0;
-    CGFloat by = y + previewH + gapY;
-    self.duplicateButton.frame = CGRectMake(x, by, buttonW, buttonH);
-    self.saveButton.frame = CGRectMake(x + buttonW + buttonGap, by, buttonW, buttonH);
-    self.deleteButton.frame = CGRectMake(x + (buttonW + buttonGap) * 2.0, by, buttonW, buttonH);
+    // Delete / copy / save stacked vertically on the right of the preview.
+    CGFloat bx = x + previewW + 8.0;
+    CGFloat totalButtonsH = buttonH * 3.0 + buttonGap * 2.0;
+    CGFloat by = y + (previewH - totalButtonsH) / 2.0;
+    self.deleteButton.frame = CGRectMake(bx, by, buttonW, buttonH);
+    self.duplicateButton.frame = CGRectMake(bx, by + buttonH + buttonGap, buttonW, buttonH);
+    self.saveButton.frame = CGRectMake(bx, by + (buttonH + buttonGap) * 2.0, buttonW, buttonH);
 }
 
-- (void)pauseTapped { WCTogglePaused(); }
 - (void)copyTapped { WCMonitorCopyTapped(); }
 - (void)saveTapped { WCMonitorSaveTapped(); }
 - (void)deleteTapped { WCMonitorDeleteTapped(); }
@@ -301,7 +272,7 @@ static void WCProducePreviewOnStitchQueue(BOOL force);
 // scrolling and discarded every frame taken while it was shown, which made
 // it look as if capture only happened once you stopped and the preview
 // popped up. Frames are now accepted whether or not the panel is visible;
-// only an explicit pause stops appending.
+// frames keep appending while it is visible.
 
 static void WCApplyMonitorUpdate(void) {
     if (!gWCMonitorController) return;
@@ -310,7 +281,6 @@ static void WCApplyMonitorUpdate(void) {
     BOOL busy = (gWCState == WCCaptureStateProcessing);
     BOOL canSave = capturing ? gWCHasFrame : (gWCState == WCCaptureStateReview);
     [gWCMonitorController updatePreview:gWCLastPreview busy:busy canSave:canSave retry:NO saving:saving];
-    [gWCMonitorController setPaused:gWCPaused capturing:capturing];
 }
 
 static void WCSetMonitorVisible(BOOL visible) {
@@ -352,14 +322,6 @@ void WCNotifyTouchActivity(void) {
     // what broke bottom-to-top scrolling.
 }
 
-static void WCTogglePaused(void) {
-    if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ^{ WCTogglePaused(); }); return; }
-    if (gWCState != WCCaptureStateCapturing) return;
-    gWCPaused = !gWCPaused;
-    WCSetMonitorVisible(YES);
-    WCApplyMonitorUpdate();
-}
-
 #pragma mark - Stitching
 
 static void WCProducePreviewOnStitchQueue(BOOL force) {
@@ -387,7 +349,6 @@ static void WCStitchSampleBufferOnQueue(CMSampleBufferRef sampleBuffer) {
     CFTimeInterval now = CACurrentMediaTime();
     if (now - gWCLastFrameTime < 0.030) return;
     gWCLastFrameTime = now;
-    if (gWCPaused) return;
     CVImageBufferRef imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer);
     if (!imageBuffer) return;
     BOOL appended = NO;
@@ -442,7 +403,6 @@ static void WCStartFallbackTimer(NSUInteger generation) {
                 [timer invalidate];
                 return;
             }
-            if (gWCPaused) return;
             UIImage *snapshot = WCSnapshotKeyWindow();
             if (!snapshot) return;
             dispatch_async(gWCStitchQueue, ^{
@@ -504,7 +464,6 @@ static void WCEndSession(void) {
     }
     gWCMonitorWindow = nil;
     gWCMonitorController = nil;
-    gWCPaused = NO;
     gWCPendingImage = nil;
     gWCLastPreview = nil;
     gWCHasFrame = NO;
@@ -533,7 +492,6 @@ void WCCaptureStart(void) {
     gWCSessionGeneration++;
     NSUInteger generation = gWCSessionGeneration;
     gWCUsingReplayKit = NO;
-    gWCPaused = NO;
     gWCHasFrame = NO;
     gWCPendingImage = nil;
     gWCLastPreview = nil;

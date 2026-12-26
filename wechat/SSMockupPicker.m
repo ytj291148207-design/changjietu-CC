@@ -17,7 +17,7 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"真机套壳";
-    self.tableView.rowHeight = 52.0;
+    self.tableView.rowHeight = 64.0;
     UISearchController *search = [[UISearchController alloc] initWithSearchResultsController:nil];
     search.searchResultsUpdater = self;
     search.obscuresBackgroundDuringPresentation = NO;
@@ -93,7 +93,9 @@
     BOOL selected = [current isEqualToString:item[@"file"]];
     cell.detailTextLabel.text = selected ? @"已选" : nil;
     cell.detailTextLabel.textColor = UIColor.systemBlueColor;
-    cell.accessoryType = UITableViewCellAccessoryNone;
+    cell.imageView.image = SSMockupThumbnail(item[@"file"]);
+    cell.imageView.contentMode = UIViewContentModeScaleAspectFit;
+    cell.accessoryType = selected ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
     return cell;
 }
 

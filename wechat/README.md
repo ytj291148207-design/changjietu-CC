@@ -1,4 +1,4 @@
-# 滚动长截图（微信版）dylib 1.1
+# 滚动长截图（微信版）dylib 1.0
 
 单文件 `ScrollshotCCWeChat.dylib`，注入已解密（或已砸壳）的微信 IPA 后重签名使用。
 不依赖越狱环境，不需要 MobileSubstrate / PreferenceLoader。

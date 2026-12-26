@@ -18,7 +18,7 @@ static const CGFloat kWCWSpace24 = 24.0;
 static const CGFloat kWCWCardGap    = 24.0;
 static const CGFloat kWCWCardPad    = 8.0;
 static const CGFloat kWCWRowHeight  = 56.0;
-static const CGFloat kWCWRowPadX    = 8.0;
+static const CGFloat kWCWRowPadX    = 16.0;
 static const CGFloat kWCWRadiusCard  = 24.0;
 static const CGFloat kWCWRadiusInner = 16.0;
 static const CGFloat kWCWRadiusPill  = 12.0;
@@ -259,7 +259,36 @@ static const CGFloat kWCWRadiusPill  = 12.0;
     return row;
 }
 
+- (UIImage *)logoImage {
+    CGSize size = CGSizeMake(72.0, 72.0);
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        CGRect rect = CGRectMake(0, 0, size.width, size.height);
+        UIBezierPath *outer = [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:18.0];
+        [outer addClip];
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+        NSArray *colors = @[(id)[UIColor colorWithRed:0.16 green:0.10 blue:0.72 alpha:1.0].CGColor,
+                            (id)[UIColor colorWithRed:0.05 green:0.12 blue:0.95 alpha:1.0].CGColor];
+        CGGradientRef gradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)colors, NULL);
+        CGContextDrawLinearGradient(context.CGContext, gradient,
+                                    CGPointMake(0, 0), CGPointMake(size.width, size.height), 0);
+        CGGradientRelease(gradient);
+        CGColorSpaceRelease(space);
+        CGRect inner = CGRectMake(17.0, 14.0, 38.0, 44.0);
+        [[UIColor colorWithRed:0.62 green:0.62 blue:0.92 alpha:1.0] setFill];
+        [[UIBezierPath bezierPathWithRoundedRect:inner cornerRadius:11.0] fill];
+        CGRect dash = CGRectMake(28.0, 48.0, 16.0, 4.0);
+        [UIColor.whiteColor setFill];
+        [[UIBezierPath bezierPathWithRoundedRect:dash cornerRadius:2.0] fill];
+    }];
+}
+
 - (UIStackView *)makeHeaderView {
+    UIImageView *logoView = [[UIImageView alloc] initWithImage:[self logoImage]];
+    logoView.contentMode = UIViewContentModeScaleAspectFit;
+    [logoView.widthAnchor constraintEqualToConstant:72.0].active = YES;
+    [logoView.heightAnchor constraintEqualToConstant:72.0].active = YES;
+
     UILabel *titleLabel = [UILabel new];
     titleLabel.text = WCWeChatDisplayName;
     titleLabel.font = [UIFont systemFontOfSize:22.0 weight:UIFontWeightBold];
@@ -277,7 +306,7 @@ static const CGFloat kWCWRadiusPill  = 12.0;
     meta.alignment = UIStackViewAlignmentCenter;
     meta.spacing = kWCWSpace8;
 
-    UIStackView *header = [[UIStackView alloc] initWithArrangedSubviews:@[ titleLabel, meta ]];
+    UIStackView *header = [[UIStackView alloc] initWithArrangedSubviews:@[ logoView, titleLabel, meta ]];
     header.axis = UILayoutConstraintAxisVertical;
     header.alignment = UIStackViewAlignmentCenter;
     header.spacing = kWCWSpace8;
@@ -340,12 +369,6 @@ static const CGFloat kWCWRadiusPill  = 12.0;
     [self.frameRow addTarget:self action:@selector(openFrame) forControlEvents:UIControlEventTouchUpInside];
     [featureCard addArrangedSubview:self.frameRow];
 
-    UIStackView *resetCard = [self addCard];
-    WCRowControl *resetRow = [self rowWithTitle:@"恢复默认设置"
-                                       subtitle:@"重置全部参数为初始值"
-                                      accessory:nil];
-    [resetRow addTarget:self action:@selector(resetTapped) forControlEvents:UIControlEventTouchUpInside];
-    [resetCard addArrangedSubview:resetRow];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -387,20 +410,6 @@ static const CGFloat kWCWRadiusPill  = 12.0;
 
 - (void)openTrigger { [self.navigationController pushViewController:[WCTriggerSettingsController new] animated:YES]; }
 - (void)openFrame { [self.navigationController pushViewController:[WCFrameSettingsController new] animated:YES]; }
-- (void)resetTapped {
-    UIAlertController *confirm = [UIAlertController alertControllerWithTitle:@"恢复默认设置"
-                                                                     message:@"全部设置会恢复初始值，是否继续？"
-                                                              preferredStyle:UIAlertControllerStyleAlert];
-    [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    __weak typeof(self) weakSelf = self;
-    [confirm addAction:[UIAlertAction actionWithTitle:@"恢复" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
-        WCConfigResetAll();
-        WCRefreshVolumeTriggerState();
-        [weakSelf reloadUI];
-    }]];
-    [self presentViewController:confirm animated:YES completion:nil];
-}
-
 @end
 
 UIViewController *WCSettingsViewControllerCreate(void) {
@@ -425,7 +434,6 @@ UIViewController *WCSettingsViewControllerCreate(void) {
     [sw setOn:WCConfigInteger(key, 0) != 0 animated:NO];
     [sw setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     [sw setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    [sw.widthAnchor constraintEqualToConstant:51.0].active = YES;
     return sw;
 }
 
