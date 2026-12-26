@@ -15,24 +15,17 @@ static const CGFloat kWCWSpace4  = 4.0;
 static const CGFloat kWCWSpace8  = 8.0;
 static const CGFloat kWCWSpace24 = 24.0;
 
-static const CGFloat kWCWSize16   = 16.0;
-static const CGFloat kWCWSize32   = 32.0;
-static const CGFloat kWCWHeroSize = 80.0;
-
 static const CGFloat kWCWCardGap    = 24.0;
 static const CGFloat kWCWCardPad    = 8.0;
 static const CGFloat kWCWRowHeight  = 56.0;
 static const CGFloat kWCWRowPadX    = 8.0;
-static const CGFloat kWCWIconGap    = 12.0;
 static const CGFloat kWCWRadiusCard  = 24.0;
 static const CGFloat kWCWRadiusInner = 16.0;
-static const CGFloat kWCWRadiusIcon  = 8.0;
 static const CGFloat kWCWRadiusPill  = 12.0;
 
 #pragma mark - Row control / pill label
 
 @interface WCRowControl : UIControl
-@property (nonatomic, strong) UIImageView *iconView;
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UILabel *subtitleLabel;
 @property (nonatomic, strong) UIView *accessoryView;
@@ -206,31 +199,15 @@ static const CGFloat kWCWRadiusPill  = 12.0;
     return [self insetView:label horizontal:kWCWRowPadX vertical:kWCWSpace8];
 }
 
-- (UIImage *)symbolImage:(NSString *)name {
-    UIImage *image = [UIImage systemImageNamed:name withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:17.0 weight:UIImageSymbolWeightMedium]];
-    return [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-}
-
-- (WCRowControl *)rowWithSymbol:(NSString *)symbol
-                          title:(NSString *)title
+- (WCRowControl *)rowWithTitle:(NSString *)title
                        subtitle:(NSString *)subtitle
-                      accessory:(UIView *)accessory
-                        chevron:(BOOL)chevron {
+                      accessory:(UIView *)accessory {
     WCRowControl *row = [WCRowControl new];
     row.translatesAutoresizingMaskIntoConstraints = NO;
     row.layer.cornerRadius = kWCWRadiusInner;
     row.layer.cornerCurve = kCACornerCurveContinuous;
     row.layer.masksToBounds = YES;
     [row.heightAnchor constraintEqualToConstant:kWCWRowHeight].active = YES;
-
-    UIImageView *icon = [[UIImageView alloc] initWithImage:[self symbolImage:symbol]];
-    icon.translatesAutoresizingMaskIntoConstraints = NO;
-    icon.tintColor = UIColor.systemBlueColor;
-    icon.contentMode = UIViewContentModeScaleAspectFit;
-    icon.layer.cornerRadius = kWCWRadiusIcon;
-    icon.layer.cornerCurve = kCACornerCurveContinuous;
-    icon.layer.masksToBounds = YES;
-    [row addSubview:icon];
 
     UILabel *titleLabel = [UILabel new];
     titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
@@ -241,50 +218,24 @@ static const CGFloat kWCWRadiusPill  = 12.0;
     titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     [row addSubview:titleLabel];
 
-    UIImageView *chevronView = nil;
-    if (chevron) {
-        UIImage *chevImage = [UIImage systemImageNamed:@"chevron.right"
-                                   withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:13.0 weight:UIImageSymbolWeightSemibold]];
-        chevronView = [[UIImageView alloc] initWithImage:chevImage];
-        chevronView.translatesAutoresizingMaskIntoConstraints = NO;
-        chevronView.tintColor = UIColor.tertiaryLabelColor;
-        chevronView.contentMode = UIViewContentModeScaleAspectFit;
-        [chevronView.widthAnchor constraintEqualToConstant:kWCWSize16].active = YES;
-        [row addSubview:chevronView];
-        [NSLayoutConstraint activateConstraints:@[
-            [chevronView.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-kWCWRowPadX],
-            [chevronView.centerYAnchor constraintEqualToAnchor:row.centerYAnchor]
-        ]];
-    }
     if (accessory) {
         accessory.translatesAutoresizingMaskIntoConstraints = NO;
         [row addSubview:accessory];
-        if (chevronView) {
-            [NSLayoutConstraint activateConstraints:@[
-                [accessory.trailingAnchor constraintEqualToAnchor:chevronView.leadingAnchor constant:-kWCWSpace8],
-                [accessory.centerYAnchor constraintEqualToAnchor:row.centerYAnchor]
-            ]];
-        } else {
-            [NSLayoutConstraint activateConstraints:@[
-                [accessory.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-kWCWRowPadX],
-                [accessory.centerYAnchor constraintEqualToAnchor:row.centerYAnchor]
-            ]];
-        }
+        [NSLayoutConstraint activateConstraints:@[
+            [accessory.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-kWCWRowPadX],
+            [accessory.centerYAnchor constraintEqualToAnchor:row.centerYAnchor]
+        ]];
     }
-    NSLayoutXAxisAnchor *rightAnchor = chevronView ? chevronView.leadingAnchor : (accessory ? accessory.leadingAnchor : row.trailingAnchor);
-    CGFloat rightConstant = -((chevronView || accessory) ? kWCWSpace8 : kWCWRowPadX);
+    NSLayoutXAxisAnchor *rightAnchor = accessory ? accessory.leadingAnchor : row.trailingAnchor;
+    CGFloat rightConstant = -kWCWRowPadX;
 
     [NSLayoutConstraint activateConstraints:@[
-        [icon.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:kWCWRowPadX],
-        [icon.widthAnchor constraintEqualToConstant:kWCWSize32],
-        [icon.heightAnchor constraintEqualToConstant:kWCWSize32],
-        [titleLabel.leadingAnchor constraintEqualToAnchor:icon.trailingAnchor constant:kWCWIconGap],
+        [titleLabel.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:kWCWRowPadX],
         [titleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:rightAnchor constant:rightConstant]
     ]];
 
     UILabel *subtitleLabel = nil;
     if (subtitle != nil) {
-        [icon.centerYAnchor constraintEqualToAnchor:titleLabel.centerYAnchor].active = YES;
         [titleLabel.topAnchor constraintEqualToAnchor:row.topAnchor constant:kWCWSpace8].active = YES;
         subtitleLabel = [UILabel new];
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = NO;
@@ -300,46 +251,15 @@ static const CGFloat kWCWRadiusPill  = 12.0;
             [subtitleLabel.topAnchor constraintEqualToAnchor:titleLabel.bottomAnchor constant:kWCWSpace4]
         ]];
     } else {
-        [icon.centerYAnchor constraintEqualToAnchor:row.centerYAnchor].active = YES;
         [titleLabel.centerYAnchor constraintEqualToAnchor:row.centerYAnchor].active = YES;
     }
-    row.iconView = icon;
     row.titleLabel = titleLabel;
     row.subtitleLabel = subtitleLabel;
     row.accessoryView = accessory;
     return row;
 }
 
-static UIImage *WCGradientHeaderIcon(void) {
-    CGSize size = CGSizeMake(80.0, 80.0);
-    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
-    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
-        UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0.0, 0.0, 80.0, 80.0) cornerRadius:20.0];
-        [path addClip];
-        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-        NSArray *colors = @[ (id)[UIColor colorWithRed:0.06 green:0.62 blue:0.70 alpha:1.0].CGColor,
-                             (id)[UIColor colorWithRed:0.20 green:0.40 blue:0.95 alpha:1.0].CGColor ];
-        CGGradientRef gradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)colors, NULL);
-        if (gradient) {
-            CGContextDrawLinearGradient(context.CGContext, gradient, CGPointMake(0.0, 0.0), CGPointMake(80.0, 80.0), 0);
-            CGGradientRelease(gradient);
-        }
-        CGColorSpaceRelease(space);
-        UIImage *symbol = [UIImage systemImageNamed:@"arrow.down.to.line"
-                                  withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:36.0 weight:UIImageSymbolWeightBold]];
-        symbol = [symbol imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal];
-        [symbol drawInRect:CGRectMake(22.0, 22.0, 36.0, 36.0)];
-    }];
-}
-
 - (UIStackView *)makeHeaderView {
-    UIImageView *iconView = [[UIImageView alloc] initWithImage:WCGradientHeaderIcon()];
-    iconView.translatesAutoresizingMaskIntoConstraints = NO;
-    iconView.contentMode = UIViewContentModeScaleAspectFit;
-    [iconView.widthAnchor constraintEqualToConstant:kWCWHeroSize].active = YES;
-    [iconView.heightAnchor constraintEqualToConstant:kWCWHeroSize].active = YES;
-
     UILabel *titleLabel = [UILabel new];
     titleLabel.text = WCWeChatDisplayName;
     titleLabel.font = [UIFont systemFontOfSize:22.0 weight:UIFontWeightBold];
@@ -357,7 +277,7 @@ static UIImage *WCGradientHeaderIcon(void) {
     meta.alignment = UIStackViewAlignmentCenter;
     meta.spacing = kWCWSpace8;
 
-    UIStackView *header = [[UIStackView alloc] initWithArrangedSubviews:@[ iconView, titleLabel, meta ]];
+    UIStackView *header = [[UIStackView alloc] initWithArrangedSubviews:@[ titleLabel, meta ]];
     header.axis = UILayoutConstraintAxisVertical;
     header.alignment = UIStackViewAlignmentCenter;
     header.spacing = kWCWSpace8;
@@ -371,13 +291,11 @@ static UIImage *WCGradientHeaderIcon(void) {
 
 @class WCTriggerSettingsController;
 @class WCFrameSettingsController;
-@class WCAboutController;
 
 @interface WCSettingsController : WCBaseController
 @property (nonatomic, strong) UISwitch *pasteboardSwitch;
 @property (nonatomic, strong) WCRowControl *triggerRow;
 @property (nonatomic, strong) WCRowControl *frameRow;
-@property (nonatomic, strong) WCRowControl *aboutRow;
 @end
 
 @interface WCTriggerSettingsController : WCBaseController
@@ -387,11 +305,8 @@ static UIImage *WCGradientHeaderIcon(void) {
 @interface WCFrameSettingsController : WCBaseController <UIDocumentPickerDelegate>
 @property (nonatomic, strong) WCRowControl *mockupRow;
 @property (nonatomic, copy) NSArray<WCRowControl *> *templateRows;
-@property (nonatomic, copy) NSArray<UIImageView *> *templateChecks;
+@property (nonatomic, copy) NSArray<UILabel *> *templateChecks;
 @property (nonatomic) NSInteger selectedTemplate;
-@end
-
-@interface WCAboutController : WCBaseController
 @end
 
 @implementation WCSettingsController
@@ -406,39 +321,31 @@ static UIImage *WCGradientHeaderIcon(void) {
     self.pasteboardSwitch = [UISwitch new];
     self.pasteboardSwitch.onTintColor = UIColor.systemGreenColor;
     [self.pasteboardSwitch addTarget:self action:@selector(pasteboardChanged:) forControlEvents:UIControlEventValueChanged];
-    WCRowControl *pasteRow = [self rowWithSymbol:@"doc.on.clipboard"
-                                            title:@"进入键盘粘贴板"
+    WCRowControl *pasteRow = [self rowWithTitle:@"进入键盘粘贴板"
                                          subtitle:@"保存成功后复制到系统剪贴板"
-                                        accessory:self.pasteboardSwitch
-                                          chevron:NO];
+                                        accessory:self.pasteboardSwitch];
     [switchCard addArrangedSubview:pasteRow];
 
     UIStackView *featureCard = [self addCard];
 
-    self.triggerRow = [self rowWithSymbol:@"hand.tap"
-                                    title:@"触发模式"
+    self.triggerRow = [self rowWithTitle:@"触发模式"
                                  subtitle:@"weixin://scrollshot · 按键手势"
-                                accessory:nil
-                                  chevron:YES];
+                                accessory:nil];
     [self.triggerRow addTarget:self action:@selector(openTrigger) forControlEvents:UIControlEventTouchUpInside];
     [featureCard addArrangedSubview:self.triggerRow];
 
-    self.frameRow = [self rowWithSymbol:@"photo.on.rectangle.angled"
-                                   title:@"长截图套壳"
+    self.frameRow = [self rowWithTitle:@"长截图套壳"
                                 subtitle:@" "
-                               accessory:nil
-                                 chevron:YES];
+                               accessory:nil];
     [self.frameRow addTarget:self action:@selector(openFrame) forControlEvents:UIControlEventTouchUpInside];
     [featureCard addArrangedSubview:self.frameRow];
 
-    UIStackView *aboutCard = [self addCard];
-    self.aboutRow = [self rowWithSymbol:@"info.circle"
-                                   title:@"关于滚动长截图"
-                                subtitle:@" "
-                               accessory:nil
-                                 chevron:YES];
-    [self.aboutRow addTarget:self action:@selector(openAbout) forControlEvents:UIControlEventTouchUpInside];
-    [aboutCard addArrangedSubview:self.aboutRow];
+    UIStackView *resetCard = [self addCard];
+    WCRowControl *resetRow = [self rowWithTitle:@"恢复默认设置"
+                                       subtitle:@"重置全部参数为初始值"
+                                      accessory:nil];
+    [resetRow addTarget:self action:@selector(resetTapped) forControlEvents:UIControlEventTouchUpInside];
+    [resetCard addArrangedSubview:resetRow];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -472,7 +379,6 @@ static UIImage *WCGradientHeaderIcon(void) {
     NSString *gestureSummary = gestures.count ? [gestures componentsJoinedByString:@" · "] : @"按键手势默认关闭";
     self.triggerRow.subtitleLabel.text = [NSString stringWithFormat:@"weixin://scrollshot · %@", gestureSummary];
 
-    self.aboutRow.subtitleLabel.text = [NSString stringWithFormat:@"v%@ · 微信版 · 作者 Ntonia", WCWeChatVersionString];
 }
 
 - (void)pasteboardChanged:(UISwitch *)sender {
@@ -481,7 +387,19 @@ static UIImage *WCGradientHeaderIcon(void) {
 
 - (void)openTrigger { [self.navigationController pushViewController:[WCTriggerSettingsController new] animated:YES]; }
 - (void)openFrame { [self.navigationController pushViewController:[WCFrameSettingsController new] animated:YES]; }
-- (void)openAbout { [self.navigationController pushViewController:[WCAboutController new] animated:YES]; }
+- (void)resetTapped {
+    UIAlertController *confirm = [UIAlertController alertControllerWithTitle:@"恢复默认设置"
+                                                                     message:@"全部设置会恢复初始值，是否继续？"
+                                                              preferredStyle:UIAlertControllerStyleAlert];
+    [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    __weak typeof(self) weakSelf = self;
+    [confirm addAction:[UIAlertAction actionWithTitle:@"恢复" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
+        WCConfigResetAll();
+        WCRefreshVolumeTriggerState();
+        [weakSelf reloadUI];
+    }]];
+    [self presentViewController:confirm animated:YES completion:nil];
+}
 
 @end
 
@@ -517,11 +435,9 @@ UIViewController *WCSettingsViewControllerCreate(void) {
 
     UIStackView *urlCard = [self addCard];
     [urlCard addArrangedSubview:[self captionView:@"链接触发"]];
-    self.urlRow = [self rowWithSymbol:@"link"
-                                title:WCWeChatTriggerURLString
+    self.urlRow = [self rowWithTitle:WCWeChatTriggerURLString
                              subtitle:@"点按复制；在快捷指令中用「打开 URL」调用"
-                            accessory:nil
-                              chevron:NO];
+                            accessory:nil];
     [self.urlRow addTarget:self action:@selector(copyURL) forControlEvents:UIControlEventTouchUpInside];
     [urlCard addArrangedSubview:self.urlRow];
     [self.stack addArrangedSubview:[self hintView:@"快捷指令：添加「打开 URL」动作并填入 weixin://scrollshot → 点右上角「完成」保存 → 在快捷指令库点该快捷指令运行。只加「URL」动作不会打开链接。"]];
@@ -530,34 +446,26 @@ UIViewController *WCSettingsViewControllerCreate(void) {
     [switchCard addArrangedSubview:[self captionView:@"按键手势"]];
 
     _volumeUpSwitch = [self switchForAction:@selector(volumeUpChanged:) key:@"gestureVolumeUp"];
-    [switchCard addArrangedSubview:[self rowWithSymbol:@"speaker.wave.3"
-                                                 title:@"双击音量 +"
+    [switchCard addArrangedSubview:[self rowWithTitle:@"双击音量 +"
                                               subtitle:@"连按两下音量加键开始长截图"
-                                             accessory:_volumeUpSwitch
-                                               chevron:NO]];
+                                             accessory:_volumeUpSwitch]];
 
     _volumeDownSwitch = [self switchForAction:@selector(volumeDownChanged:) key:@"gestureVolumeDown"];
-    [switchCard addArrangedSubview:[self rowWithSymbol:@"speaker.wave.1"
-                                                 title:@"双击音量 −"
+    [switchCard addArrangedSubview:[self rowWithTitle:@"双击音量 −"
                                               subtitle:@"连按两下音量减键开始长截图"
-                                             accessory:_volumeDownSwitch
-                                               chevron:NO]];
+                                             accessory:_volumeDownSwitch]];
 
     _threeFingerSwitch = [self switchForAction:@selector(threeFingerChanged:) key:@"gestureThreeFinger"];
-    [switchCard addArrangedSubview:[self rowWithSymbol:@"hand.tap"
-                                                 title:@"三指双击屏幕"
+    [switchCard addArrangedSubview:[self rowWithTitle:@"三指双击屏幕"
                                               subtitle:@"三根手指连续点两下屏幕开始长截图"
-                                             accessory:_threeFingerSwitch
-                                               chevron:NO]];
+                                             accessory:_threeFingerSwitch]];
 
     _shakeSwitch = [self switchForAction:@selector(shakeChanged:) key:@"gestureShake"];
-    [switchCard addArrangedSubview:[self rowWithSymbol:@"iphone"
-                                                 title:@"摇一摇"
+    [switchCard addArrangedSubview:[self rowWithTitle:@"摇一摇"
                                               subtitle:@"摇动手机开始长截图"
-                                             accessory:_shakeSwitch
-                                               chevron:NO]];
+                                             accessory:_shakeSwitch]];
 
-    [self.stack addArrangedSubview:[self hintView:@"四个开关默认关闭，仅在微信前台时生效。音量键需系统音量未处于最大或最小；截图进行中不会重复触发。锁屏键长按仅越狱版支持（非越狱环境系统不允许读取锁屏键）。"]];
+    [self.stack addArrangedSubview:[self hintView:@"四个开关默认关闭，仅在微信前台时生效。开启音量键后会激活媒体音频会话（否则聊天界面按音量键改的是铃声音量，收不到变化；视频界面能用正是因为视频已激活会话），关闭开关即恢复；音量处于最大/最小时双击可能无法识别。截图进行中不会重复触发。"]];
 }
 
 - (void)copyURL {
@@ -565,8 +473,8 @@ UIViewController *WCSettingsViewControllerCreate(void) {
     self.urlRow.subtitleLabel.text = @"已复制到剪贴板";
 }
 
-- (void)volumeUpChanged:(UISwitch *)sender { WCConfigSetObject(@"gestureVolumeUp", @(sender.isOn)); }
-- (void)volumeDownChanged:(UISwitch *)sender { WCConfigSetObject(@"gestureVolumeDown", @(sender.isOn)); }
+- (void)volumeUpChanged:(UISwitch *)sender { WCConfigSetObject(@"gestureVolumeUp", @(sender.isOn)); WCRefreshVolumeTriggerState(); }
+- (void)volumeDownChanged:(UISwitch *)sender { WCConfigSetObject(@"gestureVolumeDown", @(sender.isOn)); WCRefreshVolumeTriggerState(); }
 - (void)threeFingerChanged:(UISwitch *)sender { WCConfigSetObject(@"gestureThreeFinger", @(sender.isOn)); }
 - (void)shakeChanged:(UISwitch *)sender { WCConfigSetObject(@"gestureShake", @(sender.isOn)); }
 
@@ -581,40 +489,31 @@ UIViewController *WCSettingsViewControllerCreate(void) {
     self.title = @"长截图套壳";
 
     UIStackView *mockCard = [self addCard];
-    self.mockupRow = [self rowWithSymbol:@"iphone"
-                                   title:@"真机套壳"
+    self.mockupRow = [self rowWithTitle:@"真机套壳"
                                 subtitle:@" "
-                               accessory:nil
-                                 chevron:YES];
+                               accessory:nil];
     [self.mockupRow addTarget:self action:@selector(mockupTapped) forControlEvents:UIControlEventTouchUpInside];
     [mockCard addArrangedSubview:self.mockupRow];
 
-    WCRowControl *importRow = [self rowWithSymbol:@"square.and.arrow.down.on.square"
-                                            title:@"导入套壳素材包"
+    WCRowControl *importRow = [self rowWithTitle:@"导入套壳素材包"
                                          subtitle:@"选择素材包 zip（204 款真机套壳）"
-                                        accessory:nil
-                                          chevron:YES];
+                                        accessory:nil];
     [importRow addTarget:self action:@selector(importTapped) forControlEvents:UIControlEventTouchUpInside];
     [mockCard addArrangedSubview:importRow];
 
     UIStackView *styleCard = [self addCard];
     [styleCard addArrangedSubview:[self captionView:@"风格模板"]];
 
-    NSArray<NSString *> *templateIcons = @[ @"nosign", @"rectangle.portrait", @"bolt.fill", @"doc.text" ];
     NSMutableArray<WCRowControl *> *rows = [NSMutableArray array];
-    NSMutableArray<UIImageView *> *checks = [NSMutableArray array];
+    NSMutableArray<UILabel *> *checks = [NSMutableArray array];
     for (NSInteger index = 0; index < SSFrameTemplateCount; index++) {
-        UIImage *checkImage = [UIImage systemImageNamed:@"checkmark.circle.fill"
-                                       withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:20.0 weight:UIImageSymbolWeightMedium]];
-        UIImageView *check = [[UIImageView alloc] initWithImage:checkImage];
-        check.tintColor = UIColor.systemBlueColor;
-        check.contentMode = UIViewContentModeScaleAspectFit;
-        NSString *symbol = index < (NSInteger)templateIcons.count ? templateIcons[(NSUInteger)index] : @"nosign";
-        WCRowControl *row = [self rowWithSymbol:symbol
-                                          title:SSFrameTemplateName(index)
+        UILabel *check = [UILabel new];
+        check.text = @"已选";
+        check.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
+        check.textColor = UIColor.systemBlueColor;
+        WCRowControl *row = [self rowWithTitle:SSFrameTemplateName(index)
                                        subtitle:nil
-                                      accessory:check
-                                        chevron:NO];
+                                      accessory:check];
         row.tag = index;
         [row addTarget:self action:@selector(templateTapped:) forControlEvents:UIControlEventTouchUpInside];
         [styleCard addArrangedSubview:row];
@@ -779,52 +678,3 @@ BOOL WCImportMockupPackAtURL(NSURL *zipURL, NSString **outMessage) {
     if (outMessage) *outMessage = nil;
     return YES;
 }
-
-#pragma mark - About page
-
-@implementation WCAboutController
-
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    self.title = @"关于";
-
-    [self.stack addArrangedSubview:[self makeHeaderView]];
-
-    UIStackView *infoCard = [self addCard];
-    WCRowControl *resetRow = [self rowWithSymbol:@"arrow.counterclockwise"
-                                            title:@"恢复默认设置"
-                                         subtitle:@"重置全部参数为初始值"
-                                        accessory:nil
-                                          chevron:YES];
-    [resetRow addTarget:self action:@selector(resetTapped) forControlEvents:UIControlEventTouchUpInside];
-    [infoCard addArrangedSubview:resetRow];
-
-    [self.stack addArrangedSubview:[self hintView:[NSString stringWithFormat:@"%@ %@ · 作者 Ntonia\n仅用于证书签名注入微信，不依赖越狱环境。", WCWeChatDisplayName, WCWeChatVersionString]]];
-    [self.stack addArrangedSubview:[self hintView:@"设置即时生效，无需重开微信。"]];
-}
-
-- (void)resetTapped {
-    UIAlertController *confirm = [UIAlertController alertControllerWithTitle:@"恢复默认设置"
-                                                                     message:@"全部设置会恢复初始值，是否继续？"
-                                                              preferredStyle:UIAlertControllerStyleAlert];
-    [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    __weak typeof(self) weakSelf = self;
-    [confirm addAction:[UIAlertAction actionWithTitle:@"恢复" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
-        [weakSelf resetSettings];
-    }]];
-    [self presentViewController:confirm animated:YES completion:nil];
-}
-
-- (void)resetSettings {
-    WCConfigResetAll();
-    UIAlertController *done = [UIAlertController alertControllerWithTitle:@"已恢复默认设置"
-                                                                   message:nil
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    __weak typeof(self) weakSelf = self;
-    [done addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-        [weakSelf.navigationController popToRootViewControllerAnimated:YES];
-    }]];
-    [self presentViewController:done animated:YES completion:nil];
-}
-
-@end

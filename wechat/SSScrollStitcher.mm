@@ -153,7 +153,10 @@ static int SSFindOffset(const uint8_t *a,const uint8_t *b,int w,int h,double &qu
 @property(nonatomic) NSInteger totalRows;
 @property(nonatomic) NSInteger peak;
 @property(nonatomic) NSInteger topInset;
+@property(nonatomic) NSInteger bottomInset;
 @property(nonatomic,strong) NSData *topStrip;
+@property(nonatomic,strong) NSData *bottomStrip;
+@property(nonatomic) NSInteger lastDelta;
 @property(nonatomic) NSUInteger count;
 @property(nonatomic) NSInteger badPairs;
 @property(nonatomic) BOOL started;
@@ -192,14 +195,39 @@ static NSInteger SSTopInsetRows(NSInteger h) {
 - (void)resetCanvasWithFrame:(NSData *)frame width:(int)w height:(int)h {
     size_t rowBytes=(size_t)w*4;
     NSInteger inset=self.topInset;
+    NSInteger bottom=self.bottomInset;
+    NSInteger contentEnd=h-bottom;
+    if(contentEnd<inset) contentEnd=inset;
     NSMutableData *canvas=[NSMutableData dataWithLength:(size_t)h*rowBytes];
-    if(inset<h) {
+    if(inset<contentEnd) {
         memcpy((uint8_t *)canvas.mutableBytes+(size_t)inset*rowBytes,
                (const uint8_t *)frame.bytes+(size_t)inset*rowBytes,
-               (size_t)(h-inset)*rowBytes);
+               (size_t)(contentEnd-inset)*rowBytes);
     }
     self.width=w;self.height=h;self.pageData=canvas;
     self.topStrip=[frame subdataWithRange:NSMakeRange(0,(NSUInteger)inset*rowBytes)];
+    if(bottom>0) {
+        self.bottomStrip=[frame subdataWithRange:NSMakeRange((NSUInteger)(h-bottom)*rowBytes,
+                                                              (NSUInteger)bottom*rowBytes)];
+    }
+}
+
+// Fixed bottom chrome (chat input bar / tab bar) is kept out of the stitched
+// content and painted once at the very end, mirroring paintTopStrip. The old
+// reverse-scroll branch copied the whole frame, so scrolling back up wrote
+// the input bar's pixels over already-captured content in the middle of the
+// long image.
+- (void)paintBottomStrip {
+    if(self.bottomInset<=0||!self.bottomStrip||self.width<=0)return;
+    size_t rowBytes=(size_t)self.width*4;
+    NSInteger rows=self.totalRows>0?self.totalRows:self.height+self.distance;
+    NSInteger start=rows-self.bottomInset;
+    if(start<0)return;
+    size_t offset=(size_t)start*rowBytes;
+    if(offset>=self.pageData.length)return;
+    size_t bytes=MIN(self.bottomStrip.length,rowBytes*(NSUInteger)self.bottomInset);
+    if(offset+bytes>self.pageData.length)bytes=self.pageData.length-offset;
+    if(bytes>0) memcpy((uint8_t *)self.pageData.mutableBytes+offset,self.bottomStrip.bytes,bytes);
 }
 
 - (void)paintTopStrip {
@@ -244,6 +272,11 @@ static NSInteger SSTopInsetRows(NSInteger h) {
     if(self.finished||!frame)return NO;
     if(!self.started) {
         self.topInset=SSTopInsetRows(h);
+        // Match the matcher's contentBottom (89% of height): below this is
+        // fixed bottom chrome, not scrollable content.
+        self.bottomInset=h-h*89/100;
+        if(self.topInset+self.bottomInset>=h) self.bottomInset=MAX(0,h-self.topInset-1);
+        self.lastDelta=0;
         self.distance=0;self.peak=0;self.totalRows=h;self.count=1;
         [self resetCanvasWithFrame:frame width:w height:h];
         self.lastFrameData=frame;
@@ -262,6 +295,7 @@ static NSInteger SSTopInsetRows(NSInteger h) {
         }
     }
     if(quality<0.79||abs(delta)<dead) {
+        self.lastDelta=0;
         self.badPairs++;
         // Only replace the reference frame while this session has not gained
         // any real content yet. Reverse scrolling continually resets `distance`
@@ -306,7 +340,7 @@ static NSInteger SSTopInsetRows(NSInteger h) {
         uint8_t *dst=(uint8_t *)self.pageData.mutableBytes;
         const uint8_t *src=(const uint8_t *)frame.bytes;
         NSInteger sourceStart=self.topInset;
-        NSInteger sourceRows=MAX(0,h-sourceStart);
+        NSInteger sourceRows=MAX(0,(h-self.bottomInset)-sourceStart);
         NSInteger destStart=next+sourceStart;
         NSInteger canvasRows=(NSInteger)(self.pageData.length/rowBytes);
         NSInteger writableRows=MAX(0,MIN(sourceRows,canvasRows-destStart));
@@ -318,9 +352,14 @@ static NSInteger SSTopInsetRows(NSInteger h) {
         if(newTopRows>0) {
             self.topStrip=[frame subdataWithRange:NSMakeRange(0,(NSUInteger)self.topInset*rowBytes)];
         }
+        if(self.bottomInset>0) {
+            self.bottomStrip=[frame subdataWithRange:NSMakeRange((NSUInteger)(h-self.bottomInset)*rowBytes,
+                                                                  (NSUInteger)self.bottomInset*rowBytes)];
+        }
         self.distance=next;
         self.totalRows=MAX(self.totalRows,next+h);
         self.lastFrameData=frame;
+        self.lastDelta=delta;
         self.count++;
         return YES;
     }
@@ -333,8 +372,15 @@ static NSInteger SSTopInsetRows(NSInteger h) {
     if(self.pageData.length<needed)self.pageData.length=needed;
     uint8_t *dst=(uint8_t *)self.pageData.mutableBytes;
     const uint8_t *src=(const uint8_t *)frame.bytes;
-    memcpy(dst+(size_t)(next+seam)*w*4,src+(size_t)seam*w*4,(size_t)(h-seam)*w*4);
-    self.distance=next;self.lastFrameData=frame;self.count++;
+    NSInteger contentEnd=h-self.bottomInset;
+    if(seam<contentEnd) {
+        memcpy(dst+(size_t)(next+seam)*w*4,src+(size_t)seam*w*4,(size_t)(contentEnd-seam)*w*4);
+    }
+    if(self.bottomInset>0) {
+        self.bottomStrip=[frame subdataWithRange:NSMakeRange((NSUInteger)contentEnd*(size_t)w*4,
+                                                              (NSUInteger)self.bottomInset*(size_t)w*4)];
+    }
+    self.distance=next;self.lastFrameData=frame;self.lastDelta=delta;self.count++;
     if(next+h>self.totalRows)self.totalRows=next+h;
     return YES;
 }
@@ -342,6 +388,7 @@ static NSInteger SSTopInsetRows(NSInteger h) {
 - (UIImage *)previewImageWithMaxSize:(CGSize)maxSize {
     if(!self.started || self.finished || self.width<=0 || maxSize.width<=0 || maxSize.height<=0 || !self.pageData.length) return nil;
     [self paintTopStrip];
+    [self paintBottomStrip];
     size_t rowBytes=(size_t)self.width*4;
     size_t rows=(size_t)MAX(1,self.totalRows);
     if(rows>(size_t)(self.pageData.length/rowBytes)) rows=self.pageData.length/rowBytes;
@@ -377,6 +424,7 @@ static NSInteger SSTopInsetRows(NSInteger h) {
     if(outRows>(NSInteger)(self.pageData.length/((size_t)self.width*4)))outRows=(NSInteger)(self.pageData.length/((size_t)self.width*4));
     if(!self.started||outRows<=0)return nil;
     [self paintTopStrip];
+    [self paintBottomStrip];
     self.finished=YES;
     CFTypeRef owner=(__bridge_retained CFTypeRef)self.pageData;
     CGDataProviderRef provider=CGDataProviderCreateWithData((void *)owner,self.pageData.bytes,self.pageData.length,SSProviderRelease);

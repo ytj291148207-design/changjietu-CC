@@ -1,12 +1,47 @@
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
 #import <QuartzCore/QuartzCore.h>
 #import "WCShared.h"
 
 static const NSInteger kWCSettingsHeaderTag = 0x57534343; // 'WSCC'
 
-#pragma mark - Header row view
+#pragma mark - 插件收纳 (WCPluginsMgr) compatibility
+//
+// 插件收纳 (wcplugins.dylib) collects plugin settings pages through
+//   +[WCPluginsMgr sharedInstance]
+//   -[WCPluginsMgr registerControllerWithTitle:version:controller:]
+// where `controller` is an NSString class name (verified from that dylib's
+// Objective-C metadata: WCPluginModel.controller is NSString, and its list
+// controller instantiates it via NSClassFromString and pushes it).
+//
+// Dylib load order is not guaranteed, so registration is retried on
+// did-finish-launching / did-become-active / opening WeChat's settings page,
+// and only marked done after it actually succeeds. Once registered, our own
+// standalone row at the top of WeChat settings is suppressed so the entry
+// lives only inside 插件 → 滚动长截图. Without 插件收纳, the standalone
+// text-only row remains as the fallback entry.
+
+static BOOL gWCRegisteredWithPluginCollector = NO;
+
+BOOL WCRegisterWithPluginCollectorIfAvailable(void) {
+    if (gWCRegisteredWithPluginCollector) return YES;
+    Class managerClass = NSClassFromString(@"WCPluginsMgr");
+    if (!managerClass) return NO;
+    SEL sharedSel = NSSelectorFromString(@"sharedInstance");
+    SEL registerSel = NSSelectorFromString(@"registerControllerWithTitle:version:controller:");
+    if (![managerClass respondsToSelector:sharedSel]) return NO;
+    id manager = ((id (*)(id, SEL))objc_msgSend)(managerClass, sharedSel);
+    if (!manager || ![manager respondsToSelector:registerSel]) return NO;
+    ((void (*)(id, SEL, NSString *, NSString *, NSString *))objc_msgSend)(
+        manager, registerSel, @"滚动长截图", WCWeChatVersionString, @"WCSettingsController");
+    gWCRegisteredWithPluginCollector = YES;
+    NSLog(@"[ScrollshotCC-WeChat] registered with 插件收纳 (WCPluginsMgr)");
+    return YES;
+}
+
+#pragma mark - Header row view (text only, no icon UI)
 
 @interface WCSettingsHeaderView : UIView
 @property (nonatomic, weak) UIViewController *hostController;
@@ -16,8 +51,6 @@ static const NSInteger kWCSettingsHeaderTag = 0x57534343; // 'WSCC'
 @implementation WCSettingsHeaderView {
     UIControl *_row;
     UILabel *_label;
-    UIImageView *_icon;
-    UIImageView *_chevron;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame host:(UIViewController *)host {
@@ -35,23 +68,11 @@ static const NSInteger kWCSettingsHeaderTag = 0x57534343; // 'WSCC'
     [_row addTarget:self action:@selector(rowTapped) forControlEvents:UIControlEventTouchUpInside];
     [self addSubview:_row];
 
-    _icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"photo.on.rectangle.angled"
-                                                       withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:18.0 weight:UIImageSymbolWeightMedium]]];
-    _icon.tintColor = UIColor.systemBlueColor;
-    _icon.contentMode = UIViewContentModeScaleAspectFit;
-    [_row addSubview:_icon];
-
     _label = [UILabel new];
     _label.text = @"滚动长截图";
     _label.font = [UIFont systemFontOfSize:17.0 weight:UIFontWeightRegular];
     _label.textColor = UIColor.labelColor;
     [_row addSubview:_label];
-
-    _chevron = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right"
-                                                         withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:13.0 weight:UIImageSymbolWeightSemibold]]];
-    _chevron.tintColor = UIColor.tertiaryLabelColor;
-    _chevron.contentMode = UIViewContentModeScaleAspectFit;
-    [_row addSubview:_chevron];
     return self;
 }
 
@@ -60,11 +81,7 @@ static const NSInteger kWCSettingsHeaderTag = 0x57534343; // 'WSCC'
     CGFloat horizontalInset = 16.0;
     CGFloat width = self.bounds.size.width;
     _row.frame = CGRectMake(horizontalInset, 6.0, MAX(0.0, width - horizontalInset * 2.0), 56.0);
-    CGFloat rowW = _row.bounds.size.width;
-    CGFloat rowH = _row.bounds.size.height;
-    _icon.frame = CGRectMake(14.0, (rowH - 26.0) / 2.0, 26.0, 26.0);
-    _label.frame = CGRectMake(CGRectGetMaxX(_icon.frame) + 12.0, 0.0, MAX(0.0, rowW - CGRectGetMaxX(_icon.frame) - 12.0 - 30.0), rowH);
-    _chevron.frame = CGRectMake(rowW - 12.0 - 10.0, (rowH - 16.0) / 2.0, 10.0, 16.0);
+    _label.frame = CGRectMake(16.0, 0.0, MAX(0.0, _row.bounds.size.width - 32.0), _row.bounds.size.height);
 }
 
 - (void)rowTapped {
@@ -125,6 +142,14 @@ static void WCConsiderSettingsEntry(UIViewController *vc) {
     if (!WCControllerLooksLikeWeChatSettings(vc)) return;
     UITableView *table = WCFirstTableViewInView(vc.view);
     if (!table) return;
+    // Prefer the 插件收纳 entry when that dylib is present; remove our
+    // standalone row if it was injected before 插件收纳 finished loading.
+    if (WCRegisterWithPluginCollectorIfAvailable()) {
+        if (table.tableHeaderView && table.tableHeaderView.tag == kWCSettingsHeaderTag) {
+            table.tableHeaderView = nil;
+        }
+        return;
+    }
     UIView *header = table.tableHeaderView;
     if (header && header.tag == kWCSettingsHeaderTag) return;
     CGFloat width = table.bounds.size.width > 0 ? table.bounds.size.width : vc.view.bounds.size.width;
@@ -143,6 +168,9 @@ static BOOL gWCSettingsHookInstalled = NO;
 static void WCViewDidAppearHook(id self, SEL _cmd, BOOL animated) {
     if (gWCOrigViewDidAppear) gWCOrigViewDidAppear(self, _cmd, animated);
     if ([self isKindOfClass:UIViewController.class]) WCConsiderSettingsEntry((UIViewController *)self);
+    // WeChat may deactivate the audio session after voice/video playback;
+    // re-arm the volume trigger (internally throttled, no-op when disabled).
+    WCRefreshVolumeTriggerState();
 }
 
 void WCInstallSettingsEntryHook(void) {

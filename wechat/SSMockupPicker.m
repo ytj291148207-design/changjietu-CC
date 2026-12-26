@@ -84,15 +84,16 @@
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     static NSString *const cellID = @"mockupCell";
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:cellID];
-    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:cellID];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:cellID];
     NSString *fam = self.families[(NSUInteger)indexPath.section];
     NSDictionary *item = self.grouped[fam][(NSUInteger)indexPath.row];
     cell.textLabel.text = SSMockupDisplayName(item);
     cell.textLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
-    cell.imageView.image = SSMockupThumbnail(item[@"file"]);
-    cell.imageView.contentMode = UIViewContentModeScaleAspectFit;
     NSString *current = WCConfigString(@"frameMockup", @"");
-    cell.accessoryType = [current isEqualToString:item[@"file"]] ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    BOOL selected = [current isEqualToString:item[@"file"]];
+    cell.detailTextLabel.text = selected ? @"已选" : nil;
+    cell.detailTextLabel.textColor = UIColor.systemBlueColor;
+    cell.accessoryType = UITableViewCellAccessoryNone;
     return cell;
 }
 
