@@ -30,7 +30,6 @@ static SSScrollStitcher *gWCStitcher = nil;
 static dispatch_queue_t gWCStitchQueue = NULL;
 static BOOL gWCHasFrame = NO;
 static CFTimeInterval gWCLastFrameTime = 0;
-static CFTimeInterval gWCLastTouchTime = 0;
 static CFTimeInterval gWCLastPreviewProduceTime = 0;
 static BOOL gWCPaused = NO;
 static BOOL gWCUsingReplayKit = NO;
@@ -348,7 +347,6 @@ BOOL WCIsMonitorWindow(id window) {
 void WCNotifyTouchActivity(void) {
     if (![NSThread isMainThread]) return;
     if (gWCState != WCCaptureStateCapturing) return;
-    gWCLastTouchTime = CACurrentMediaTime();
     // Deliberately do not hide the monitor here: it is not recorded, its
     // preview area is touch-transparent, and hiding/showing it mid-swipe was
     // what broke bottom-to-top scrolling.
@@ -358,7 +356,6 @@ static void WCTogglePaused(void) {
     if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ^{ WCTogglePaused(); }); return; }
     if (gWCState != WCCaptureStateCapturing) return;
     gWCPaused = !gWCPaused;
-    gWCLastTouchTime = CACurrentMediaTime();
     WCSetMonitorVisible(YES);
     WCApplyMonitorUpdate();
 }
@@ -541,7 +538,6 @@ void WCCaptureStart(void) {
     gWCPendingImage = nil;
     gWCLastPreview = nil;
     gWCLastFrameTime = 0;
-    gWCLastTouchTime = CACurrentMediaTime();
     gWCLastPreviewProduceTime = 0;
     gWCSaveWhenReady = NO;
     gWCCopyWhenReady = NO;
