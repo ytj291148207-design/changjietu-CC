@@ -7,6 +7,7 @@
 #import "WCConfig.h"
 #import "SSScrollStitcher.h"
 #import "SSFrameRenderer.h"
+#import "SAppSettings.h"
 
 static NSString * const kSCaptureDirectoryName = @"BroadcastCapture";
 static NSString * const kSBroadcastExtensionID = @"com.ntonia.scrollshot.broadcast";
@@ -167,7 +168,7 @@ static NSString * const kSBroadcastExtensionID = @"com.ntonia.scrollshot.broadca
 
     NSURL *group = [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:SAppGroupIdentifier];
     if (!group) {
-        [card addArrangedSubview:[self hintView:@"⚠️ 当前签名没有 App Group（group.com.ntonia.scrollshot）权限：录屏扩展无法把采集结果传回本 App。请使用支持 App Group 的签名方式（TrollStore 或付费开发者证书）重新签名。"]]];
+        [card addArrangedSubview:[self hintView:@"⚠️ 当前签名没有 App Group（group.com.ntonia.scrollshot）权限：录屏扩展无法把采集结果传回本 App。请使用支持 App Group 的签名方式（TrollStore 或付费开发者证书）重新签名。"]];
     }
 }
 
