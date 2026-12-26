@@ -126,7 +126,7 @@ static WCMonitorController *gWCMonitorController = nil;
     config.titleLineBreakMode = NSLineBreakByClipping;
     config.titleTextAttributesTransformer = ^NSDictionary<NSAttributedStringKey, id> *(NSDictionary<NSAttributedStringKey, id> *incoming) {
         NSMutableDictionary<NSAttributedStringKey, id> *out = [incoming mutableCopy];
-        out[NSFontAttributeName] = [UIFont systemFontOfSize:14.0 weight:UIFontWeightSemibold];
+        out[NSFontAttributeName] = [UIFont systemFontOfSize:15.0 weight:UIFontWeightBold];
         return out;
     };
     button.configuration = config;
@@ -168,7 +168,7 @@ static WCMonitorController *gWCMonitorController = nil;
     self.previewView.frame = CGRectMake(x, y, previewW, previewH);
     self.loadingLabel.frame = self.previewView.frame;
     // Delete / copy / save stacked vertically on the right of the preview.
-    CGFloat bx = x + previewW + 8.0;
+    CGFloat bx = x + previewW + 2.0;
     CGFloat totalButtonsH = buttonH * 3.0 + buttonGap * 2.0;
     CGFloat by = y + (previewH - totalButtonsH) / 2.0;
     self.deleteButton.frame = CGRectMake(bx, by, buttonW, buttonH);
@@ -326,11 +326,11 @@ void WCNotifyTouchActivity(void) {
 
 static void WCProducePreviewOnStitchQueue(BOOL force) {
     if (!gWCStitcher) return;
-    // Preview refreshes at the same 33 fps as frame acceptance. The render
+    // Preview refreshes at the same 60 fps as frame acceptance. The render
     // size is kept at the monitor's 2x pixel size (264x528) so producing a
     // preview every frame stays cheap enough not to stall the stitch queue.
     CFTimeInterval now = CACurrentMediaTime();
-    if (!force && now - gWCLastPreviewProduceTime < 0.030) return;
+    if (!force && now - gWCLastPreviewProduceTime < 1.0 / 60.0) return;
     gWCLastPreviewProduceTime = now;
     UIImage *preview = [gWCStitcher previewImageWithMaxSize:CGSizeMake(264, 528)];
     if (!preview) return;
@@ -344,9 +344,11 @@ static void WCProducePreviewOnStitchQueue(BOOL force) {
 }
 
 static void WCStitchSampleBufferOnQueue(CMSampleBufferRef sampleBuffer) {
-    if (gWCState != WCCaptureStateCapturing || !gWCStitcher) return;
+    SSScrollStitcher *stitcher = gWCStitcher;
+    NSUInteger generation = gWCSessionGeneration;
+    if (gWCState != WCCaptureStateCapturing || !stitcher) return;
     CFTimeInterval now = CACurrentMediaTime();
-    if (now - gWCLastFrameTime < 0.030) return;
+    if (now - gWCLastFrameTime < 1.0 / 60.0) return;
     gWCLastFrameTime = now;
     CVImageBufferRef imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer);
     if (!imageBuffer) return;
@@ -358,7 +360,7 @@ static void WCStitchSampleBufferOnQueue(CMSampleBufferRef sampleBuffer) {
         size_t bytesPerRow = CVPixelBufferGetBytesPerRow(imageBuffer);
         int w = (int)CVPixelBufferGetWidth(imageBuffer);
         int h = (int)CVPixelBufferGetHeight(imageBuffer);
-        if (base) appended = [gWCStitcher appendPixels:base bytesPerRow:bytesPerRow width:w height:h];
+        if (base) appended = [stitcher appendPixels:base bytesPerRow:bytesPerRow width:w height:h];
         CVPixelBufferUnlockBaseAddress(imageBuffer, kCVPixelBufferLock_ReadOnly);
     } else {
         static CIContext *ciContext = nil;
@@ -370,11 +372,11 @@ static void WCStitchSampleBufferOnQueue(CMSampleBufferRef sampleBuffer) {
             if (cg) {
                 UIImage *image = [UIImage imageWithCGImage:cg];
                 CGImageRelease(cg);
-                if (image) appended = [gWCStitcher appendImage:image];
+                if (image) appended = [stitcher appendImage:image];
             }
         }
     }
-    if (appended) {
+    if (appended && generation == gWCSessionGeneration && gWCState == WCCaptureStateCapturing) {
         gWCHasFrame = YES;
         WCProducePreviewOnStitchQueue(NO);
     }
@@ -405,8 +407,9 @@ static void WCStartFallbackTimer(NSUInteger generation) {
             UIImage *snapshot = WCSnapshotKeyWindow();
             if (!snapshot) return;
             dispatch_async(gWCStitchQueue, ^{
-                if (generation != gWCSessionGeneration || gWCState != WCCaptureStateCapturing || !gWCStitcher) return;
-                if ([gWCStitcher appendImage:snapshot]) {
+                SSScrollStitcher *stitcher = gWCStitcher;
+                if (generation != gWCSessionGeneration || gWCState != WCCaptureStateCapturing || !stitcher) return;
+                if ([stitcher appendImage:snapshot]) {
                     gWCHasFrame = YES;
                     WCProducePreviewOnStitchQueue(NO);
                 }
@@ -457,18 +460,33 @@ static void WCEndSession(void) {
     }
     gWCUsingReplayKit = NO;
     gWCRecorder = nil;
-    if (gWCMonitorWindow) {
-        gWCMonitorWindow.hidden = YES;
-        gWCMonitorWindow.rootViewController = nil;
-    }
+    // Defer monitor teardown to the next runloop turn: ending the session
+    // from the delete button's own handler must not deallocate the window /
+    // controller while UIKit is still dispatching that touch.
+    WCMonitorWindow *window = gWCMonitorWindow;
     gWCMonitorWindow = nil;
     gWCMonitorController = nil;
+    if (window) {
+        window.hidden = YES;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            window.rootViewController = nil;
+        });
+    }
     gWCPendingImage = nil;
     gWCLastPreview = nil;
     gWCHasFrame = NO;
     gWCSaveWhenReady = NO;
     gWCCopyWhenReady = NO;
-    gWCStitcher = nil;
+    // The stitch queue may still be appending a frame; release the stitcher
+    // on that queue, and only if a new session has not replaced it.
+    SSScrollStitcher *oldStitcher = gWCStitcher;
+    if (oldStitcher && gWCStitchQueue) {
+        dispatch_async(gWCStitchQueue, ^{
+            if (gWCStitcher == oldStitcher) gWCStitcher = nil;
+        });
+    } else {
+        gWCStitcher = nil;
+    }
 }
 
 void WCAppDidEnterBackground(void) {

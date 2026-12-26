@@ -315,13 +315,13 @@ static void WCRestoreSystemVolume(float volume) {
     NSInteger _pendingDirection; // 1 = up, 2 = down
     CFTimeInterval _pendingTime;
     float _volumeBeforePending;
-    float _restoreTarget;
     CFTimeInterval _restoreWindow;
     BOOL _sessionActivatedByUs;
     NSString *_savedCategory;
     NSString *_savedMode;
     AVAudioSessionCategoryOptions _savedOptions;
     CFTimeInterval _lastRefreshTime;
+    NSTimer *_keepAliveTimer;
 }
 
 + (instancetype)shared {
@@ -392,8 +392,20 @@ static void WCRestoreSystemVolume(float volume) {
     BOOL enabled = [self volumeGestureEnabled];
     UIApplicationState state = [UIApplication sharedApplication].applicationState;
     if (!enabled || state != UIApplicationStateActive) {
+        [_keepAliveTimer invalidate];
+        _keepAliveTimer = nil;
         [self deactivateSessionIfNeeded];
         return;
+    }
+    // WeChat can deactivate the session at any time (voice message, video
+    // end) without a page change to trigger refresh; re-assert every second
+    // so the keys never silently fall back to ringer volume.
+    if (!_keepAliveTimer) {
+        __weak typeof(self) weakSelf = self;
+        _keepAliveTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(__unused NSTimer *timer) {
+            [weakSelf refresh];
+        }];
+        [[NSRunLoop mainRunLoop] addTimer:_keepAliveTimer forMode:NSRunLoopCommonModes];
     }
     [self startObservingIfNeeded];
 
@@ -411,9 +423,9 @@ static void WCRestoreSystemVolume(float volume) {
     // WeChat deactivates the session (e.g. after a voice message); throttle
     // the steady-state case.
     CFTimeInterval now = CACurrentMediaTime();
-    if (_sessionActivatedByUs &&
-        [session.category isEqualToString:AVAudioSessionCategoryPlayback] &&
-        now - _lastRefreshTime < 2.0) {
+    BOOL alreadyArmed = _sessionActivatedByUs &&
+        [session.category isEqualToString:AVAudioSessionCategoryPlayback];
+    if (alreadyArmed && now - _lastRefreshTime < 0.9) {
         return;
     }
     _lastRefreshTime = now;
@@ -437,11 +449,14 @@ static void WCRestoreSystemVolume(float volume) {
         NSLog(@"[ScrollshotCC-WeChat] activate audio session failed: %@", error);
         return;
     }
+    BOOL wasArmed = _sessionActivatedByUs;
     _sessionActivatedByUs = YES;
-    _lastVolume = session.outputVolume;
-    _hasVolume = YES;
-    _pendingDirection = 0;
-    NSLog(@"[ScrollshotCC-WeChat] volume trigger armed (media session active, volume=%.3f)", _lastVolume);
+    if (!wasArmed) {
+        _lastVolume = session.outputVolume;
+        _hasVolume = YES;
+        _pendingDirection = 0;
+        NSLog(@"[ScrollshotCC-WeChat] volume trigger armed (media session active, volume=%.3f)", _lastVolume);
+    }
 }
 
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
@@ -454,12 +469,11 @@ static void WCRestoreSystemVolume(float volume) {
     if (!_hasVolume) { _hasVolume = YES; _lastVolume = volume; return; }
     CFTimeInterval now = CACurrentMediaTime();
     if (_restoreWindow > 0) {
-        if (now < _restoreWindow && fabsf(volume - _restoreTarget) < 0.03f) {
-            _restoreWindow = 0;
+        if (now < _restoreWindow) {
             _lastVolume = volume;
-            return; // this change is our own restore
+            return; // our own restore echoing back through KVO
         }
-        if (now >= _restoreWindow) _restoreWindow = 0;
+        _restoreWindow = 0;
     }
     float previous = _lastVolume;
     _lastVolume = volume;
@@ -471,11 +485,10 @@ static void WCRestoreSystemVolume(float volume) {
     NSInteger direction = volume > previous ? 1 : 2;
     NSString *key = (direction == 1) ? @"gestureVolumeUp" : @"gestureVolumeDown";
     if (!WCConfigInteger(key, 0)) { _pendingDirection = 0; return; }
-    if (_pendingDirection == direction && now - _pendingTime < 0.6) {
+    if (_pendingDirection == direction && now - _pendingTime < 0.8) {
         float restore = _volumeBeforePending;
         _pendingDirection = 0;
-        _restoreTarget = restore;
-        _restoreWindow = now + 0.6;
+        _restoreWindow = now + 0.35;
         WCRestoreSystemVolume(restore);
         WCTriggerFired(direction == 1 ? @"volume+ double" : @"volume- double");
     } else {

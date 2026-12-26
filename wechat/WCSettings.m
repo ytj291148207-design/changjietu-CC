@@ -202,6 +202,13 @@ static const CGFloat kWCWRadiusPill  = 12.0;
 - (WCRowControl *)rowWithTitle:(NSString *)title
                        subtitle:(NSString *)subtitle
                       accessory:(UIView *)accessory {
+    return [self rowWithTitle:title subtitle:subtitle accessory:accessory thumbnail:nil];
+}
+
+- (WCRowControl *)rowWithTitle:(NSString *)title
+                       subtitle:(NSString *)subtitle
+                      accessory:(UIView *)accessory
+                     thumbnail:(UIImage *)thumbnail {
     WCRowControl *row = [WCRowControl new];
     row.translatesAutoresizingMaskIntoConstraints = NO;
     row.layer.cornerRadius = kWCWRadiusInner;
@@ -229,8 +236,24 @@ static const CGFloat kWCWRadiusPill  = 12.0;
     NSLayoutXAxisAnchor *rightAnchor = accessory ? accessory.leadingAnchor : row.trailingAnchor;
     CGFloat rightConstant = -kWCWRowPadX;
 
+    CGFloat titleLeading = kWCWRowPadX;
+    if (thumbnail) {
+        UIImageView *thumbView = [[UIImageView alloc] initWithImage:thumbnail];
+        thumbView.translatesAutoresizingMaskIntoConstraints = NO;
+        thumbView.contentMode = UIViewContentModeScaleAspectFit;
+        thumbView.layer.cornerRadius = 6.0;
+        thumbView.layer.masksToBounds = YES;
+        [row addSubview:thumbView];
+        [NSLayoutConstraint activateConstraints:@[
+            [thumbView.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:kWCWRowPadX],
+            [thumbView.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+            [thumbView.widthAnchor constraintEqualToConstant:30.0],
+            [thumbView.heightAnchor constraintEqualToConstant:44.0]
+        ]];
+        titleLeading = kWCWRowPadX + 30.0 + 10.0;
+    }
     [NSLayoutConstraint activateConstraints:@[
-        [titleLabel.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:kWCWRowPadX],
+        [titleLabel.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:titleLeading],
         [titleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:rightAnchor constant:rightConstant]
     ]];
 
@@ -473,7 +496,6 @@ UIViewController *WCSettingsViewControllerCreate(void) {
                                               subtitle:@"摇动手机开始长截图"
                                              accessory:_shakeSwitch]];
 
-    [self.stack addArrangedSubview:[self hintView:@"四个开关默认关闭，仅在微信前台时生效。开启音量键后会激活媒体音频会话（否则聊天界面按音量键改的是铃声音量，收不到变化；视频界面能用正是因为视频已激活会话），关闭开关即恢复；音量处于最大/最小时双击可能无法识别。截图进行中不会重复触发。"]];
 }
 
 - (void)copyURL {
@@ -513,15 +535,32 @@ UIViewController *WCSettingsViewControllerCreate(void) {
     [styleCard addArrangedSubview:[self captionView:@"风格模板"]];
 
     NSMutableArray<WCRowControl *> *rows = [NSMutableArray array];
+    UIImage *sample = nil;
+    {
+        CGSize sampleSize = CGSizeMake(120.0, 240.0);
+        UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:sampleSize];
+        sample = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+            [[UIColor colorWithRed:0.92 green:0.94 blue:0.98 alpha:1.0] setFill];
+            UIRectFill(CGRectMake(0, 0, sampleSize.width, sampleSize.height));
+            for (NSInteger i = 0; i < 8; i++) {
+                [[UIColor colorWithWhite:0.75 alpha:1.0] setFill];
+                UIRectFill(CGRectMake(12.0, 16.0 + i * 28.0, 96.0, 10.0));
+            }
+            [[UIColor colorWithRed:0.07 green:0.58 blue:0.65 alpha:1.0] setFill];
+            UIRectFill(CGRectMake(12.0, 16.0, 96.0, 18.0));
+        }];
+    }
     NSMutableArray<UILabel *> *checks = [NSMutableArray array];
     for (NSInteger index = 0; index < SSFrameTemplateCount; index++) {
         UILabel *check = [UILabel new];
         check.text = @"已选";
         check.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
         check.textColor = UIColor.systemBlueColor;
+        UIImage *thumb = SSApplyFrameTemplate(sample, index) ?: sample;
         WCRowControl *row = [self rowWithTitle:SSFrameTemplateName(index)
                                        subtitle:nil
-                                      accessory:check];
+                                      accessory:check
+                                     thumbnail:thumb];
         row.tag = index;
         [row addTarget:self action:@selector(templateTapped:) forControlEvents:UIControlEventTouchUpInside];
         [styleCard addArrangedSubview:row];
