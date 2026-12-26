@@ -52,6 +52,12 @@ jobs:
           mkdir -p ../dist-wechat
           cp "$DYLIB" ../dist-wechat/ScrollshotCCWeChat.dylib
           cd ..
+          if command -v ldid >/dev/null 2>&1; then
+            ldid -S dist-wechat/ScrollshotCCWeChat.dylib
+            echo "ldid ad-hoc signature applied"
+          else
+            echo "ldid not on PATH; skipping ad-hoc signature"
+          fi
           cp assets/mockups.zip "dist-wechat/滚动长截图套壳素材包-1.0-微信版.zip"
           ls -lh dist-wechat
           file dist-wechat/ScrollshotCCWeChat.dylib
