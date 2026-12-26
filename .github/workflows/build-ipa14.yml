@@ -1,0 +1,65 @@
+name: Build Scrollshot IPA (macOS 14 fallback)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphoneos --show-sdk-path
+          ls /Applications | grep -i xcode || true
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: |
+          set -euo pipefail
+          cd ipa
+          xcodegen generate
+          ls -la
+
+      - name: Build unsigned app
+        run: |
+          set -euo pipefail
+          cd ipa
+          xcodebuild -project Scrollshot.xcodeproj -scheme Scrollshot -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee /tmp/xcodebuild.log | tail -60
+          test -d build/Build/Products/Release-iphoneos/Scrollshot.app
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP=ipa/build/Build/Products/Release-iphoneos/Scrollshot.app
+          echo "=== app bundle:"; ls -la "$APP"; ls -la "$APP/PlugIns" || true
+          plutil -p "$APP/Info.plist" | head -30
+          for ext in "$APP"/PlugIns/*.appex; do echo "=== $ext"; plutil -p "$ext/Info.plist" | head -25; done
+          rm -rf /tmp/payload && mkdir -p /tmp/payload/Payload
+          cp -R "$APP" /tmp/payload/Payload/
+          mkdir -p dist-ipa
+          (cd /tmp/payload && zip -qry "$GITHUB_WORKSPACE/dist-ipa/滚动长截图-1.0.ipa" Payload)
+          ls -lh dist-ipa/
+          unzip -l "dist-ipa/滚动长截图-1.0.ipa" | head -30
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: scrollshot-ipa14
+          path: dist-ipa/*
+          if-no-files-found: error
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log14
+          path: /tmp/xcodebuild.log
+          if-no-files-found: ignore
