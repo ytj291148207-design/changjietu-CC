@@ -215,6 +215,7 @@ static void PCWSetSnapshotExcluded(UIView *view) {
 
 @implementation PCWMonitorController {
     CGPoint _dragOrigin;
+    CGPoint _dragStart;
     BOOL _hasDragOrigin;
 }
 - (void)viewDidLoad {
@@ -240,22 +241,25 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     [self.view addSubview:self.saveButton];
     [self.view addSubview:self.deleteButton];
     self.previewView.userInteractionEnabled=YES;
-    UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(previewPanned:)];
+    UILongPressGestureRecognizer *pan=[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(previewPanned:)];
+    pan.minimumPressDuration=0.35;
     [self.previewView addGestureRecognizer:pan];
     for(UIButton *b in @[self.duplicateButton,self.saveButton,self.deleteButton]){
-        UIPanGestureRecognizer *bp=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(buttonsPanned:)];
-        bp.minimumNumberOfTouches=1;
+        UILongPressGestureRecognizer *bp=[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(buttonsPanned:)];
+        bp.minimumPressDuration=0.35;
         [b addGestureRecognizer:bp];
     }
 }
-- (void)buttonsPanned:(UIPanGestureRecognizer *)pan {
+- (void)buttonsPanned:(UILongPressGestureRecognizer *)pan {
     if(!PCWConfigInteger(@"buttonCustom",0))return;
     if(pan.state==UIGestureRecognizerStateBegan){
         _dragOrigin=self.duplicateButton.frame.origin;
+        _dragStart=[pan locationInView:self.view];
         _hasDragOrigin=YES;
     }
     if(!_hasDragOrigin)return;
-    CGPoint translation=[pan translationInView:self.view];
+    CGPoint loc=[pan locationInView:self.view];
+    CGPoint translation=CGPointMake(loc.x-_dragStart.x,loc.y-_dragStart.y);
     CGRect bounds=self.view.bounds;
     CGPoint origin=CGPointMake(_dragOrigin.x+translation.x,_dragOrigin.y+translation.y);
     origin.x=MAX(0.0,MIN(origin.x,CGRectGetWidth(bounds)-60.0));
@@ -264,13 +268,15 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     PCWConfigSetObject(@"buttonY",@(origin.y/MAX(1.0,CGRectGetHeight(bounds))));
     [self.view setNeedsLayout];
 }
-- (void)previewPanned:(UIPanGestureRecognizer *)pan {
+- (void)previewPanned:(UILongPressGestureRecognizer *)pan {
     if(!PCWConfigInteger(@"monitorCustom",0))return;
-    CGPoint translation=[pan translationInView:self.view];
     if(pan.state==UIGestureRecognizerStateBegan){
         _dragOrigin=self.previewView.frame.origin;
+        _dragStart=[pan locationInView:self.view];
         _hasDragOrigin=YES;
     }
+    CGPoint loc=[pan locationInView:self.view];
+    CGPoint translation=CGPointMake(loc.x-_dragStart.x,loc.y-_dragStart.y);
     if(!_hasDragOrigin)return;
     CGPoint origin=CGPointMake(_dragOrigin.x+translation.x,_dragOrigin.y+translation.y);
     CGRect bounds=self.view.bounds; UIEdgeInsets safe=self.view.safeAreaInsets;
