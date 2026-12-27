@@ -1025,6 +1025,12 @@ __attribute__((visibility("default"))) __attribute__((used)) void PCWStartFromEx
 @end
 
 @implementation PicsewCC
++ (void)load {
+    // Prewarm right after install/respring so even the first trigger is instant.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        PCWPrewarmFastSource();
+    });
+}
 
 - (instancetype)init {
     self = [super init];
