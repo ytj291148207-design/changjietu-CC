@@ -973,7 +973,10 @@ static NSBundle *PCWPrefsBundle(void) {
     [hapticCard addArrangedSubview:[self captionView:@"震动强度"]];
     _hapticSeg = [self segmentedWithItems:@[@"关闭", @"轻", @"中", @"强", @"原版"] action:@selector(hapticChanged:)];
     [hapticCard addArrangedSubview:[self insetView:_hapticSeg horizontal:kPCWRowPadX vertical:kPCWSpace8]];
-    [hapticCard addArrangedSubview:[self hintView:@"开始长截图时的震动。默认「轻」，点选任意档位会当场试震一次；「原版」是以前震手的那个强度。"]];
+    [hapticCard addArrangedSubview:[self captionView:@"按键显示方式"]];
+    _displaySeg = [self segmentedWithItems:@[@"文字+logo", @"纯logo", @"单文字"] action:@selector(displayChanged:)];
+    _displaySeg.selectedSegmentIndex = PCWConfigInteger(@"btnDisplayMode", 0);
+    [hapticCard addArrangedSubview:[self insetView:_displaySeg horizontal:kPCWRowPadX vertical:kPCWSpace8]];
 
     // 监控窗位置与按键排列
     UIStackView *positionCard = [self addCard];
@@ -998,9 +1001,6 @@ static NSBundle *PCWPrefsBundle(void) {
     [positionCard addArrangedSubview:[self sliderRow:@"按键大小" slider:_buttonSizeSlider pill:_buttonSizePill]];
     _layoutSeg = [self segmentedWithItems:@[@"按键横排", @"按键竖排"] action:@selector(layoutChanged:)];
     [positionCard addArrangedSubview:[self insetView:_layoutSeg horizontal:kPCWRowPadX vertical:kPCWSpace8]];
-    _displaySeg = [self segmentedWithItems:@[@"文字+logo", @"纯logo", @"单文字"] action:@selector(displayChanged:)];
-    _displaySeg.selectedSegmentIndex = PCWConfigInteger(@"btnDisplayMode", 0);
-    [positionCard addArrangedSubview:[self insetView:_displaySeg horizontal:kPCWRowPadX vertical:kPCWSpace8]];
 
     // 按键外观
     UIStackView *buttonCard = [self addCard];
