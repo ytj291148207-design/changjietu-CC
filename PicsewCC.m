@@ -884,13 +884,18 @@ static void PCWTick(void) {
                         pendingPreview = preview; // latest wins, no flicker
                     } else {
                         composing = YES;
-                        // Raw only until first styled frame, then styled only:
-                        // alternating raw/styled is what made the preview flash.
+                        // First frame: compose styled synchronously before
+                        // showing anything. Nothing is scrolling yet, so the
+                        // monitor appears with shell+image together, no flash.
                         if (styledGeneration != generation) {
-                            UIImage *raw = PCWDownsamplePreview(preview, CGSizeMake(474, 960));
+                            UIImage *styled = mockup.length
+                                ? SSMockupPreviewImage(preview, mockup, CGSizeMake(474, 960))
+                                : SSApplyFrameTemplate(preview, tmpl);
+                            styled = PCWDownsamplePreview(styled ?: preview, CGSizeMake(474, 960));
+                            styledGeneration = generation;
                             dispatch_async(dispatch_get_main_queue(), ^{
                                 if (generation == gPCWStartGeneration && gPCWState == PCWCaptureStateRecording)
-                                    PCWMonitorUpdate(raw, NO, YES, NO, NO);
+                                    PCWMonitorUpdate(styled, NO, YES, NO, NO);
                             });
                         }
                         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
