@@ -502,8 +502,10 @@ static void PCWPhysicalButtonHook(id self, SEL _cmd, id event) {
             NSSet *presses = ((NSSet *(*)(id, SEL))objc_msgSend)(event, sel_registerName("allPresses"));
             for (id press in presses) {
                 NSInteger pressType = ((NSInteger (*)(id, SEL))objc_msgSend)(press, sel_registerName("type"));
-                float force = ((float (*)(id, SEL))objc_msgSend)(press, sel_registerName("force"));
-                BOOL down = force >= 0.5f;
+                // Physical-button presses report force 0; phase carries
+                // began/ended. Using force meant lock long-press never fired.
+                NSInteger phase = ((NSInteger (*)(id, SEL))objc_msgSend)(press, sel_registerName("phase"));
+                BOOL down = (phase == 0 || phase == 1 || phase == 2);
                 if (pressType == kPCWPowerButtonType) {
                     if (down) {
                         if (gPowerDownActive) continue;
@@ -511,7 +513,7 @@ static void PCWPhysicalButtonHook(id self, SEL _cmd, id event) {
                         NSUInteger generation = ++gPowerGen;
                         if (PCWPrefBool(@"gestureLockLongPress")) {
                             double duration = PCWPrefDouble(@"gestureLockDuration", 0.8);
-                            if (duration < 0.5) duration = 0.5;
+                            if (duration < 0.3) duration = 0.3;
                             if (duration > 2.0) duration = 2.0;
                             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(duration * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                                 if (!gPowerDownActive || gPowerGen != generation) return;

@@ -643,23 +643,26 @@ static NSBundle *PCWPrefsBundle(void) {
                                            accessory:_lockSwitch
                                              chevron:NO]];
 
-    UIStackView *durationCard = [self addCard];
     _durationPill = [self valuePillWithText:@"0.8 s"];
-    PCWRowControl *durationRow = [self rowWithIcon:@"ps_clock"
-                                             title:@"锁屏长按时长"
-                                          subtitle:nil
-                                         accessory:_durationPill
-                                           chevron:NO];
-    [durationCard addArrangedSubview:durationRow];
-
     _durationSlider = [UISlider new];
-    _durationSlider.minimumValue = 0.5f;
+    _durationSlider.minimumValue = 0.3f;
     _durationSlider.maximumValue = 2.0f;
     _durationSlider.continuous = YES;
-    [_durationSlider.heightAnchor constraintEqualToConstant:kPCWSize40].active = YES;
+    _durationSlider.translatesAutoresizingMaskIntoConstraints = NO;
     [_durationSlider addTarget:self action:@selector(durationChanged:) forControlEvents:UIControlEventValueChanged];
-    [durationCard addArrangedSubview:[self insetView:_durationSlider horizontal:kPCWRowPadX vertical:kPCWSpace8]];
-    [durationCard addArrangedSubview:[self hintView:@"范围 0.5–2.0 秒，默认 0.8 秒；调整后立即生效。"]];
+    UILabel *durationLabel = [UILabel new];
+    durationLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    durationLabel.text = @"长按时长";
+    durationLabel.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightMedium];
+    durationLabel.textColor = UIColor.labelColor;
+    [durationLabel.widthAnchor constraintEqualToConstant:78.0].active = YES;
+    UIStackView *durationRow = [[UIStackView alloc] initWithArrangedSubviews:@[durationLabel, _durationSlider, _durationPill]];
+    durationRow.translatesAutoresizingMaskIntoConstraints = NO;
+    durationRow.axis = UILayoutConstraintAxisHorizontal;
+    durationRow.alignment = UIStackViewAlignmentCenter;
+    durationRow.spacing = 10.0;
+    [durationRow.heightAnchor constraintEqualToConstant:44.0].active = YES;
+    [switchCard addArrangedSubview:[self insetView:durationRow horizontal:kPCWRowPadX vertical:0]];
 
     [self.stack addArrangedSubview:[self hintView:@"三个开关默认关闭。开启后可在任意界面（解锁状态）用手势开始滚动长截图，触发时不会弹出控制中心；关闭则保持系统默认行为。截图进行中再手势不会重复触发。"]];
     [self reloadDuration];
@@ -690,7 +693,7 @@ static NSBundle *PCWPrefsBundle(void) {
 }
 
 - (void)reloadDuration {
-    CGFloat duration = fmax(0.5, fmin(2.0, PCWConfigDouble(@"gestureLockDuration", 0.8)));
+    CGFloat duration = fmax(0.3, fmin(2.0, PCWConfigDouble(@"gestureLockDuration", 0.8)));
     _durationSlider.value = (float)duration;
     _durationPill.text = [NSString stringWithFormat:@"%.1f s", duration];
 }
