@@ -867,7 +867,7 @@ static void PCWTick(void) {
                 }
             }
             if (appended) {
-                UIImage *preview = [gPCWAccumulator previewImageWithMaxSize:CGSizeMake(380, 760)];
+                UIImage *preview = [gPCWAccumulator previewImageWithMaxSize:CGSizeMake(570, 1140)];
                 if (preview) {
                     NSString *mockup = gPCWFrameMockup;
                     SSFrameTemplate tmpl = gPCWFrameTemplate;
@@ -875,7 +875,7 @@ static void PCWTick(void) {
                     static UIImage *pendingPreview = nil;
                     static NSUInteger styledGeneration = 0;
                     if (!mockup.length && tmpl == SSFrameTemplateNone) {
-                        UIImage *raw = PCWDownsamplePreview(preview, CGSizeMake(380, 760));
+                        UIImage *raw = PCWDownsamplePreview(preview, CGSizeMake(570, 1140));
                         dispatch_async(dispatch_get_main_queue(), ^{
                             if (generation == gPCWStartGeneration && gPCWState == PCWCaptureStateRecording)
                                 PCWMonitorUpdate(raw, NO, YES, NO, NO);
@@ -889,9 +889,9 @@ static void PCWTick(void) {
                         // monitor appears with shell+image together, no flash.
                         if (styledGeneration != generation) {
                             UIImage *styled = mockup.length
-                                ? SSMockupPreviewImage(preview, mockup, CGSizeMake(380, 760))
+                                ? SSMockupPreviewImage(preview, mockup, CGSizeMake(570, 1140))
                                 : SSApplyFrameTemplate(preview, tmpl);
-                            styled = PCWDownsamplePreview(styled ?: preview, CGSizeMake(380, 760));
+                            styled = PCWDownsamplePreview(styled ?: preview, CGSizeMake(570, 1140));
                             styledGeneration = generation;
                             dispatch_async(dispatch_get_main_queue(), ^{
                                 if (generation == gPCWStartGeneration && gPCWState == PCWCaptureStateRecording)
@@ -903,9 +903,9 @@ static void PCWTick(void) {
                             while (current) {
                                 @autoreleasepool {
                                     UIImage *styled = mockup.length
-                                        ? SSMockupPreviewImage(current, mockup, CGSizeMake(380, 760))
+                                        ? SSMockupPreviewImage(current, mockup, CGSizeMake(570, 1140))
                                         : SSApplyFrameTemplate(current, tmpl);
-                                    styled = PCWDownsamplePreview(styled ?: current, CGSizeMake(380, 760));
+                                    styled = PCWDownsamplePreview(styled ?: current, CGSizeMake(570, 1140));
                                     dispatch_async(dispatch_get_main_queue(), ^{
                                         if (generation == gPCWStartGeneration && gPCWState == PCWCaptureStateRecording) {
                                             styledGeneration = generation;
