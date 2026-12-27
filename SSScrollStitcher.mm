@@ -150,7 +150,7 @@ static int SSFindOffset(const uint8_t *a,const uint8_t *b,int w,int h,double &qu
     };
     int coarse=std::max(2,h/640);
     // Sparse coarse sampling keeps the 30 Hz capture budget; refine below uses dense samples.
-    for(int d=-h*45/100;d<h*45/100;d+=coarse)test(d,std::max(6,h/70),std::max(10,w/50));
+    for(int d=-h*45/100;d<h*45/100;d+=coarse)test(d,std::max(4,h/140),std::max(6,w/70));
     int center=best;quality=-2.0;
     int refine=std::max(1,h/1800);
     for(int d=center-3*refine;d<=center+3*refine;d+=refine)test(d,std::max(3,h/500),std::max(8,w/80));
@@ -266,10 +266,15 @@ static NSInteger SSTopInsetRows(NSInteger h) {
     double quality=-2;
     int delta=SSFindOffset((const uint8_t *)self.lastFrameData.bytes,(const uint8_t *)frame.bytes,w,h,quality);
     int dead=std::max(2,h/1200);
-    if(quality<0.62||abs(delta)<dead) {
+    {
+        // Always arbitrate with the 1-D row profile: sparse 2-D sampling can
+        // lock onto a repeated bubble period with a confident-but-wrong small
+        // delta (reverse scroll compresses into thin strips), while the
+        // every-row profile derivative tracks text rows exactly.
         double profileQuality=-2;
         int profileDelta=SSFindProfileOffset((const uint8_t *)self.lastFrameData.bytes,(const uint8_t *)frame.bytes,w,h,self.topInset,h-h*11/100,profileQuality);
-        if(profileQuality>0.80&&abs(profileDelta)>=dead&&std::abs(profileDelta)<h-24) {
+        if(profileQuality>0.85&&abs(profileDelta)>=dead&&std::abs(profileDelta)<h-24&&
+           (quality<0.62||abs(delta)<dead||std::abs(profileDelta-delta)>h/80)) {
             delta=profileDelta;quality=profileQuality;
         }
     }
