@@ -208,7 +208,8 @@ static CGRect SSOpeningRect(NSString *fileName, CGImageRef image, int W, int H,
         }
         free(buf);
     }
-    NSInteger top = SSAlphaRun(image, CGRectMake(midX, 0, 1, H / 2), NO);
+    int scanX = x0 + (x1 - x0) / 4;
+    NSInteger top = SSAlphaRun(image, CGRectMake(scanX, 0, 1, H / 2), NO);
     NSInteger bottomBezel = 0;
     {
         size_t n = (size_t)(H - (y0 + y1) / 2);
@@ -219,7 +220,7 @@ static CGRect SSOpeningRect(NSString *fileName, CGImageRef image, int W, int H,
                                                        kCGImageAlphaPremultipliedLast) : NULL;
         CGColorSpaceRelease(cs);
         if (ctx) {
-            CGImageRef crop = SSCrop(image, CGRectMake(midX, startY, 1, (CGFloat)n));
+            CGImageRef crop = SSCrop(image, CGRectMake(scanX, startY, 1, (CGFloat)n));
             if (crop) { CGContextDrawImage(ctx, CGRectMake(0, 0, 1, (CGFloat)n), crop); CGImageRelease(crop); }
             CGContextRelease(ctx);
             // Bitmap row 0 is the top of the drawn strip.
@@ -338,14 +339,12 @@ UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName) {
     CGFloat footH = (CGFloat)(H - y1);
     // 1. Screenshot inside the measured opening, clipped to its rounded shape.
     CGRect opening = SSOpeningRect(fileName, frame, W, H, x0, y0, x1, y1);
-    CGFloat radius = SSHoleRadius(fileName, frame, (int)opening.origin.x, (int)opening.origin.y,
-                                  (int)CGRectGetMaxX(opening), (int)opening.size.height);
     CGFloat holeBottom = footH + (y1 - CGRectGetMaxY(opening));
     CGFloat holeH = longH - (opening.origin.y - y0) - (y1 - CGRectGetMaxY(opening));
     if (holeH < 1) holeH = longH;
     CGRect holeRect = CGRectMake(opening.origin.x, holeBottom, opening.size.width, holeH);
     CGContextSaveGState(ctx);
-    UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:holeRect cornerRadius:radius];
+    UIBezierPath *path = [UIBezierPath bezierPathWithRect:holeRect];
     CGContextAddPath(ctx, path.CGPath);
     CGContextClip(ctx);
     CGContextDrawImage(ctx, holeRect, shot);
@@ -392,8 +391,7 @@ UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName) {
         if (mctx) {
             CGContextClearRect(mctx, CGRectMake(0, 0, W, outH));
             CGContextSetRGBFillColor(mctx, 1, 1, 1, 1);
-            UIBezierPath *holePath = [UIBezierPath bezierPathWithRoundedRect:holeRect
-                                                                cornerRadius:radius];
+            UIBezierPath *holePath = [UIBezierPath bezierPathWithRect:holeRect];
             CGContextAddPath(mctx, holePath.CGPath);
             CGContextFillPath(mctx);
             if (railL > 0) {
@@ -471,9 +469,7 @@ UIImage *SSMockupPreviewImage(UIImage *screenshot, NSString *fileName, CGSize ma
         CGFloat holeH = (longH - (opening.origin.y - y0) - (y1 - CGRectGetMaxY(opening))) * scale;
         if (holeH < 1) holeH = longH * scale;
         CGRect hole = CGRectMake(opening.origin.x * scale, holeTop, opening.size.width * scale, holeH);
-        CGFloat radius = SSHoleRadius(fileName, frame, (int)opening.origin.x, (int)opening.origin.y,
-                                      (int)CGRectGetMaxX(opening), (int)opening.size.height);
-        UIBezierPath *clip = [UIBezierPath bezierPathWithRoundedRect:hole cornerRadius:radius * scale];
+            UIBezierPath *clip = [UIBezierPath bezierPathWithRect:hole];
         CGContextSaveGState(cg);
         CGContextAddPath(cg, clip.CGPath);
         CGContextClip(cg);
