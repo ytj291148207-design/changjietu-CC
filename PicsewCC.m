@@ -869,33 +869,52 @@ static void PCWTick(void) {
             if (appended) {
                 UIImage *preview = [gPCWAccumulator previewImageWithMaxSize:CGSizeMake(474, 960)];
                 if (preview) {
-                    // Raw preview first, every appended frame: preview never
-                    // freezes and capture never waits on mockup composition.
-                    UIImage *raw = PCWDownsamplePreview(preview, CGSizeMake(474, 960));
-                    dispatch_async(dispatch_get_main_queue(), ^{
-                        if (generation == gPCWStartGeneration && gPCWState == PCWCaptureStateRecording)
-                            PCWMonitorUpdate(raw, NO, YES, NO, NO);
-                    });
                     NSString *mockup = gPCWFrameMockup;
                     SSFrameTemplate tmpl = gPCWFrameTemplate;
-                    if (mockup.length || tmpl != SSFrameTemplateNone) {
-                        static BOOL composing = NO;
-                        if (!composing) {
-                            composing = YES;
-                            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-                                @autoreleasepool {
-                                    UIImage *styled = mockup.length
-                                        ? SSMockupPreviewImage(preview, mockup, CGSizeMake(474, 960))
-                                        : SSApplyFrameTemplate(preview, tmpl);
-                                    styled = PCWDownsamplePreview(styled ?: preview, CGSizeMake(474, 960));
-                                    dispatch_async(dispatch_get_main_queue(), ^{
-                                        composing = NO;
-                                        if (generation == gPCWStartGeneration && gPCWState == PCWCaptureStateRecording)
-                                            PCWMonitorUpdate(styled, NO, YES, NO, NO);
-                                    });
-                                }
+                    static BOOL composing = NO;
+                    static UIImage *pendingPreview = nil;
+                    static NSUInteger styledGeneration = 0;
+                    if (!mockup.length && tmpl == SSFrameTemplateNone) {
+                        UIImage *raw = PCWDownsamplePreview(preview, CGSizeMake(474, 960));
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            if (generation == gPCWStartGeneration && gPCWState == PCWCaptureStateRecording)
+                                PCWMonitorUpdate(raw, NO, YES, NO, NO);
+                        });
+                    } else if (composing) {
+                        pendingPreview = preview; // latest wins, no flicker
+                    } else {
+                        composing = YES;
+                        // Raw only until first styled frame, then styled only:
+                        // alternating raw/styled is what made the preview flash.
+                        if (styledGeneration != generation) {
+                            UIImage *raw = PCWDownsamplePreview(preview, CGSizeMake(474, 960));
+                            dispatch_async(dispatch_get_main_queue(), ^{
+                                if (generation == gPCWStartGeneration && gPCWState == PCWCaptureStateRecording)
+                                    PCWMonitorUpdate(raw, NO, YES, NO, NO);
                             });
                         }
+                        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                            UIImage *current = preview;
+                            while (current) {
+                                @autoreleasepool {
+                                    UIImage *styled = mockup.length
+                                        ? SSMockupPreviewImage(current, mockup, CGSizeMake(474, 960))
+                                        : SSApplyFrameTemplate(current, tmpl);
+                                    styled = PCWDownsamplePreview(styled ?: current, CGSizeMake(474, 960));
+                                    dispatch_async(dispatch_get_main_queue(), ^{
+                                        if (generation == gPCWStartGeneration && gPCWState == PCWCaptureStateRecording) {
+                                            styledGeneration = generation;
+                                            PCWMonitorUpdate(styled, NO, YES, NO, NO);
+                                        }
+                                    });
+                                }
+                                @synchronized ([PCWFastScreenSource class]) {
+                                    current = pendingPreview;
+                                    pendingPreview = nil;
+                                    if (!current) composing = NO;
+                                }
+                            }
+                        });
                     }
                 }
             }
