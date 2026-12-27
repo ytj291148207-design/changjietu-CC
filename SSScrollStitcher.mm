@@ -344,8 +344,8 @@ static NSInteger SSTopInsetRows(NSInteger h) {
         double now=CFAbsoluteTimeGetCurrent();
         double dt=now-self.lastAppendTime;
         if(dt<0)dt=0; if(dt>1.0)dt=1.0;
-        double maxDelta=h*(0.03+dt*1.5);
-        if(std::abs(delta)>maxDelta&&quality<0.97){
+        double maxDelta=h*(0.08+dt*4.0);
+        if(std::abs(delta)>maxDelta&&quality<0.90&&self.badPairs<3){
             self.badPairs++;
             return NO;
         }
