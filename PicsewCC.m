@@ -869,15 +869,34 @@ static void PCWTick(void) {
             if (appended) {
                 UIImage *preview = [gPCWAccumulator previewImageWithMaxSize:CGSizeMake(474, 960)];
                 if (preview) {
-                    if (gPCWFrameMockup.length) preview = SSMockupPreviewImage(preview, gPCWFrameMockup, CGSizeMake(474, 960)) ?: preview;
-                    else if (gPCWFrameTemplate != SSFrameTemplateNone) preview = SSApplyFrameTemplate(preview, gPCWFrameTemplate) ?: preview;
-                    preview = PCWDownsamplePreview(preview, CGSizeMake(474, 960));
-                }
-                if (preview) {
+                    // Raw preview first, every appended frame: preview never
+                    // freezes and capture never waits on mockup composition.
+                    UIImage *raw = PCWDownsamplePreview(preview, CGSizeMake(474, 960));
                     dispatch_async(dispatch_get_main_queue(), ^{
                         if (generation == gPCWStartGeneration && gPCWState == PCWCaptureStateRecording)
-                            PCWMonitorUpdate(preview, NO, YES, NO, NO);
+                            PCWMonitorUpdate(raw, NO, YES, NO, NO);
                     });
+                    NSString *mockup = gPCWFrameMockup;
+                    SSFrameTemplate tmpl = gPCWFrameTemplate;
+                    if (mockup.length || tmpl != SSFrameTemplateNone) {
+                        static BOOL composing = NO;
+                        if (!composing) {
+                            composing = YES;
+                            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                                @autoreleasepool {
+                                    UIImage *styled = mockup.length
+                                        ? SSMockupPreviewImage(preview, mockup, CGSizeMake(474, 960))
+                                        : SSApplyFrameTemplate(preview, tmpl);
+                                    styled = PCWDownsamplePreview(styled ?: preview, CGSizeMake(474, 960));
+                                    dispatch_async(dispatch_get_main_queue(), ^{
+                                        composing = NO;
+                                        if (generation == gPCWStartGeneration && gPCWState == PCWCaptureStateRecording)
+                                            PCWMonitorUpdate(styled, NO, YES, NO, NO);
+                                    });
+                                }
+                            });
+                        }
+                    }
                 }
             }
             dispatch_async(dispatch_get_main_queue(), ^{ gPCWSampleInFlight = NO; });
