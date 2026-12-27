@@ -262,11 +262,13 @@ static NSString * const kSPasteboardMarkerType = @"com.ntonia.scrollshot.capture
     if ((NSInteger)pasteboard.changeCount == seenChangeCount) return;
     if (_pendingResult && [_pendingCaptureID isEqualToString:@"pasteboard"]) return;
     UIImage *image = pasteboard.image;
-    WCConfigSetObject(@"pasteboardChangeCount", @((NSInteger)pasteboard.changeCount));
     if (!image) {
+        // Most likely the paste-permission prompt was denied; keep the recorded
+        // changeCount untouched so the next foreground/scan can ask again.
         NSLog(@"[ScrollshotIPA] pasteboard result present but unreadable (paste permission denied?)");
         return;
     }
+    WCConfigSetObject(@"pasteboardChangeCount", @((NSInteger)pasteboard.changeCount));
     NSInteger template = WCConfigInteger(@"frameTemplate", SSFrameTemplateNone);
     if (template < 0 || template >= SSFrameTemplateCount) template = SSFrameTemplateNone;
     NSString *mockup = WCConfigString(@"frameMockup", @"");
