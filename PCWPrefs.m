@@ -962,32 +962,6 @@ static NSBundle *PCWPrefsBundle(void) {
     return seg;
 }
 
-- (UIView *)swatchRowForBackground:(BOOL)isBackground {
-    NSArray<NSString *> *hexes = isBackground
-        ? @[@"#1C1C1E", @"#FFFFFF", @"#0A84FF", @"#30D158", @"#FF9F0A", @"#FF453A", @"#BF5AF2", @"#64D2FF"]
-        : @[@"#FFFFFF", @"#1C1C1E", @"#5EEAD4", @"#6CB8FF", @"#FF6B6B", @"#FFD60A", @"#30D158", @"#FF9F0A"];
-    UIStackView *row = [UIStackView new];
-    row.translatesAutoresizingMaskIntoConstraints = NO;
-    row.axis = UILayoutConstraintAxisHorizontal;
-    row.distribution = UIStackViewDistributionFillEqually;
-    row.spacing = 8.0;
-    for (NSString *hex in hexes) {
-        UIButton *swatch = [UIButton buttonWithType:UIButtonTypeSystem];
-        swatch.translatesAutoresizingMaskIntoConstraints = NO;
-        [swatch.heightAnchor constraintEqualToConstant:24.0].active = YES;
-        swatch.backgroundColor = PCWColorFromHex(hex, UIColor.grayColor);
-        swatch.layer.cornerRadius = 10.0;
-        swatch.layer.cornerCurve = kCACornerCurveContinuous;
-        swatch.layer.borderWidth = 1.0;
-        swatch.layer.borderColor = [UIColor.separatorColor colorWithAlphaComponent:0.6].CGColor;
-        objc_setAssociatedObject(swatch, "pcwHex", hex, OBJC_ASSOCIATION_COPY_NONATOMIC);
-        [swatch addTarget:self action:isBackground ? @selector(bgSwatchTapped:) : @selector(textSwatchTapped:)
-         forControlEvents:UIControlEventTouchUpInside];
-        [row addArrangedSubview:swatch];
-    }
-    return [self insetView:row horizontal:kPCWRowPadX vertical:kPCWSpace8];
-}
-
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"口味调节";
@@ -1042,7 +1016,6 @@ static NSBundle *PCWPrefsBundle(void) {
     bgAccessory.alignment = UIStackViewAlignmentCenter;
     bgAccessory.spacing = 8.0;
     [buttonCard addArrangedSubview:[self rowWithIcon:@"ps_palette" title:@"背景颜色" subtitle:nil accessory:bgAccessory chevron:NO]];
-    [buttonCard addArrangedSubview:[self swatchRowForBackground:YES]];
 
     _textWell = [UIColorWell new];
     _textWell.supportsAlpha = NO;
@@ -1053,7 +1026,6 @@ static NSBundle *PCWPrefsBundle(void) {
     textAccessory.alignment = UIStackViewAlignmentCenter;
     textAccessory.spacing = 8.0;
     [buttonCard addArrangedSubview:[self rowWithIcon:@"ps_palette" title:@"文字颜色" subtitle:nil accessory:textAccessory chevron:NO]];
-    [buttonCard addArrangedSubview:[self swatchRowForBackground:NO]];
 
     _radiusPill = [self valuePillWithText:@"12 pt"];
     _radiusSlider = [UISlider new];
@@ -1177,8 +1149,6 @@ static NSBundle *PCWPrefsBundle(void) {
 }
 - (void)bgWellChanged:(UIColorWell *)well { if (well.selectedColor) [self applyBackgroundHex:PCWHexFromColor(well.selectedColor)]; }
 - (void)textWellChanged:(UIColorWell *)well { if (well.selectedColor) [self applyTextHex:PCWHexFromColor(well.selectedColor)]; }
-- (void)bgSwatchTapped:(UIButton *)sender { [self applyBackgroundHex:objc_getAssociatedObject(sender, "pcwHex")]; }
-- (void)textSwatchTapped:(UIButton *)sender { [self applyTextHex:objc_getAssociatedObject(sender, "pcwHex")]; }
 
 - (void)radiusChanged:(UISlider *)slider {
     float v = roundf(slider.value);
