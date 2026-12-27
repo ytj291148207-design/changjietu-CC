@@ -187,12 +187,24 @@ static int SSFindOffset(const uint8_t *a,const uint8_t *b,int w,int h,double &qu
 @property(nonatomic) BOOL finished;
 @property(nonatomic) NSInteger lastDelta;
 @property(nonatomic) double lastAppendTime;
+@property(nonatomic) BOOL flipped;
 - (BOOL)appendFrameData:(NSData *)frame width:(int)w height:(int)h;
 
 @end
 
 static void SSProviderRelease(void *info,const void *data,size_t size) {
     if(info) CFRelease((CFTypeRef)info);
+}
+
+static NSData *SSFlipRows(NSData *data,NSInteger w,NSInteger rows) {
+    size_t rowBytes=(size_t)w*4;
+    if(!data||w<=0||rows<=0||data.length<(size_t)rows*rowBytes)return data;
+    NSMutableData *out=[NSMutableData dataWithLength:(size_t)rows*rowBytes];
+    const uint8_t *src=(const uint8_t *)data.bytes;
+    uint8_t *dst=(uint8_t *)out.mutableBytes;
+    for(NSInteger y=0;y<rows;y++)
+        memcpy(dst+(size_t)y*rowBytes,src+(size_t)(rows-1-y)*rowBytes,rowBytes);
+    return out;
 }
 
 @implementation SSScrollStitcher
@@ -281,6 +293,7 @@ static NSInteger SSTopInsetRows(NSInteger h) {
         return YES;
     }
     if(w!=self.width||h!=self.height)return NO;
+    if(self.flipped)frame=SSFlipRows(frame,w,h);
     double quality=-2;
     int delta=SSFindOffset((const uint8_t *)self.lastFrameData.bytes,(const uint8_t *)frame.bytes,w,h,quality,(int)self.lastDelta);
     int dead=std::max(2,h/1200);
@@ -297,6 +310,19 @@ static NSInteger SSTopInsetRows(NSInteger h) {
             return YES;
         }
         return NO;
+    }
+    if(!self.flipped&&self.count<=1&&delta<0){
+        // Reverse-first session: flip every frame vertically and reuse the
+        // proven forward stitching path, flipping the result back at the
+        // end. The old prepend-and-rewrite reverse path compounded every
+        // matching error across the whole canvas.
+        self.flipped=YES;
+        NSData *flippedLast=SSFlipRows(self.lastFrameData,w,h);
+        [self resetCanvasWithFrame:flippedLast width:w height:h];
+        self.lastFrameData=flippedLast;
+        frame=SSFlipRows(frame,w,h);
+        delta=-delta;
+        self.distance=0;self.peak=0;self.totalRows=h;
     }
     {
         // Plausibility cap: content cannot move more than ~3 screens/sec.
@@ -397,8 +423,9 @@ static NSInteger SSTopInsetRows(NSInteger h) {
     size_t sourceLength=rows*rowBytes;
     // Called on the serial frame queue; the synchronous thumbnail render completes
     // before the next append can mutate the canvas.
-    CFTypeRef owner=(__bridge_retained CFTypeRef)self.pageData;
-    CGDataProviderRef provider=CGDataProviderCreateWithData((void *)owner,self.pageData.bytes,sourceLength,SSProviderRelease);
+    NSData *previewData=self.flipped?SSFlipRows(self.pageData,self.width,(NSInteger)rows):self.pageData;
+    CFTypeRef owner=(__bridge_retained CFTypeRef)previewData;
+    CGDataProviderRef provider=CGDataProviderCreateWithData((void *)owner,previewData.bytes,sourceLength,SSProviderRelease);
     CGColorSpaceRef cs=CGColorSpaceCreateDeviceRGB();
     CGImageRef source=CGImageCreate((size_t)self.width,rows,8,32,rowBytes,cs,kCGImageAlphaNoneSkipFirst|kCGBitmapByteOrder32Little,provider,NULL,false,kCGRenderingIntentDefault);
     CGDataProviderRelease(provider);
@@ -422,8 +449,9 @@ static NSInteger SSTopInsetRows(NSInteger h) {
     if(!self.started||outRows<=0)return nil;
     [self paintTopStrip];
     self.finished=YES;
-    CFTypeRef owner=(__bridge_retained CFTypeRef)self.pageData;
-    CGDataProviderRef provider=CGDataProviderCreateWithData((void *)owner,self.pageData.bytes,self.pageData.length,SSProviderRelease);
+    NSData *outData=self.flipped?SSFlipRows(self.pageData,self.width,outRows):self.pageData;
+    CFTypeRef owner=(__bridge_retained CFTypeRef)outData;
+    CGDataProviderRef provider=CGDataProviderCreateWithData((void *)owner,outData.bytes,outData.length,SSProviderRelease);
     CGColorSpaceRef cs=CGColorSpaceCreateDeviceRGB();
     CGImageRef cg=CGImageCreate(self.width,(size_t)outRows,8,32,(size_t)self.width*4,cs,kCGImageAlphaNoneSkipFirst|kCGBitmapByteOrder32Little,provider,NULL,false,kCGRenderingIntentDefault);
     CGColorSpaceRelease(cs);CGDataProviderRelease(provider);
