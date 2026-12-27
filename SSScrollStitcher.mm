@@ -32,21 +32,30 @@ static NSData *SSRGBAData(UIImage *image,int *w,int *h) {
 // Vertical translation search adapted from ScrollShotCC. Correlate two halves of the
 // actual overlap inside the scrollable region instead of fixed screen rows; this
 // rejects stationary nav/footer chrome and improves reverse-scroll stability.
-static double SSZNCCRange(const uint8_t *a,const uint8_t *b,int w,int dy,
+static double SSZNCCRange(const uint8_t *a,const uint8_t *b,int w,int h,int dy,
                           int sampleTop,int sampleBottom,int rowStep,int colStep) {
     if(sampleBottom<=sampleTop)return -2.0;
     double sx=0,sy=0,sxx=0,syy=0,sxy=0,n=0;
+    // Match on vertical edges, not raw brightness: chat apps sit on a fixed
+    // gradient background, and raw-value correlation locks onto that
+    // stationary gradient (dy~0), compressing reverse-scroll stitches.
+    // Also skip the monitor preview rectangle (bottom-left, stationary).
     for(int y=sampleTop;y<sampleBottom;y+=rowStep) {
+        if(y<1||y+dy<1)continue;
         const uint8_t *pa=a+(size_t)(y+dy)*w*4;
+        const uint8_t *paUp=a+(size_t)(y+dy-1)*w*4;
         const uint8_t *pb=b+(size_t)y*w*4;
-        for(int x=w*42/100;x<w*9/10;x+=colStep) {
-            double u=pa[(size_t)x*4+1],v=pb[(size_t)x*4+1];
+        const uint8_t *pbUp=b+(size_t)(y-1)*w*4;
+        for(int x=w/16;x<w*9/10;x+=colStep) {
+            if(y>h*54/100&&x<w*44/100)continue;
+            double u=(double)pa[(size_t)x*4+1]-(double)paUp[(size_t)x*4+1];
+            double v=(double)pb[(size_t)x*4+1]-(double)pbUp[(size_t)x*4+1];
             sx+=u;sy+=v;sxx+=u*u;syy+=v*v;sxy+=u*v;n++;
         }
     }
     if(n<16)return -2.0;
     double va=sxx-sx*sx/n,vb=syy-sy*sy/n;
-    if(va<12*n||vb<12*n)return -2.0;
+    if(va<2*n||vb<2*n)return -2.0;
     return (sxy-sx*sy/n)/sqrt(va*vb);
 }
 
@@ -77,7 +86,8 @@ static std::vector<float> SSRowProfile(const uint8_t *frame,int w,int h,int top,
     for(int y=top;y<bottom;y++){
         const uint8_t *row=frame+(size_t)y*w*4;
         uint32_t sum=0;int n=0;
-        for(int x=w*42/100;x<w*9/10;x+=step){sum+=row[(size_t)x*4+1];n++;}
+        int x0=(y>h*54/100)?w*44/100:w/16;
+        for(int x=x0;x<w*9/10;x+=step){sum+=row[(size_t)x*4+1];n++;}
         p[(size_t)(y-top)]=n?((float)sum/n):0.0f;
     }
     return p;
@@ -86,16 +96,17 @@ static std::vector<float> SSRowProfile(const uint8_t *frame,int w,int h,int top,
 static double SSProfileScore(const std::vector<float>&a,const std::vector<float>&b,int dy) {
     int n=(int)b.size();
     if(n<32)return -2.0;
-    int lo=std::max(0,-dy),hi=std::min(n,n-dy);
+    int lo=std::max(1,1-dy),hi=std::min(n,n-dy);
     int count=hi-lo;
     if(count<24)return -2.0;
     double sx=0,sy=0,sxx=0,syy=0,sxy=0;
     for(int i=lo;i<hi;i++){
-        double u=a[(size_t)(i+dy)],v=b[(size_t)i];
+        double u=(double)a[(size_t)(i+dy)]-(double)a[(size_t)(i+dy-1)];
+        double v=(double)b[(size_t)i]-(double)b[(size_t)(i-1)];
         sx+=u;sy+=v;sxx+=u*u;syy+=v*v;sxy+=u*v;
     }
     double va=sxx-sx*sx/count,vb=syy-sy*sy/count;
-    if(va<1.5*count||vb<1.5*count)return -2.0;
+    if(va<0.02*count||vb<0.02*count)return -2.0;
     return (sxy-sx*sy/count)/sqrt(va*vb);
 }
 
@@ -126,8 +137,8 @@ static int SSFindOffset(const uint8_t *a,const uint8_t *b,int w,int h,double &qu
         int hi=std::min(contentBottom,contentBottom-dy);
         if(hi<=lo)return;
         int mid=lo+(hi-lo)/2;
-        double s1=SSZNCCRange(a,b,w,dy,lo,mid,rowStep,colStep);
-        double s2=SSZNCCRange(a,b,w,dy,mid,hi,rowStep,colStep);
+        double s1=SSZNCCRange(a,b,w,h,dy,lo,mid,rowStep,colStep);
+        double s2=SSZNCCRange(a,b,w,h,dy,mid,hi,rowStep,colStep);
         bool v1=s1>-1.0,v2=s2>-1.0;
         double score=-2.0;
         if(v1&&v2) {
@@ -255,14 +266,14 @@ static NSInteger SSTopInsetRows(NSInteger h) {
     double quality=-2;
     int delta=SSFindOffset((const uint8_t *)self.lastFrameData.bytes,(const uint8_t *)frame.bytes,w,h,quality);
     int dead=std::max(2,h/1200);
-    if(quality<0.79||abs(delta)<dead) {
+    if(quality<0.62||abs(delta)<dead) {
         double profileQuality=-2;
         int profileDelta=SSFindProfileOffset((const uint8_t *)self.lastFrameData.bytes,(const uint8_t *)frame.bytes,w,h,self.topInset,h-h*11/100,profileQuality);
-        if(profileQuality>0.88&&abs(profileDelta)>=dead&&std::abs(profileDelta)<h-24) {
+        if(profileQuality>0.80&&abs(profileDelta)>=dead&&std::abs(profileDelta)<h-24) {
             delta=profileDelta;quality=profileQuality;
         }
     }
-    if(quality<0.79||abs(delta)<dead) {
+    if(quality<0.62||abs(delta)<dead) {
         self.badPairs++;
         // Only replace the reference frame while this session has not gained
         // any real content yet. Reverse scrolling continually resets `distance`
