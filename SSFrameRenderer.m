@@ -275,6 +275,44 @@ UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName) {
         CGImageRelease(bottom);
     }
 
+    // Silhouette mask: nothing may remain outside the handset outline.
+    // Mask = screen opening (rounded) UNION frame bands; applied once with
+    // destination-in. This kills corner leaks regardless of radius estimate.
+    {
+        CGColorSpaceRef mcs = CGColorSpaceCreateDeviceRGB();
+        CGContextRef mctx = CGBitmapContextCreate(NULL, (size_t)W, (size_t)outH, 8, (size_t)W * 4, mcs,
+                                                  kCGImageAlphaPremultipliedLast);
+        CGColorSpaceRelease(mcs);
+        if (mctx) {
+            CGContextClearRect(mctx, CGRectMake(0, 0, W, outH));
+            CGContextSetRGBFillColor(mctx, 1, 1, 1, 1);
+            UIBezierPath *holePath = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(x0, footH, screenW, longH)
+                                                                cornerRadius:radius];
+            CGContextAddPath(mctx, holePath.CGPath);
+            CGContextFillPath(mctx);
+            if (railL > 0) {
+                CGImageRef rails = SSCrop(frame, CGRectMake(0, stripY, W, stripH));
+                if (rails) { CGContextDrawImage(mctx, CGRectMake(0, (CGFloat)(H - bottomCut), W, (CGFloat)railL), rails); CGImageRelease(rails); }
+            }
+            if (topCut > 0) {
+                CGImageRef top = SSCrop(frame, CGRectMake(0, 0, W, topCut));
+                if (top) { CGContextDrawImage(mctx, CGRectMake(0, (CGFloat)(outH - topCut), W, (CGFloat)topCut), top); CGImageRelease(top); }
+            }
+            if (bottomH > 0) {
+                CGImageRef bottom = SSCrop(frame, CGRectMake(0, bottomCut, W, bottomH));
+                if (bottom) { CGContextDrawImage(mctx, CGRectMake(0, 0, W, (CGFloat)bottomH), bottom); CGImageRelease(bottom); }
+            }
+            CGImageRef mask = CGBitmapContextCreateImage(mctx);
+            CGContextRelease(mctx);
+            if (mask) {
+                CGContextSaveGState(ctx);
+                CGContextSetBlendMode(ctx, kCGBlendModeDestinationIn);
+                CGContextDrawImage(ctx, CGRectMake(0, 0, W, outH), mask);
+                CGContextRestoreGState(ctx);
+                CGImageRelease(mask);
+            }
+        }
+    }
     CGImageRef out = CGBitmapContextCreateImage(ctx);
     CGContextRelease(ctx);
     if (!out) return screenshot;
@@ -358,8 +396,59 @@ UIImage *SSMockupPreviewImage(UIImage *screenshot, NSString *fileName, CGSize ma
                 CGImageRelease(bottom);
             }
         }
+        // Silhouette mask (same as SSApplyMockupFrame): erase anything
+        // outside the handset outline so corners never leak in preview.
+        UIGraphicsImageRendererFormat *maskFormat = [UIGraphicsImageRendererFormat defaultFormat];
+        maskFormat.scale = 1.0; maskFormat.opaque = NO;
+        UIImage *mask = [[[UIGraphicsImageRenderer alloc] initWithSize:out format:maskFormat]
+            imageWithActions:^(UIGraphicsImageRendererContext *mctx) {
+                CGContextRef mcg = mctx.CGContext;
+                [[UIColor whiteColor] setFill];
+                [clip fill];
+                if (railBottom > topH) {
+                    CGImageRef rails = SSCrop(frame, CGRectMake(0, stripIY, W, stripIH));
+                    if (rails) {
+                        [[UIImage imageWithCGImage:rails scale:1.0 orientation:UIImageOrientationUp]
+                            drawInRect:CGRectMake(0, topH, out.width, railBottom - topH)];
+                        CGImageRelease(rails);
+                    }
+                }
+                if (topCut > 0) {
+                    CGImageRef top = SSCrop(frame, CGRectMake(0, 0, W, topCut));
+                    if (top) {
+                        [[UIImage imageWithCGImage:top scale:1.0 orientation:UIImageOrientationUp]
+                            drawInRect:CGRectMake(0, 0, out.width, topH)];
+                        CGImageRelease(top);
+                    }
+                }
+                if (H - bottomCut > 0) {
+                    CGImageRef bottom = SSCrop(frame, CGRectMake(0, bottomCut, W, H - bottomCut));
+                    if (bottom) {
+                        [[UIImage imageWithCGImage:bottom scale:1.0 orientation:UIImageOrientationUp]
+                            drawInRect:CGRectMake(0, out.height - bottomH, out.width, bottomH)];
+                        CGImageRelease(bottom);
+                    }
+                }
+                (void)mcg;
+            }];
+        CGContextSaveGState(cg);
+        CGContextSetBlendMode(cg, kCGBlendModeDestinationIn);
+        [mask drawInRect:CGRectMake(0, 0, out.width, out.height)];
+        CGContextRestoreGState(cg);
         CGContextSetInterpolationQuality(cg, kCGInterpolationHigh);
     }];
+}
+
+void SSWarmMockupCache(NSString *fileName) {
+    if (fileName.length == 0) return;
+    NSDictionary *item = SSManifest()[fileName];
+    UIImage *frameImage = SSMockupFrame(fileName);
+    if (![item isKindOfClass:[NSDictionary class]] || !frameImage.CGImage) return;
+    NSArray *screenArr = item[@"screen"];
+    if (screenArr.count != 4) return;
+    int x0 = [screenArr[0] intValue], y0 = [screenArr[1] intValue];
+    int x1 = [screenArr[2] intValue], y1 = [screenArr[3] intValue];
+    (void)SSHoleRadius(fileName, frameImage.CGImage, x0, y0, x1, y1 - y0);
 }
 
 #pragma mark - Synthetic (non-device) templates
