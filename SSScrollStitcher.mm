@@ -110,7 +110,7 @@ static double SSProfileScore(const std::vector<float>&a,const std::vector<float>
     return (sxy-sx*sy/count)/sqrt(va*vb);
 }
 
-static int SSFindOffset(const uint8_t *a,const uint8_t *b,int w,int h,double &quality) {
+static int SSFindOffset(const uint8_t *a,const uint8_t *b,int w,int h,double &quality,int hintDelta) {
     quality=-2.0;
     const int contentTop=h*14/100;
     const int contentBottom=h*88/100;
@@ -155,6 +155,7 @@ static int SSFindOffset(const uint8_t *a,const uint8_t *b,int w,int h,double &qu
         if(v2)return s2-0.04;
         return -2.0;
     };
+    if(hintDelta!=0&&std::abs(hintDelta)<=maxD)candidates.push_back(hintDelta);
     int best=0;
     for(int cand:candidates){
         // refine candidate on profile first
@@ -184,6 +185,8 @@ static int SSFindOffset(const uint8_t *a,const uint8_t *b,int w,int h,double &qu
 @property(nonatomic) NSInteger badPairs;
 @property(nonatomic) BOOL started;
 @property(nonatomic) BOOL finished;
+@property(nonatomic) NSInteger lastDelta;
+@property(nonatomic) double lastAppendTime;
 - (BOOL)appendFrameData:(NSData *)frame width:(int)w height:(int)h;
 
 @end
@@ -273,12 +276,13 @@ static NSInteger SSTopInsetRows(NSInteger h) {
         self.distance=0;self.peak=0;self.totalRows=h;self.count=1;
         [self resetCanvasWithFrame:frame width:w height:h];
         self.lastFrameData=frame;
+        self.lastDelta=0;self.lastAppendTime=CFAbsoluteTimeGetCurrent();
         self.started=YES;
         return YES;
     }
     if(w!=self.width||h!=self.height)return NO;
     double quality=-2;
-    int delta=SSFindOffset((const uint8_t *)self.lastFrameData.bytes,(const uint8_t *)frame.bytes,w,h,quality);
+    int delta=SSFindOffset((const uint8_t *)self.lastFrameData.bytes,(const uint8_t *)frame.bytes,w,h,quality,(int)self.lastDelta);
     int dead=std::max(2,h/1200);
     if(quality<0.62||abs(delta)<dead) {
         self.badPairs++;
@@ -293,6 +297,23 @@ static NSInteger SSTopInsetRows(NSInteger h) {
             return YES;
         }
         return NO;
+    }
+    {
+        // Plausibility cap: content cannot move more than ~3 screens/sec.
+        // A wrong large candidate on sparse gradient pages otherwise makes
+        // the canvas explode into a thin strip within seconds. Rejecting
+        // keeps the reference frame, so the true delta accumulates and the
+        // cap grows with elapsed time until the real match fits.
+        double now=CFAbsoluteTimeGetCurrent();
+        double dt=now-self.lastAppendTime;
+        if(dt<0)dt=0; if(dt>1.0)dt=1.0;
+        double maxDelta=h*(0.06+dt*3.0);
+        if(std::abs(delta)>maxDelta&&quality<0.93){
+            self.badPairs++;
+            return NO;
+        }
+        self.lastAppendTime=now;
+        self.lastDelta=delta;
     }
     self.badPairs=0;
     const NSInteger maxHeight=SSMaxCanvasRows(w); // dynamic memory budget, not a fixed short limit
