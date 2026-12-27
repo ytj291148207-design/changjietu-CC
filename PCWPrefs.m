@@ -821,15 +821,15 @@ static NSBundle *PCWPrefsBundle(void) {
     UISegmentedControl *_hapticSeg;
     UISegmentedControl *_targetSeg;      // 0 全部 1 复制 2 保存 3 删除
     UIButton *_previewCopy, *_previewSave, *_previewDelete;
-    UIColorWell *_bgWell, *_textWell;
-    PCWPillLabel *_bgHexPill, *_textHexPill;
-    UISlider *_radiusSlider, *_alphaSlider;
+    UIColorWell *_bgWell, *_textWell, *_iconWell;
+    PCWPillLabel *_bgHexPill, *_textHexPill, *_iconHexPill;
+    UISlider *_radiusSlider, *_alphaSlider, *_iconSizeSlider;
     UISegmentedControl *_layoutSeg;
     UISegmentedControl *_displaySeg;
     UISwitch *_customSwitch, *_buttonCustomSwitch;
     UISlider *_previewSizeSlider, *_buttonSizeSlider;
     PCWPillLabel *_previewSizePill, *_buttonSizePill;
-    PCWPillLabel *_radiusPill, *_alphaPill;
+    PCWPillLabel *_radiusPill, *_alphaPill, *_iconSizePill;
 }
 
 - (NSArray<NSString *> *)targetKinds {
@@ -859,8 +859,8 @@ static NSBundle *PCWPrefsBundle(void) {
     UIButtonConfiguration *config = [UIButtonConfiguration filledButtonConfiguration];
     NSInteger displayMode = PCWConfigInteger(@"btnDisplayMode", 0);
     config.title = displayMode == 1 ? nil : title;
-    config.image = displayMode == 2 ? nil : PCWButtonIcon(kind, displayMode == 1 ? 20.0 : 13.0);
-    UIColor *iconTint = PCWButtonTextColor(kind);
+    config.image = displayMode == 2 ? nil : PCWButtonIcon(kind, (displayMode == 1 ? 20.0 : 13.0) * PCWButtonIconScale());
+    UIColor *iconTint = PCWButtonIconColor(kind);
     config.imageColorTransformer = ^UIColor *(UIColor *incoming) { return iconTint; };
     config.imagePadding = 2.5;
     config.contentInsets = NSDirectionalEdgeInsetsMake(4.0, 2.0, 4.0, 2.0);
@@ -885,6 +885,10 @@ static NSBundle *PCWPrefsBundle(void) {
     NSString *kind = [self representativeKind];
     _bgWell.selectedColor = PCWButtonBackgroundColor(kind);
     _textWell.selectedColor = PCWButtonTextColor(kind);
+    _iconWell.selectedColor = PCWButtonIconColor(kind);
+    _iconHexPill.text = PCWHexFromColor(PCWButtonIconColor(kind));
+    _iconSizeSlider.value = (float)(PCWButtonIconScale() * 100.0);
+    _iconSizePill.text = [NSString stringWithFormat:@"%.0f%%", PCWButtonIconScale() * 100.0];
     _bgHexPill.text = PCWHexFromColor(PCWButtonBackgroundColor(kind));
     _textHexPill.text = PCWHexFromColor(PCWButtonTextColor(kind));
     CGFloat radius = PCWButtonCornerRadius(kind);
@@ -1032,6 +1036,24 @@ static NSBundle *PCWPrefsBundle(void) {
     textAccessory.spacing = 8.0;
     [buttonCard addArrangedSubview:[self rowWithIcon:@"ps_palette" title:@"文字颜色" subtitle:nil accessory:textAccessory chevron:NO]];
 
+    _iconWell = [UIColorWell new];
+    _iconWell.supportsAlpha = NO;
+    [_iconWell addTarget:self action:@selector(iconWellChanged:) forControlEvents:UIControlEventValueChanged];
+    _iconHexPill = [self valuePillWithText:@"#FFFFFF"];
+    UIStackView *iconAccessory = [[UIStackView alloc] initWithArrangedSubviews:@[_iconHexPill, _iconWell]];
+    iconAccessory.axis = UILayoutConstraintAxisHorizontal;
+    iconAccessory.alignment = UIStackViewAlignmentCenter;
+    iconAccessory.spacing = 8.0;
+    [buttonCard addArrangedSubview:[self rowWithIcon:@"ps_palette" title:@"图标颜色" subtitle:nil accessory:iconAccessory chevron:NO]];
+
+    _iconSizePill = [self valuePillWithText:@"100%"];
+    _iconSizeSlider = [UISlider new];
+    _iconSizeSlider.minimumValue = 50.0f;
+    _iconSizeSlider.maximumValue = 200.0f;
+    _iconSizeSlider.continuous = YES;
+    [_iconSizeSlider addTarget:self action:@selector(btnIconSizeChanged:) forControlEvents:UIControlEventValueChanged];
+    [buttonCard addArrangedSubview:[self sliderRow:@"图标大小" slider:_iconSizeSlider pill:_iconSizePill]];
+
     _radiusPill = [self valuePillWithText:@"12 pt"];
     _radiusSlider = [UISlider new];
     _radiusSlider.minimumValue = 0.0f;
@@ -1155,6 +1177,17 @@ static NSBundle *PCWPrefsBundle(void) {
 }
 - (void)bgWellChanged:(UIColorWell *)well { if (well.selectedColor) [self applyBackgroundHex:PCWHexFromColor(well.selectedColor)]; }
 - (void)textWellChanged:(UIColorWell *)well { if (well.selectedColor) [self applyTextHex:PCWHexFromColor(well.selectedColor)]; }
+- (void)iconWellChanged:(UIColorWell *)well {
+    if (!well.selectedColor) return;
+    NSString *hex = PCWHexFromColor(well.selectedColor);
+    for (NSString *kind in [self targetKinds]) PCWConfigSetObject([@"btnIcon_" stringByAppendingString:kind], hex);
+    [self refreshPreview];
+}
+- (void)btnIconSizeChanged:(UISlider *)slider {
+    float v = roundf(slider.value); slider.value = v;
+    PCWConfigSetObject(@"btnIconScale", @(v / 100.0));
+    [self refreshPreview];
+}
 
 - (void)radiusChanged:(UISlider *)slider {
     float v = roundf(slider.value);

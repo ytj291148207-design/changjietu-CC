@@ -330,8 +330,8 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     NSInteger displayMode=PCWConfigInteger(@"btnDisplayMode",0);
     BOOL busyTitle=busy||saving||retry;
     saveConfig.title=(displayMode==1&&!busyTitle)?nil:(busy?@"整理中…":(saving?@"保存中…":(retry?@"重试":@"保存")));
-    saveConfig.image=(busyTitle||displayMode==2)?nil:PCWButtonIcon(@"save",displayMode==1?20.0:13.0);
-    UIColor *saveTint=PCWButtonTextColor(@"save");
+    saveConfig.image=(busyTitle||displayMode==2)?nil:PCWButtonIcon(@"save",(displayMode==1?20.0:13.0)*PCWButtonIconScale());
+    UIColor *saveTint=PCWButtonIconColor(@"save");
     saveConfig.imageColorTransformer=^UIColor *(UIColor *incoming){ return saveTint; };
     self.saveButton.configuration=saveConfig;
     self.saveButton.enabled=canSave&&!busy&&!saving;
@@ -389,8 +389,8 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     NSInteger displayMode=PCWConfigInteger(@"btnDisplayMode",0); // 0 文字+logo 1 纯logo 2 单文字
     BOOL busyTitle=[title containsString:@"…"]||[title isEqualToString:@"重试"];
     config.title=(displayMode==1&&!busyTitle)?nil:title;
-    config.image=(symbol&&displayMode!=2)?PCWButtonIcon(kind,(displayMode==1?20.0:13.0)*scale):nil;
-    UIColor *tint=PCWButtonTextColor(kind);
+    config.image=(symbol&&displayMode!=2)?PCWButtonIcon(kind,(displayMode==1?20.0:13.0)*scale*PCWButtonIconScale()):nil;
+    UIColor *tint=PCWButtonIconColor(kind);
     config.imageColorTransformer=^UIColor *(UIColor *incoming){ return tint; };
     config.titleTextAttributesTransformer=^NSDictionary<NSAttributedStringKey,id> *(NSDictionary<NSAttributedStringKey,id> *incoming) {
         NSMutableDictionary<NSAttributedStringKey,id> *out=[incoming mutableCopy];
