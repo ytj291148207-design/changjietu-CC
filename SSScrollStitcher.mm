@@ -39,7 +39,7 @@ static double SSZNCCRange(const uint8_t *a,const uint8_t *b,int w,int dy,
     for(int y=sampleTop;y<sampleBottom;y+=rowStep) {
         const uint8_t *pa=a+(size_t)(y+dy)*w*4;
         const uint8_t *pb=b+(size_t)y*w*4;
-        for(int x=w/16;x<w*9/10;x+=colStep) {
+        for(int x=w*42/100;x<w*9/10;x+=colStep) {
             double u=pa[(size_t)x*4+1],v=pb[(size_t)x*4+1];
             sx+=u;sy+=v;sxx+=u*u;syy+=v*v;sxy+=u*v;n++;
         }
@@ -77,7 +77,7 @@ static std::vector<float> SSRowProfile(const uint8_t *frame,int w,int h,int top,
     for(int y=top;y<bottom;y++){
         const uint8_t *row=frame+(size_t)y*w*4;
         uint32_t sum=0;int n=0;
-        for(int x=w/16;x<w*9/10;x+=step){sum+=row[(size_t)x*4+1];n++;}
+        for(int x=w*42/100;x<w*9/10;x+=step){sum+=row[(size_t)x*4+1];n++;}
         p[(size_t)(y-top)]=n?((float)sum/n):0.0f;
     }
     return p;
@@ -119,8 +119,8 @@ static int SSFindProfileOffset(const uint8_t *a,const uint8_t *b,int w,int h,int
 
 static int SSFindOffset(const uint8_t *a,const uint8_t *b,int w,int h,double &quality) {
     int best=0; quality=-2.0;
-    const int contentTop=h*25/100;
-    const int contentBottom=h*89/100;
+    const int contentTop=h*14/100;
+    const int contentBottom=h*88/100;
     auto test=[&](int dy,int rowStep,int colStep) {
         int lo=std::max(contentTop,contentTop-dy);
         int hi=std::min(contentBottom,contentBottom-dy);
@@ -184,7 +184,7 @@ static NSInteger SSTopInsetRows(NSInteger h) {
     // Reserve the whole fixed top chrome (status bar + navigation bar/search
     // field), not just the status bar. Otherwise fast scrolls copy the fixed
     // navigation bar into the middle of the stitched image.
-    NSInteger chrome=(NSInteger)llround(h*0.25);
+    NSInteger chrome=(NSInteger)llround(h*0.14);
     if(chrome>rows) rows=chrome;
     if(rows>h/3) rows=h/3;
     return rows;
