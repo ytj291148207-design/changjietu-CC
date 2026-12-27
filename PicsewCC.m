@@ -386,8 +386,10 @@ static void PCWSetSnapshotExcluded(UIView *view) {
 }
 - (void)restyleButton:(UIButton *)button title:(NSString *)title symbol:(NSString *)symbol kind:(NSString *)kind scale:(CGFloat)scale {
     UIButtonConfiguration *config=button.configuration;
-    config.title=title;
-    config.image=symbol?[UIImage systemImageNamed:symbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:9.0*scale weight:UIImageSymbolWeightSemibold]]:nil;
+    NSInteger displayMode=PCWConfigInteger(@"btnDisplayMode",0); // 0 文字+logo 1 纯logo 2 单文字
+    BOOL busyTitle=[title containsString:@"…"]||[title isEqualToString:@"重试"];
+    config.title=(displayMode==1&&!busyTitle)?nil:title;
+    config.image=(symbol&&displayMode!=2)?[UIImage systemImageNamed:symbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:(displayMode==1?15.0:9.0)*scale weight:UIImageSymbolWeightSemibold]]:nil;
     config.titleTextAttributesTransformer=^NSDictionary<NSAttributedStringKey,id> *(NSDictionary<NSAttributedStringKey,id> *incoming) {
         NSMutableDictionary<NSAttributedStringKey,id> *out=[incoming mutableCopy];
         out[NSFontAttributeName]=[UIFont systemFontOfSize:10.5*scale weight:UIFontWeightSemibold];

@@ -825,6 +825,7 @@ static NSBundle *PCWPrefsBundle(void) {
     PCWPillLabel *_bgHexPill, *_textHexPill;
     UISlider *_radiusSlider, *_alphaSlider;
     UISegmentedControl *_layoutSeg;
+    UISegmentedControl *_displaySeg;
     UISwitch *_customSwitch, *_buttonCustomSwitch;
     UISlider *_previewSizeSlider, *_buttonSizeSlider;
     PCWPillLabel *_previewSizePill, *_buttonSizePill;
@@ -856,8 +857,9 @@ static NSBundle *PCWPrefsBundle(void) {
 
 - (void)stylePreviewButton:(UIButton *)button title:(NSString *)title symbol:(NSString *)symbol kind:(NSString *)kind {
     UIButtonConfiguration *config = [UIButtonConfiguration filledButtonConfiguration];
-    config.title = title;
-    config.image = [UIImage systemImageNamed:symbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:9.0 weight:UIImageSymbolWeightSemibold]];
+    NSInteger displayMode = PCWConfigInteger(@"btnDisplayMode", 0);
+    config.title = displayMode == 1 ? nil : title;
+    config.image = displayMode == 2 ? nil : [UIImage systemImageNamed:symbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:displayMode == 1 ? 15.0 : 9.0 weight:UIImageSymbolWeightSemibold]];
     config.imagePadding = 2.5;
     config.contentInsets = NSDirectionalEdgeInsetsMake(4.0, 2.0, 4.0, 2.0);
     config.cornerStyle = UIButtonConfigurationCornerStyleFixed;
@@ -996,6 +998,9 @@ static NSBundle *PCWPrefsBundle(void) {
     [positionCard addArrangedSubview:[self sliderRow:@"按键大小" slider:_buttonSizeSlider pill:_buttonSizePill]];
     _layoutSeg = [self segmentedWithItems:@[@"按键横排", @"按键竖排"] action:@selector(layoutChanged:)];
     [positionCard addArrangedSubview:[self insetView:_layoutSeg horizontal:kPCWRowPadX vertical:kPCWSpace8]];
+    _displaySeg = [self segmentedWithItems:@[@"文字+logo", @"纯logo", @"单文字"] action:@selector(displayChanged:)];
+    _displaySeg.selectedSegmentIndex = PCWConfigInteger(@"btnDisplayMode", 0);
+    [positionCard addArrangedSubview:[self insetView:_displaySeg horizontal:kPCWRowPadX vertical:kPCWSpace8]];
 
     // 按键外观
     UIStackView *buttonCard = [self addCard];
@@ -1125,6 +1130,7 @@ static NSBundle *PCWPrefsBundle(void) {
 - (void)targetChanged:(UISegmentedControl *)seg { [self refreshPreview]; }
 - (void)customPositionChanged:(UISwitch *)sender { PCWConfigSetObject(@"monitorCustom", @(sender.isOn ? 1 : 0)); }
 - (void)layoutChanged:(UISegmentedControl *)seg { PCWConfigSetObject(@"buttonLayout", @(seg.selectedSegmentIndex)); }
+- (void)displayChanged:(UISegmentedControl *)seg { PCWConfigSetObject(@"btnDisplayMode", @(seg.selectedSegmentIndex)); [self refreshPreview]; }
 - (void)previewSizeChanged:(UISlider *)slider {
     float v = roundf(slider.value); slider.value = v;
     PCWConfigSetObject(@"previewScale", @(v / 100.0));
