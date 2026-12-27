@@ -867,26 +867,16 @@ static void PCWTick(void) {
                 }
             }
             if (appended) {
-                // Preview composition runs OFF the capture queue (coalesced):
-                // mockup compose is heavy and blocking appends broke scroll
-                // capture. Capture keeps 60fps; preview updates as fast as
-                // composition allows.
-                UIImage *raw = [gPCWAccumulator previewImageWithMaxSize:CGSizeMake(474, 960)];
-                static BOOL previewBusy = NO;
-                if (raw && !previewBusy) {
-                    previewBusy = YES;
-                    NSString *mockup = gPCWFrameMockup;
-                    NSInteger tmpl = gPCWFrameTemplate;
-                    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-                        UIImage *preview = raw;
-                        if (mockup.length) preview = SSMockupPreviewImage(preview, mockup, CGSizeMake(474, 960)) ?: preview;
-                        else if (tmpl != SSFrameTemplateNone) preview = SSApplyFrameTemplate(preview, tmpl) ?: preview;
-                        preview = PCWDownsamplePreview(preview, CGSizeMake(474, 960));
-                        dispatch_async(dispatch_get_main_queue(), ^{
-                            previewBusy = NO;
-                            if (generation == gPCWStartGeneration && gPCWState == PCWCaptureStateRecording)
-                                PCWMonitorUpdate(preview, NO, YES, NO, NO);
-                        });
+                UIImage *preview = [gPCWAccumulator previewImageWithMaxSize:CGSizeMake(474, 960)];
+                if (preview) {
+                    if (gPCWFrameMockup.length) preview = SSMockupPreviewImage(preview, gPCWFrameMockup, CGSizeMake(474, 960)) ?: preview;
+                    else if (gPCWFrameTemplate != SSFrameTemplateNone) preview = SSApplyFrameTemplate(preview, gPCWFrameTemplate) ?: preview;
+                    preview = PCWDownsamplePreview(preview, CGSizeMake(474, 960));
+                }
+                if (preview) {
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        if (generation == gPCWStartGeneration && gPCWState == PCWCaptureStateRecording)
+                            PCWMonitorUpdate(preview, NO, YES, NO, NO);
                     });
                 }
             }
@@ -906,10 +896,6 @@ static void PCWStartCapture(void) {
     gPCWFrameTemplate = PCWConfigInteger(@"frameTemplate", SSFrameTemplateNone);
     if (gPCWFrameTemplate < 0 || gPCWFrameTemplate >= SSFrameTemplateCount) gPCWFrameTemplate = SSFrameTemplateNone;
     gPCWFrameMockup=PCWConfigString(@"frameMockup", @"");
-    if (gPCWFrameMockup.length) {
-        NSString *warm = gPCWFrameMockup;
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ SSWarmMockupCache(warm); });
-    }
     gPCWCopyToPasteboard = PCWConfigInteger(@"copyToPasteboard", 1) != 0;
     gPCWHasCapturedFrame=NO;
     if (!gPCWFrameQueue) gPCWFrameQueue = dispatch_queue_create("com.minis.scrollshot.capture", DISPATCH_QUEUE_SERIAL);

@@ -23,7 +23,5 @@ UIImage *_Nullable SSMockupThumbnail(NSString *fileName);
 /// screenshot fits inside the screen cut-out without distortion.
 UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName);
 UIImage *_Nullable SSMockupPreviewImage(UIImage *screenshot, NSString *fileName, CGSize maxSize);
-/// Preload frame PNG/manifest/radius so first preview composites instantly.
-void SSWarmMockupCache(NSString *fileName);
 
 NS_ASSUME_NONNULL_END

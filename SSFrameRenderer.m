@@ -141,116 +141,13 @@ static CGImageRef SSCrop(CGImageRef image, CGRect rect) {
     return CGImageCreateWithImageInRect(image, rect);
 }
 
-// Alpha run length of a 1-px strip (row or column) from its start.
-static NSInteger SSAlphaRun(CGImageRef image, CGRect strip, BOOL horizontal) {
-    size_t n = (size_t)(horizontal ? strip.size.width : strip.size.height);
-    if (n < 1) return 0;
-    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-    uint8_t *buf = calloc(n * 4, 1);
-    if (!buf) { CGColorSpaceRelease(cs); return 0; }
-    CGContextRef ctx = CGBitmapContextCreate(buf, horizontal ? n : 1, horizontal ? 1 : n,
-                                             8, (horizontal ? n : 1) * 4, cs,
-                                             kCGImageAlphaPremultipliedLast);
-    CGColorSpaceRelease(cs);
-    if (!ctx) { free(buf); return 0; }
-    CGImageRef crop = SSCrop(image, strip);
-    if (crop) {
-        CGContextDrawImage(ctx, CGRectMake(0, 0, horizontal ? (CGFloat)n : 1, horizontal ? 1 : (CGFloat)n), crop);
-        CGImageRelease(crop);
-    }
-    CGContextRelease(ctx);
-    NSInteger run = 0;
-    for (size_t i = 0; i < n; i++) {
-        if (buf[i * 4 + 3] >= 128) run = (NSInteger)i + 1;
-        else break;
-    }
-    free(buf);
-    return run;
-}
-
-// Real transparent opening of the frame, measured from alpha: scan the
-// middle row/column for the opaque bezel runs. Manifest screen rects can
-// include part of the bezel, which made screenshots leak past the black
-// border at the corners (or, with an over-large clip radius, left a white
-// ring). Falls back to the manifest rect when measurement looks wrong.
-static CGRect SSOpeningRect(NSString *fileName, CGImageRef image, int W, int H,
-                            int x0, int y0, int x1, int y1) {
-    static NSMutableDictionary<NSString *, NSValue *> *cache = nil;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ cache = [NSMutableDictionary dictionary]; });
-    if (fileName.length) {
-        @synchronized (cache) {
-            NSValue *cached = cache[fileName];
-            if (cached) return cached.CGRectValue;
-        }
-    }
-    CGRect fallback = CGRectMake(x0, y0, x1 - x0, y1 - y0);
-    int midY = (y0 + y1) / 2, midX = (x0 + x1) / 2;
-    NSInteger left = SSAlphaRun(image, CGRectMake(0, midY, W / 2, 1), YES);
-    // Right run: scan a flipped strip by cropping and reading from the end
-    // via a row starting at midX: transparent opening then opaque bezel.
-    NSInteger rightBezel = 0;
-    {
-        size_t n = (size_t)(W - midX);
-        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-        uint8_t *buf = calloc(n * 4, 1);
-        CGContextRef ctx = buf ? CGBitmapContextCreate(buf, n, 1, 8, n * 4, cs,
-                                                       kCGImageAlphaPremultipliedLast) : NULL;
-        CGColorSpaceRelease(cs);
-        if (ctx) {
-            CGImageRef crop = SSCrop(image, CGRectMake(midX, midY, (CGFloat)n, 1));
-            if (crop) { CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)n, 1), crop); CGImageRelease(crop); }
-            CGContextRelease(ctx);
-            for (NSInteger i = (NSInteger)n - 1; i >= 0; i--) {
-                if (buf[i * 4 + 3] >= 128) rightBezel = (NSInteger)n - i;
-                else break;
-            }
-        }
-        free(buf);
-    }
-    int scanX = x0 + (x1 - x0) / 4;
-    NSInteger top = SSAlphaRun(image, CGRectMake(scanX, 0, 1, H / 2), NO);
-    NSInteger bottomBezel = 0;
-    {
-        size_t n = (size_t)(H - (y0 + y1) / 2);
-        int startY = (y0 + y1) / 2;
-        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-        uint8_t *buf = calloc(n * 4, 1);
-        CGContextRef ctx = buf ? CGBitmapContextCreate(buf, 1, n, 8, 4, cs,
-                                                       kCGImageAlphaPremultipliedLast) : NULL;
-        CGColorSpaceRelease(cs);
-        if (ctx) {
-            CGImageRef crop = SSCrop(image, CGRectMake(scanX, startY, 1, (CGFloat)n));
-            if (crop) { CGContextDrawImage(ctx, CGRectMake(0, 0, 1, (CGFloat)n), crop); CGImageRelease(crop); }
-            CGContextRelease(ctx);
-            // Bitmap row 0 is the top of the drawn strip.
-            for (NSInteger i = (NSInteger)n - 1; i >= 0; i--) {
-                if (buf[i * 4 + 3] >= 128) bottomBezel = (NSInteger)n - i;
-                else break;
-            }
-        }
-        free(buf);
-    }
-    CGRect opening = CGRectMake(left, top, W - left - rightBezel, H - top - bottomBezel);
-    // Sanity: opening must be close to the manifest rect.
-    if (opening.size.width < (x1 - x0) * 0.8 || opening.size.width > (x1 - x0) * 1.05 ||
-        opening.size.height < (y1 - y0) * 0.8 || opening.size.height > (y1 - y0) * 1.05) {
-        opening = fallback;
-    }
-    if (fileName.length) {
-        @synchronized (cache) { cache[fileName] = [NSValue valueWithCGRect:opening]; }
-    }
-    return opening;
-}
-
 static CGFloat SSHoleRadius(NSString *fileName, CGImageRef image, int x0, int y0, int x1, int holeH) {
-    // Inner corner radius of the transparent display opening. Scan the row
-    // at the top edge of the screen opening (y = y0) from its left edge:
-    // the bezel is opaque there until the corner arc's tangent point at
-    // x0 + radius, then the screen opening is transparent. (Scanning the
-    // column at x0 instead finds ~nothing: that column is inside the
-    // opening for every y > y0, so the radius came out ~0 and screenshot
-    // square corners leaked outside the frame silhouette.)
+    // Find the real inner radius of the transparent display opening. The PNG
+    // is transparent both outside the handset silhouette and inside its screen,
+    // so the previous "first transparent pixel from x0" test hit the outside
+    // silhouette and produced a tiny radius (e.g. 51 px instead of ~215 px),
+    // letting screenshot corners leak across the bezel. Track where the opaque
+    // bezel disappears at the left edge of the screen rect instead.
     static NSMutableDictionary<NSString *, NSNumber *> *cache = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ cache = [NSMutableDictionary dictionary]; });
@@ -260,56 +157,37 @@ static CGFloat SSHoleRadius(NSString *fileName, CGImageRef image, int x0, int y0
             if (cached) return cached.doubleValue;
         }
     }
-    size_t bw = (size_t)MIN((x1 - x0) / 2, 420);
-    if (bw < 1) return 0.0;
+    size_t bh = (size_t)MIN(holeH / 2, 360);
+    if (bh < 1) return 0.0;
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-    uint8_t *buf = calloc(bw * 4, 1);
+    uint8_t *buf = calloc(bh * 4, 1);
     if (!buf) { CGColorSpaceRelease(cs); return 0.0; }
-    CGContextRef ctx = CGBitmapContextCreate(buf, bw, 1, 8, bw * 4, cs,
+    CGContextRef ctx = CGBitmapContextCreate(buf, 1, bh, 8, 4, cs,
                                              kCGImageAlphaPremultipliedLast);
     CGColorSpaceRelease(cs);
     if (!ctx) { free(buf); return 0.0; }
-    CGImageRef row = SSCrop(image, CGRectMake(x0, y0, (CGFloat)bw, 1));
-    if (row) {
-        CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)bw, 1), row);
-        CGImageRelease(row);
+    // Draw a 1-px column at the left edge of the screen opening. Quartz's
+    // bitmap buffer is already stored top-row first (same convention used by
+    // SSRGBAData), so do not flip the context here.
+    CGImageRef column = SSCrop(image, CGRectMake(x0, y0, 1, bh));
+    if (column) {
+        CGContextDrawImage(ctx, CGRectMake(0, 0, 1, (CGFloat)bh), column);
+        CGImageRelease(column);
     }
     CGContextRelease(ctx);
     NSInteger lastOpaque = -1;
-    for (size_t x = 0; x < bw; x++) {
-        if (buf[x * 4 + 3] >= 128) lastOpaque = (NSInteger)x;
-        else if (lastOpaque >= 0) break;
+    for (size_t y = 0; y < bh; y++) {
+        if (buf[y * 4 + 3] >= 128) lastOpaque = (NSInteger)y;
     }
     free(buf);
     CGFloat radius = lastOpaque >= 0 ? (CGFloat)(lastOpaque + 1) : 0.0;
-    radius = MIN(radius, (CGFloat)bw);
+    radius = MIN(radius, (CGFloat)bh);
     if (fileName.length) {
         @synchronized (cache) { cache[fileName] = @(radius); }
     }
     return radius;
 }
-static CGFloat SSOuterRadius(CGImageRef image, int W) {
-    // First opaque pixel in a near-top row = outer corner radius approx.
-    size_t n = (size_t)(W / 2);
-    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-    uint8_t *buf = calloc(n * 4, 1);
-    if (!buf) { CGColorSpaceRelease(cs); return 0; }
-    CGContextRef ctx = CGBitmapContextCreate(buf, n, 1, 8, n * 4, cs,
-                                             kCGImageAlphaPremultipliedLast);
-    CGColorSpaceRelease(cs);
-    if (!ctx) { free(buf); return 0; }
-    CGImageRef crop = SSCrop(image, CGRectMake(0, 2, (CGFloat)n, 1));
-    if (crop) { CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)n, 1), crop); CGImageRelease(crop); }
-    CGContextRelease(ctx);
-    CGFloat radius = 0;
-    for (size_t i = 0; i < n; i++) {
-        if (buf[i * 4 + 3] >= 128) { radius = (CGFloat)i; break; }
-    }
-    free(buf);
-    return radius;
-}
-
-static UIImage *SSApplyMockupFrameScaled(UIImage *screenshot, NSString *fileName, CGFloat outScale) {
+UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName) {
     if (!screenshot || fileName.length == 0) return screenshot;
     NSDictionary *item = SSManifest()[fileName];
     if (![item isKindOfClass:[NSDictionary class]]) return screenshot;
@@ -336,15 +214,11 @@ static UIImage *SSApplyMockupFrameScaled(UIImage *screenshot, NSString *fileName
     NSInteger outH = y0 + longH + (H - y1);
     if (outH <= 0) return screenshot;
 
-    if (outScale <= 0 || outScale > 1) outScale = 1;
-    size_t outWpx = (size_t)MAX(1.0, floor(W * outScale));
-    size_t outHpx = (size_t)MAX(1.0, floor(outH * outScale));
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-    CGContextRef ctx = CGBitmapContextCreate(NULL, outWpx, outHpx, 8, outWpx * 4, cs,
+    CGContextRef ctx = CGBitmapContextCreate(NULL, (size_t)W, (size_t)outH, 8, (size_t)W * 4, cs,
                                              kCGImageAlphaPremultipliedLast);
     CGColorSpaceRelease(cs);
     if (!ctx) return screenshot;
-    CGContextScaleCTM(ctx, outScale, outScale);
 
     // CoreGraphics bitmap context: origin bottom-left, y grows upward.
     // Layout is computed in top-left output coordinates and converted:
@@ -362,71 +236,23 @@ static UIImage *SSApplyMockupFrameScaled(UIImage *screenshot, NSString *fileName
     CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
 
     CGFloat footH = (CGFloat)(H - y1);
-    // 1. Screenshot inside the measured opening, clipped to its rounded shape.
-    CGRect opening = SSOpeningRect(fileName, frame, W, H, x0, y0, x1, y1);
-    CGFloat holeBottom = footH + (y1 - CGRectGetMaxY(opening));
-    CGFloat holeH = longH - (opening.origin.y - y0) - (y1 - CGRectGetMaxY(opening));
-    if (holeH < 1) holeH = longH;
-    CGRect holeRect = CGRectMake(opening.origin.x, holeBottom, opening.size.width, holeH);
+    // 1. Screenshot inside the cut-out, clipped to the rounded screen shape.
+    CGFloat radius = SSHoleRadius(fileName, frame, x0, y0, x1, screenH);
     CGContextSaveGState(ctx);
-    UIBezierPath *path = [UIBezierPath bezierPathWithRect:holeRect];
+    UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(x0, footH, screenW, longH)
+                                                       cornerRadius:radius];
     CGContextAddPath(ctx, path.CGPath);
     CGContextClip(ctx);
-    CGContextDrawImage(ctx, holeRect, shot);
+    CGContextDrawImage(ctx, CGRectMake(x0, footH, screenW, longH), shot);
     CGContextRestoreGState(ctx);
 
+    // 2. Side rails: stretch a clean straight strip from the frame's middle.
     NSInteger stripY = item[@"stripY"] ? [item[@"stripY"] integerValue] : (topCut + bottomCut) / 2;
     if (stripY < topCut || stripY + 12 > bottomCut) stripY = MAX(topCut, (topCut + bottomCut) / 2 - 6);
     NSInteger stripH = MIN(12, bottomCut - stripY);
     if (stripH < 2) stripH = 2;
-    NSInteger railTopY = (NSInteger)(outH - (H - bottomCut));
+    NSInteger railTopY = (NSInteger)(outH - (H - bottomCut)); // top-left coord of bottom band
     NSInteger railL = railTopY - topCut;
-    NSInteger bottomH = H - bottomCut;
-
-    // 2. Clip the screenshot to the shell's exact transparent opening:
-    // mask = hole rect MINUS frame alpha (destination-out), applied with
-    // destination-in. No radius guessing: corners follow the shell art.
-    {
-        CGColorSpaceRef mcs = CGColorSpaceCreateDeviceRGB();
-        CGContextRef mctx = CGBitmapContextCreate(NULL, outWpx, outHpx, 8, outWpx * 4, mcs,
-                                                  kCGImageAlphaPremultipliedLast);
-        CGColorSpaceRelease(mcs);
-        if (mctx) {
-            CGContextScaleCTM(mctx, outScale, outScale);
-            CGContextClearRect(mctx, CGRectMake(0, 0, W, outH));
-            CGContextSetRGBFillColor(mctx, 1, 1, 1, 1);
-            // Silhouette first (outer rounded rect), then subtract shell:
-            // mask = opening only, corners outside shell are erased too.
-            UIBezierPath *silhouette = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, W, outH)
-                                                                  cornerRadius:SSOuterRadius(frame, W)];
-            CGContextAddPath(mctx, silhouette.CGPath);
-            CGContextFillPath(mctx);
-            CGContextSetBlendMode(mctx, kCGBlendModeDestinationOut);
-            if (railL > 0) {
-                CGImageRef rails = SSCrop(frame, CGRectMake(0, stripY, W, stripH));
-                if (rails) { CGContextDrawImage(mctx, CGRectMake(0, (CGFloat)(H - bottomCut), W, (CGFloat)railL), rails); CGImageRelease(rails); }
-            }
-            if (topCut > 0) {
-                CGImageRef top = SSCrop(frame, CGRectMake(0, 0, W, topCut));
-                if (top) { CGContextDrawImage(mctx, CGRectMake(0, (CGFloat)(outH - topCut), W, (CGFloat)topCut), top); CGImageRelease(top); }
-            }
-            if (bottomH > 0) {
-                CGImageRef bottom = SSCrop(frame, CGRectMake(0, bottomCut, W, bottomH));
-                if (bottom) { CGContextDrawImage(mctx, CGRectMake(0, 0, W, (CGFloat)bottomH), bottom); CGImageRelease(bottom); }
-            }
-            CGImageRef mask = CGBitmapContextCreateImage(mctx);
-            CGContextRelease(mctx);
-            if (mask) {
-                CGContextSaveGState(ctx);
-                CGContextSetBlendMode(ctx, kCGBlendModeDestinationIn);
-                CGContextDrawImage(ctx, CGRectMake(0, 0, W, outH), mask);
-                CGContextRestoreGState(ctx);
-                CGImageRelease(mask);
-            }
-        }
-    }
-
-    // 3. Shell over the clipped screenshot: rails, top and bottom bands.
     if (railL > 0) {
         CGImageRef rails = SSCrop(frame, CGRectMake(0, stripY, W, stripH));
         CGContextSetInterpolationQuality(ctx, kCGInterpolationNone);
@@ -434,11 +260,16 @@ static UIImage *SSApplyMockupFrameScaled(UIImage *screenshot, NSString *fileName
         CGImageRelease(rails);
         CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
     }
+
+    // 3. Static top band over the screenshot: rounded corners + notch / Dynamic Island.
     if (topCut > 0) {
         CGImageRef top = SSCrop(frame, CGRectMake(0, 0, W, topCut));
         CGContextDrawImage(ctx, CGRectMake(0, (CGFloat)(outH - topCut), W, (CGFloat)topCut), top);
         CGImageRelease(top);
     }
+
+    // 4. Static bottom band (rounded corners + home indicator).
+    NSInteger bottomH = H - bottomCut;
     if (bottomH > 0) {
         CGImageRef bottom = SSCrop(frame, CGRectMake(0, bottomCut, W, bottomH));
         CGContextDrawImage(ctx, CGRectMake(0, 0, W, (CGFloat)bottomH), bottom);
@@ -453,32 +284,83 @@ static UIImage *SSApplyMockupFrameScaled(UIImage *screenshot, NSString *fileName
     return result;
 }
 
-UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName) {
-    return SSApplyMockupFrameScaled(screenshot, fileName, 1.0);
-}
-
 UIImage *SSMockupPreviewImage(UIImage *screenshot, NSString *fileName, CGSize maxSize) {
-    // Compose directly at preview resolution (not full frame size then
-    // downsample) so preview can keep up with 60fps capture.
-    NSDictionary *item = SSManifest()[fileName];
-    NSArray *sizeArr = item[@"size"];
-    if (![item isKindOfClass:[NSDictionary class]] || sizeArr.count != 2) return screenshot;
-    CGFloat W = [sizeArr[0] doubleValue];
-    if (W < 1) return screenshot;
-    CGFloat scale = MIN(1.0, maxSize.width / W);
-    return SSApplyMockupFrameScaled(screenshot, fileName, scale);
-}
-
-void SSWarmMockupCache(NSString *fileName) {
-    if (fileName.length == 0) return;
+    if (!screenshot.CGImage || fileName.length == 0) return screenshot;
     NSDictionary *item = SSManifest()[fileName];
     UIImage *frameImage = SSMockupFrame(fileName);
-    if (![item isKindOfClass:[NSDictionary class]] || !frameImage.CGImage) return;
-    NSArray *screenArr = item[@"screen"];
-    if (screenArr.count != 4) return;
-    int x0 = [screenArr[0] intValue], y0 = [screenArr[1] intValue];
-    int x1 = [screenArr[2] intValue], y1 = [screenArr[3] intValue];
-    (void)SSHoleRadius(fileName, frameImage.CGImage, x0, y0, x1, y1 - y0);
+    CGImageRef frame = frameImage.CGImage;
+    NSArray *sizeArr = item[@"size"], *screenArr = item[@"screen"];
+    if (!frame || sizeArr.count != 2 || screenArr.count != 4) return screenshot;
+    NSInteger W = [sizeArr[0] integerValue], H = [sizeArr[1] integerValue];
+    NSInteger x0 = [screenArr[0] integerValue], y0 = [screenArr[1] integerValue];
+    NSInteger x1 = [screenArr[2] integerValue], y1 = [screenArr[3] integerValue];
+    NSInteger screenW = x1 - x0;
+    NSInteger screenH = y1 - y0;
+    if (W <= 0 || H <= 0 || screenW <= 0 || screenH <= 0) return screenshot;
+    CGFloat shotScale = (CGFloat)screenW / CGImageGetWidth(screenshot.CGImage);
+    NSInteger longH = (NSInteger)lrint(screenshot.size.height * shotScale);
+    NSInteger topCut = item[@"topCut"] ? [item[@"topCut"] integerValue] : y0;
+    NSInteger bottomCut = item[@"bottomCut"] ? [item[@"bottomCut"] integerValue] : y1;
+    if (topCut < y0 || topCut > y1) topCut = y0;
+    if (bottomCut < topCut || bottomCut > y1) bottomCut = y1;
+    NSInteger outRows = y0 + longH + (H - y1);
+    if (outRows <= 0) return screenshot;
+    CGFloat scale = MIN(1.0, MIN(maxSize.width / W, maxSize.height / outRows));
+    if (scale <= 0) return screenshot;
+    CGSize out = CGSizeMake(MAX(1.0, ceil(W * scale)), MAX(1.0, ceil(outRows * scale)));
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.scale = 1.0; format.opaque = NO;
+    return [[[UIGraphicsImageRenderer alloc] initWithSize:out format:format] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        CGContextRef cg = ctx.CGContext;
+        // Mirror SSApplyMockupFrame's piecewise geometry and draw order. Crop
+        // top/bottom bands, stretch the rail strip, and clip the image to the
+        // screen cut-out; do not stretch the frame PNG as a whole.
+        CGFloat topH = topCut * scale;
+        CGFloat bottomH = (H - bottomCut) * scale;
+        CGFloat stripY = item[@"stripY"] ? [item[@"stripY"] doubleValue] : (topCut + bottomCut) / 2.0;
+        NSInteger stripIY = (NSInteger)stripY;
+        if (stripIY < topCut || stripIY + 12 > bottomCut) stripIY = MAX(topCut, (topCut + bottomCut) / 2 - 6);
+        NSInteger stripIH = MIN(12, bottomCut - stripIY);
+        if (stripIH < 2) stripIH = 2;
+
+        CGRect hole = CGRectMake(x0 * scale, y0 * scale, screenW * scale, longH * scale);
+        CGFloat radius = SSHoleRadius(fileName, frame, (int)x0, (int)y0, (int)x1, (int)screenH);
+        UIBezierPath *clip = [UIBezierPath bezierPathWithRoundedRect:hole cornerRadius:radius * scale];
+        CGContextSaveGState(cg);
+        CGContextAddPath(cg, clip.CGPath);
+        CGContextClip(cg);
+        CGContextSetInterpolationQuality(cg, kCGInterpolationLow);
+        [screenshot drawInRect:hole];
+        CGContextRestoreGState(cg);
+
+        CGFloat railBottom = out.height - bottomH;
+        if (railBottom > topH) {
+            CGImageRef rails = SSCrop(frame, CGRectMake(0, stripIY, W, stripIH));
+            if (rails) {
+                CGContextSetInterpolationQuality(cg, kCGInterpolationNone);
+                [[UIImage imageWithCGImage:rails scale:1.0 orientation:UIImageOrientationUp]
+                    drawInRect:CGRectMake(0, topH, out.width, railBottom - topH)];
+                CGImageRelease(rails);
+            }
+        }
+        if (topCut > 0) {
+            CGImageRef top = SSCrop(frame, CGRectMake(0, 0, W, topCut));
+            if (top) {
+                [[UIImage imageWithCGImage:top scale:1.0 orientation:UIImageOrientationUp]
+                    drawInRect:CGRectMake(0, 0, out.width, topH)];
+                CGImageRelease(top);
+            }
+        }
+        if (H - bottomCut > 0) {
+            CGImageRef bottom = SSCrop(frame, CGRectMake(0, bottomCut, W, H - bottomCut));
+            if (bottom) {
+                [[UIImage imageWithCGImage:bottom scale:1.0 orientation:UIImageOrientationUp]
+                    drawInRect:CGRectMake(0, out.height - bottomH, out.width, bottomH)];
+                CGImageRelease(bottom);
+            }
+        }
+        CGContextSetInterpolationQuality(cg, kCGInterpolationHigh);
+    }];
 }
 
 #pragma mark - Synthetic (non-device) templates
