@@ -823,6 +823,8 @@ static NSBundle *PCWPrefsBundle(void) {
     UIColorWell *_bgWell, *_textWell;
     PCWPillLabel *_bgHexPill, *_textHexPill;
     UISlider *_radiusSlider, *_alphaSlider;
+    UISegmentedControl *_positionSeg, *_layoutSeg;
+    UISwitch *_customSwitch;
     PCWPillLabel *_radiusPill, *_alphaPill;
 }
 
@@ -978,6 +980,19 @@ static NSBundle *PCWPrefsBundle(void) {
     [hapticCard addArrangedSubview:[self insetView:_hapticSeg horizontal:kPCWRowPadX vertical:kPCWSpace8]];
     [hapticCard addArrangedSubview:[self hintView:@"开始长截图时的震动。默认「轻」，点选任意档位会当场试震一次；「原版」是以前震手的那个强度。"]];
 
+    // 监控窗位置与按键排列
+    UIStackView *positionCard = [self addCard];
+    [positionCard addArrangedSubview:[self captionView:@"监控窗位置"]];
+    _positionSeg = [self segmentedWithItems:@[@"左下", @"右上", @"右下", @"左上"] action:@selector(positionChanged:)];
+    [positionCard addArrangedSubview:[self insetView:_positionSeg horizontal:kPCWRowPadX vertical:kPCWSpace8]];
+    _customSwitch = [UISwitch new];
+    _customSwitch.onTintColor = UIColor.systemGreenColor;
+    [_customSwitch addTarget:self action:@selector(customPositionChanged:) forControlEvents:UIControlEventValueChanged];
+    [positionCard addArrangedSubview:[self rowWithIcon:@"ps_widget" title:@"自定义位置" subtitle:@"开启后长截图时可拖动预览窗" accessory:_customSwitch chevron:NO]];
+    _layoutSeg = [self segmentedWithItems:@[@"按键横排", @"按键竖排"] action:@selector(layoutChanged:)];
+    [positionCard addArrangedSubview:[self insetView:_layoutSeg horizontal:kPCWRowPadX vertical:kPCWSpace8]];
+    [positionCard addArrangedSubview:[self hintView:@"右手操作推荐「右上」：向下划完顺手点复制/保存/删除，不易误触。竖排时按键在预览右侧竖着排。自定义位置开启后，拖动预览窗即可挪到任意位置并记住。"]];
+
     // 按键外观
     UIStackView *buttonCard = [self addCard];
     [buttonCard addArrangedSubview:[self captionView:@"监控窗按键"]];
@@ -1090,6 +1105,9 @@ static NSBundle *PCWPrefsBundle(void) {
     self.valuePill.text = [NSString stringWithFormat:@"%.0f pt", size];
     NSInteger level = PCWConfigInteger(@"hapticLevel", 1);
     _hapticSeg.selectedSegmentIndex = MAX(0, MIN(4, level));
+    _positionSeg.selectedSegmentIndex = MAX(0, MIN(3, PCWConfigInteger(@"monitorPosition", 0)));
+    _customSwitch.on = PCWConfigInteger(@"monitorCustom", 0) != 0;
+    _layoutSeg.selectedSegmentIndex = MAX(0, MIN(1, PCWConfigInteger(@"buttonLayout", 0)));
     [self refreshPreview];
 }
 
@@ -1109,6 +1127,9 @@ static NSBundle *PCWPrefsBundle(void) {
 }
 
 - (void)targetChanged:(UISegmentedControl *)seg { [self refreshPreview]; }
+- (void)positionChanged:(UISegmentedControl *)seg { PCWConfigSetObject(@"monitorPosition", @(seg.selectedSegmentIndex)); }
+- (void)customPositionChanged:(UISwitch *)sender { PCWConfigSetObject(@"monitorCustom", @(sender.isOn ? 1 : 0)); }
+- (void)layoutChanged:(UISegmentedControl *)seg { PCWConfigSetObject(@"buttonLayout", @(seg.selectedSegmentIndex)); }
 
 - (void)applyBackgroundHex:(NSString *)hex {
     for (NSString *kind in [self targetKinds]) PCWConfigSetObject([@"btnBg_" stringByAppendingString:kind], hex);

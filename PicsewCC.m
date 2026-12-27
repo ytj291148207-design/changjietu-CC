@@ -199,6 +199,7 @@ static void PCWShowToast(NSString *message);
     PCWMonitorController *controller=(PCWMonitorController *)self.rootViewController;
     if(!hit||![controller isKindOfClass:PCWMonitorController.class])return nil;
     if([hit isDescendantOfView:controller.duplicateButton] || [hit isDescendantOfView:controller.saveButton] || [hit isDescendantOfView:controller.deleteButton]) return hit;
+    if(PCWConfigInteger(@"monitorCustom",0) && [hit isDescendantOfView:controller.previewView]) return hit;
     return nil; // Preview itself never intercepts page scrolling.
 }
 @end
@@ -212,7 +213,10 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     for(UIView *child in view.subviews) PCWSetSnapshotExcluded(child);
 }
 
-@implementation PCWMonitorController
+@implementation PCWMonitorController {
+    CGPoint _dragOrigin;
+    BOOL _hasDragOrigin;
+}
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor=UIColor.clearColor;
@@ -235,6 +239,28 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     [self.view addSubview:self.duplicateButton];
     [self.view addSubview:self.saveButton];
     [self.view addSubview:self.deleteButton];
+    self.previewView.userInteractionEnabled=YES;
+    UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(previewPanned:)];
+    [self.previewView addGestureRecognizer:pan];
+}
+- (void)previewPanned:(UIPanGestureRecognizer *)pan {
+    if(!PCWConfigInteger(@"monitorCustom",0))return;
+    CGPoint translation=[pan translationInView:self.view];
+    if(pan.state==UIGestureRecognizerStateBegan){
+        _dragOrigin=self.previewView.frame.origin;
+        _hasDragOrigin=YES;
+    }
+    if(!_hasDragOrigin)return;
+    CGPoint origin=CGPointMake(_dragOrigin.x+translation.x,_dragOrigin.y+translation.y);
+    CGRect bounds=self.view.bounds; UIEdgeInsets safe=self.view.safeAreaInsets;
+    BOOL vertical=PCWConfigInteger(@"buttonLayout",0)==1;
+    CGFloat panelW=vertical?158.0+5.0+64.0:158.0;
+    CGFloat panelH=vertical?320.0:320.0+8.0+34.0;
+    origin.x=MAX(4.0,MIN(origin.x,CGRectGetWidth(bounds)-panelW-4.0));
+    origin.y=MAX(safe.top+4.0,MIN(origin.y,CGRectGetHeight(bounds)-safe.bottom-panelH-4.0));
+    PCWConfigSetObject(@"monitorX",@(origin.x/MAX(1.0,CGRectGetWidth(bounds)-panelW)));
+    PCWConfigSetObject(@"monitorY",@(origin.y/MAX(1.0,CGRectGetHeight(bounds)-panelH)));
+    [self.view setNeedsLayout];
 }
 - (UIButton *)button:(NSString *)title symbol:(NSString *)symbol kind:(NSString *)kind action:(SEL)action {
     UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];
@@ -291,18 +317,38 @@ static void PCWSetSnapshotExcluded(UIView *view) {
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGRect bounds=self.view.bounds; UIEdgeInsets safe=self.view.safeAreaInsets;
-    CGFloat previewW=158.0, previewH=320.0, buttonH=34.0, gapY=8.0, bottom=10.0, side=10.0, buttonGap=5.0;
-    CGFloat totalH=previewH+gapY+buttonH;
-    CGFloat x=side;
-    CGFloat y=CGRectGetHeight(bounds)-safe.bottom-bottom-totalH;
-    y=MAX(safe.top+6.0,y);
+    CGFloat previewW=158.0, previewH=320.0, buttonH=34.0, gapY=8.0, side=10.0, buttonGap=5.0;
+    BOOL vertical=PCWConfigInteger(@"buttonLayout",0)==1;
+    CGFloat panelW=vertical?previewW+buttonGap+64.0:previewW;
+    CGFloat panelH=vertical?previewH:previewH+gapY+buttonH;
+    CGFloat x=side, y=CGRectGetHeight(bounds)-safe.bottom-10.0-panelH;
+    if(PCWConfigInteger(@"monitorCustom",0)&&PCWConfigObject(@"monitorX")){
+        x=PCWConfigDouble(@"monitorX",0)*MAX(1.0,CGRectGetWidth(bounds)-panelW);
+        y=PCWConfigDouble(@"monitorY",0)*MAX(1.0,CGRectGetHeight(bounds)-panelH);
+    }else{
+        switch(PCWConfigInteger(@"monitorPosition",0)){
+            case 1: x=CGRectGetWidth(bounds)-side-panelW; y=safe.top+10.0; break;   // 右上
+            case 2: x=CGRectGetWidth(bounds)-side-panelW; break;                    // 右下
+            case 3: y=safe.top+10.0; break;                                        // 左上
+            default: break;                                                        // 左下
+        }
+    }
+    x=MAX(4.0,MIN(x,CGRectGetWidth(bounds)-panelW-4.0));
+    y=MAX(safe.top+4.0,MIN(y,CGRectGetHeight(bounds)-safe.bottom-panelH-4.0));
     self.previewView.frame=CGRectMake(x,y,previewW,previewH);
     self.loadingLabel.frame=self.previewView.frame;
-    CGFloat buttonW=(previewW-buttonGap*2.0)/3.0;
-    CGFloat by=y+previewH+gapY;
-    self.duplicateButton.frame=CGRectMake(x,by,buttonW,buttonH);
-    self.saveButton.frame=CGRectMake(x+buttonW+buttonGap,by,buttonW,buttonH);
-    self.deleteButton.frame=CGRectMake(x+(buttonW+buttonGap)*2.0,by,buttonW,buttonH);
+    if(vertical){
+        CGFloat bw=64.0, bh=44.0, bx=x+previewW+buttonGap;
+        self.duplicateButton.frame=CGRectMake(bx,y,bw,bh);
+        self.saveButton.frame=CGRectMake(bx,y+bh+buttonGap,bw,bh);
+        self.deleteButton.frame=CGRectMake(bx,y+(bh+buttonGap)*2.0,bw,bh);
+    }else{
+        CGFloat buttonW=(previewW-buttonGap*2.0)/3.0;
+        CGFloat by=y+previewH+gapY;
+        self.duplicateButton.frame=CGRectMake(x,by,buttonW,buttonH);
+        self.saveButton.frame=CGRectMake(x+buttonW+buttonGap,by,buttonW,buttonH);
+        self.deleteButton.frame=CGRectMake(x+(buttonW+buttonGap)*2.0,by,buttonW,buttonH);
+    }
 }
 - (void)copyTapped { PCWMonitorCopyTapped(); }
 - (void)saveTapped { PCWMonitorSaveTapped(); }
