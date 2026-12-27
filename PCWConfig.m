@@ -143,5 +143,5 @@ UIImage *PCWButtonIcon(NSString *kind, CGFloat pointSize) {
     UIImage *image = cache[kind];
     if (!image) return nil;
     CGFloat scale = image.size.width / MAX(1.0, pointSize);
-    return [UIImage imageWithCGImage:image.CGImage scale:scale orientation:UIImageOrientationUp];
+    return [[UIImage imageWithCGImage:image.CGImage scale:scale orientation:UIImageOrientationUp] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
 }
