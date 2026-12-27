@@ -109,7 +109,7 @@ static double SSZNCC(const Gray &a, const Gray &b, int dy) {
     Gray gray = SSGray((const uint8_t *)frame.bytes, w, h);
     double scale = (double)h / gray.h; // gray rows -> full rows
     int maxD = gray.h * 62 / 100;
-    int predicted = (int)lrint(self.velocity / scale);
+    int predicted = (int)lrint(-self.velocity / scale); // dy sign is opposite scroll delta
 
     // Coarse search: window around prediction first, full range fallback.
     auto search = [&](int center, int radius, int step, double &bestQ) {
@@ -132,7 +132,7 @@ static double SSZNCC(const Gray &a, const Gray &b, int dy) {
 
     NSInteger delta;
     if (q >= 0.45) {
-        delta = (NSInteger)lrint(dy * scale);
+        delta = (NSInteger)lrint(-dy * scale);
     } else if (std::abs(self.velocity) > 2.0) {
         // Hard stitch: matcher lost it (too fast / blank), trust velocity.
         delta = (NSInteger)lrint(std::max(-0.62 * h, std::min(0.62 * h, self.velocity)));
