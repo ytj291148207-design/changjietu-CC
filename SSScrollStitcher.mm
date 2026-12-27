@@ -68,12 +68,13 @@ static NSInteger SSMaxCanvasRows(int width) {
 // of the height between accepted frames. Collapse each row to its mean green
 // value and correlate the 1-D profiles across the full scrollable range; this
 // gives a fast fallback that keeps the preview updating instead of freezing.
-static std::vector<float> SSRowProfile(const uint8_t *frame,int w,int h,int top) {
+static std::vector<float> SSRowProfile(const uint8_t *frame,int w,int h,int top,int bottom) {
     std::vector<float> p;
     if(!frame||w<1||h<=top)return p;
-    p.resize((size_t)(h-top));
+    if(bottom>h)bottom=h;
+    p.resize((size_t)(bottom-top));
     int step=std::max(2,w/120);
-    for(int y=top;y<h;y++){
+    for(int y=top;y<bottom;y++){
         const uint8_t *row=frame+(size_t)y*w*4;
         uint32_t sum=0;int n=0;
         for(int x=w/16;x<w*9/10;x+=step){sum+=row[(size_t)x*4+1];n++;}
@@ -98,9 +99,9 @@ static double SSProfileScore(const std::vector<float>&a,const std::vector<float>
     return (sxy-sx*sy/count)/sqrt(va*vb);
 }
 
-static int SSFindProfileOffset(const uint8_t *a,const uint8_t *b,int w,int h,int top,double &quality) {
+static int SSFindProfileOffset(const uint8_t *a,const uint8_t *b,int w,int h,int top,int bottom,double &quality) {
     quality=-2.0;int best=0;
-    std::vector<float> pa=SSRowProfile(a,w,h,top),pb=SSRowProfile(b,w,h,top);
+    std::vector<float> pa=SSRowProfile(a,w,h,top,bottom),pb=SSRowProfile(b,w,h,top,bottom);
     int n=(int)pb.size();
     if(n<48)return 0;
     int maxD=n-24;
@@ -256,7 +257,7 @@ static NSInteger SSTopInsetRows(NSInteger h) {
     int dead=std::max(2,h/1200);
     if(quality<0.79||abs(delta)<dead) {
         double profileQuality=-2;
-        int profileDelta=SSFindProfileOffset((const uint8_t *)self.lastFrameData.bytes,(const uint8_t *)frame.bytes,w,h,self.topInset,profileQuality);
+        int profileDelta=SSFindProfileOffset((const uint8_t *)self.lastFrameData.bytes,(const uint8_t *)frame.bytes,w,h,self.topInset,h-h*11/100,profileQuality);
         if(profileQuality>0.88&&abs(profileDelta)>=dead&&std::abs(profileDelta)<h-24) {
             delta=profileDelta;quality=profileQuality;
         }
@@ -306,7 +307,11 @@ static NSInteger SSTopInsetRows(NSInteger h) {
         uint8_t *dst=(uint8_t *)self.pageData.mutableBytes;
         const uint8_t *src=(const uint8_t *)frame.bytes;
         NSInteger sourceStart=self.topInset;
-        NSInteger sourceRows=MAX(0,h-sourceStart);
+        // 从下往上录（反向滚动）时，底部固定栏（输入框/工具栏）不能写进
+        // 画布：每 prepend 一次，上一帧写下的固定栏就被顶到中间一截，
+        // 形成重复工具栏并盖住内容。只写内容区，画布底部保留首帧的底栏。
+        NSInteger sourceEnd=h-h*11/100;
+        NSInteger sourceRows=MAX(0,sourceEnd-sourceStart);
         NSInteger destStart=next+sourceStart;
         NSInteger canvasRows=(NSInteger)(self.pageData.length/rowBytes);
         NSInteger writableRows=MAX(0,MIN(sourceRows,canvasRows-destStart));
