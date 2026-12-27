@@ -385,6 +385,7 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     [self restyleButton:self.deleteButton title:@"删除" symbol:@"trash" kind:@"delete" scale:bScale];
 }
 - (void)restyleButton:(UIButton *)button title:(NSString *)title symbol:(NSString *)symbol kind:(NSString *)kind scale:(CGFloat)scale {
+    (void)scale; // 文字/图标大小独立调节，不跟随按键背景大小
     UIButtonConfiguration *config=button.configuration;
     NSInteger displayMode=PCWConfigInteger(@"btnDisplayMode",0); // 0 文字+logo 1 纯logo 2 单文字
     BOOL busyTitle=[title containsString:@"…"]||[title isEqualToString:@"重试"];
