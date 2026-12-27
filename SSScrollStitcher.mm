@@ -99,8 +99,8 @@ static double SSProfileScore(const std::vector<float>&a,const std::vector<float>
     int lo=std::max(1,1-dy),hi=std::min(n,n-dy);
     int count=hi-lo;
     if(count<24)return -2.0;
-    double sx=0,sy=0,sxx=0,syy=0,sxy=0;
-    for(int i=lo;i<hi;i++){
+    double sx=0,sy=0,sxx=0,syy=0,sxy=0;count=0;
+    for(int i=lo;i<hi;i+=2){count++;
         double u=(double)a[(size_t)(i+dy)]-(double)a[(size_t)(i+dy-1)];
         double v=(double)b[(size_t)i]-(double)b[(size_t)(i-1)];
         sx+=u;sy+=v;sxx+=u*u;syy+=v*v;sxy+=u*v;
@@ -110,50 +110,64 @@ static double SSProfileScore(const std::vector<float>&a,const std::vector<float>
     return (sxy-sx*sy/count)/sqrt(va*vb);
 }
 
-static int SSFindProfileOffset(const uint8_t *a,const uint8_t *b,int w,int h,int top,int bottom,double &quality) {
-    quality=-2.0;int best=0;
-    std::vector<float> pa=SSRowProfile(a,w,h,top,bottom),pb=SSRowProfile(b,w,h,top,bottom);
-    int n=(int)pb.size();
-    if(n<48)return 0;
-    int maxD=n-24;
-    auto test=[&](int dy){
-        if(std::abs(dy)>maxD)return;
-        double sc=SSProfileScore(pa,pb,dy);
-        if(sc>quality){quality=sc;best=dy;}
-    };
-    int coarse=std::max(2,h/640);
-    for(int d=-maxD;d<=maxD;d+=coarse)test(d);
-    int center=best;quality=-2.0;
-    for(int d=center-coarse;d<=center+coarse;d++)test(d);
-    return best;
-}
-
 static int SSFindOffset(const uint8_t *a,const uint8_t *b,int w,int h,double &quality) {
-    int best=0; quality=-2.0;
+    quality=-2.0;
     const int contentTop=h*14/100;
     const int contentBottom=h*88/100;
-    auto test=[&](int dy,int rowStep,int colStep) {
+    // Stage 1: every-row profile derivative proposes candidate offsets.
+    // Stage 2: dense 2-D edge correlation verifies each candidate. Neither
+    // alone survives QQ-style pages (fixed gradient + sparse bubbles):
+    // profile loses x information, sparse 2-D locks onto repeated periods.
+    std::vector<float> pa=SSRowProfile(a,w,h,contentTop,contentBottom);
+    std::vector<float> pb=SSRowProfile(b,w,h,contentTop,contentBottom);
+    int n=(int)pb.size();
+    if(n<48)return 0;
+    int maxD=std::min(n-24,h*45/100);
+    int coarse=std::max(2,h/640);
+    std::vector<std::pair<double,int>> scored;
+    for(int d=-maxD;d<=maxD;d+=coarse){
+        double sc=SSProfileScore(pa,pb,d);
+        if(sc>-1.0)scored.push_back({sc,d});
+    }
+    if(scored.empty())return 0;
+    std::sort(scored.begin(),scored.end(),[](const std::pair<double,int>&x,const std::pair<double,int>&y){return x.first>y.first;});
+    std::vector<int> candidates;
+    for(auto &pr:scored){
+        bool far=true;
+        for(int c:candidates)if(std::abs(c-pr.second)<=h/40)far=false;
+        if(far)candidates.push_back(pr.second);
+        if(candidates.size()>=4)break;
+    }
+    auto zncc=[&](int dy)->double{
         int lo=std::max(contentTop,contentTop-dy);
         int hi=std::min(contentBottom,contentBottom-dy);
-        if(hi<=lo)return;
+        if(hi<=lo)return -2.0;
         int mid=lo+(hi-lo)/2;
-        double s1=SSZNCCRange(a,b,w,h,dy,lo,mid,rowStep,colStep);
-        double s2=SSZNCCRange(a,b,w,h,dy,mid,hi,rowStep,colStep);
+        double s1=SSZNCCRange(a,b,w,h,dy,lo,mid,std::max(3,h/300),std::max(6,w/120));
+        double s2=SSZNCCRange(a,b,w,h,dy,mid,hi,std::max(3,h/300),std::max(6,w/120));
         bool v1=s1>-1.0,v2=s2>-1.0;
-        double score=-2.0;
-        if(v1&&v2) {
-            score=(s1+s2)*0.5;
-            if(std::abs(s1-s2)>0.26) score-=0.07; // repeated or stationary chrome in one half
-        } else if(v1) score=s1-0.04;
-        else if(v2) score=s2-0.04;
-        if(score>quality){quality=score;best=dy;}
+        if(v1&&v2){
+            double score=(s1+s2)*0.5;
+            if(std::abs(s1-s2)>0.26)score-=0.07;
+            return score;
+        }
+        if(v1)return s1-0.04;
+        if(v2)return s2-0.04;
+        return -2.0;
     };
-    int coarse=std::max(2,h/640);
-    // Sparse coarse sampling keeps the 30 Hz capture budget; refine below uses dense samples.
-    for(int d=-h*45/100;d<h*45/100;d+=coarse)test(d,std::max(4,h/140),std::max(6,w/70));
-    int center=best;quality=-2.0;
-    int refine=std::max(1,h/1800);
-    for(int d=center-3*refine;d<=center+3*refine;d+=refine)test(d,std::max(3,h/500),std::max(8,w/80));
+    int best=0;
+    for(int cand:candidates){
+        // refine candidate on profile first
+        double pq=-2.0;int refined=cand;
+        for(int d=cand-coarse;d<=cand+coarse;d++){
+            double sc=SSProfileScore(pa,pb,d);
+            if(sc>pq){pq=sc;refined=d;}
+        }
+        for(int d=refined-2;d<=refined+2;d++){
+            double sc=zncc(d);
+            if(sc>quality){quality=sc;best=d;}
+        }
+    }
     return best;
 }
 @interface SSScrollStitcher ()
@@ -266,18 +280,6 @@ static NSInteger SSTopInsetRows(NSInteger h) {
     double quality=-2;
     int delta=SSFindOffset((const uint8_t *)self.lastFrameData.bytes,(const uint8_t *)frame.bytes,w,h,quality);
     int dead=std::max(2,h/1200);
-    {
-        // Always arbitrate with the 1-D row profile: sparse 2-D sampling can
-        // lock onto a repeated bubble period with a confident-but-wrong small
-        // delta (reverse scroll compresses into thin strips), while the
-        // every-row profile derivative tracks text rows exactly.
-        double profileQuality=-2;
-        int profileDelta=SSFindProfileOffset((const uint8_t *)self.lastFrameData.bytes,(const uint8_t *)frame.bytes,w,h,self.topInset,h-h*11/100,profileQuality);
-        if(profileQuality>0.85&&abs(profileDelta)>=dead&&std::abs(profileDelta)<h-24&&
-           (quality<0.62||abs(delta)<dead||std::abs(profileDelta-delta)>h/80)) {
-            delta=profileDelta;quality=profileQuality;
-        }
-    }
     if(quality<0.62||abs(delta)<dead) {
         self.badPairs++;
         // Only replace the reference frame while this session has not gained
