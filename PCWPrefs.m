@@ -599,7 +599,6 @@ static NSBundle *PCWPrefsBundle(void) {
                              chevron:YES];
     [self.urlRow addTarget:self action:@selector(openURLPage) forControlEvents:UIControlEventTouchUpInside];
     [urlCard addArrangedSubview:self.urlRow];
-    [self.stack addArrangedSubview:[self hintView:@"快捷指令请添加「URL」+「打开 URL」两个动作；完成编辑后先点右上角「完成」保存，再从快捷指令库点该快捷指令运行。编辑页里看到绿色动作卡，只代表动作已添加，并不代表已执行。"]];
 
     UIStackView *switchCard = [self addCard];
     [switchCard addArrangedSubview:[self captionView:@"按键手势"]];
@@ -664,7 +663,6 @@ static NSBundle *PCWPrefsBundle(void) {
     [durationRow.heightAnchor constraintEqualToConstant:44.0].active = YES;
     [switchCard addArrangedSubview:[self insetView:durationRow horizontal:kPCWRowPadX vertical:0]];
 
-    [self.stack addArrangedSubview:[self hintView:@"三个开关默认关闭。开启后可在任意界面（解锁状态）用手势开始滚动长截图，触发时不会弹出控制中心；关闭则保持系统默认行为。截图进行中再手势不会重复触发。"]];
     [self reloadDuration];
 }
 
