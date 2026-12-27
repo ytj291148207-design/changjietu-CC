@@ -29,7 +29,7 @@ static const CGFloat kPCWHeroSize = 80.0;   // header icon (2 × 40)
 static const CGFloat kPCWCardGap    = 24.0; // 3 × 8
 static const CGFloat kPCWCardPad    = 8.0;
 static const CGFloat kPCWRowHeight  = 56.0; // 7 × 8
-static const CGFloat kPCWRowPadX    = 8.0;
+static const CGFloat kPCWRowPadX    = 16.0;
 static const CGFloat kPCWIconGap    = 12.0; // icon ↔ text
 
 static const CGFloat kPCWRadiusCard  = 24.0;
@@ -335,6 +335,8 @@ static NSBundle *PCWPrefsBundle(void) {
     }
     if (accessory) {
         accessory.translatesAutoresizingMaskIntoConstraints = NO;
+        [accessory setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [accessory setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
         [row addSubview:accessory];
         if (chevronView) {
             [NSLayoutConstraint activateConstraints:@[
