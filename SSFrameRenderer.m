@@ -142,12 +142,13 @@ static CGImageRef SSCrop(CGImageRef image, CGRect rect) {
 }
 
 static CGFloat SSHoleRadius(NSString *fileName, CGImageRef image, int x0, int y0, int x1, int holeH) {
-    // Find the real inner radius of the transparent display opening. The PNG
-    // is transparent both outside the handset silhouette and inside its screen,
-    // so the previous "first transparent pixel from x0" test hit the outside
-    // silhouette and produced a tiny radius (e.g. 51 px instead of ~215 px),
-    // letting screenshot corners leak across the bezel. Track where the opaque
-    // bezel disappears at the left edge of the screen rect instead.
+    // Inner corner radius of the transparent display opening. Scan the row
+    // at the top edge of the screen opening (y = y0) from its left edge:
+    // the bezel is opaque there until the corner arc's tangent point at
+    // x0 + radius, then the screen opening is transparent. (Scanning the
+    // column at x0 instead finds ~nothing: that column is inside the
+    // opening for every y > y0, so the radius came out ~0 and screenshot
+    // square corners leaked outside the frame silhouette.)
     static NSMutableDictionary<NSString *, NSNumber *> *cache = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ cache = [NSMutableDictionary dictionary]; });
@@ -157,31 +158,29 @@ static CGFloat SSHoleRadius(NSString *fileName, CGImageRef image, int x0, int y0
             if (cached) return cached.doubleValue;
         }
     }
-    size_t bh = (size_t)MIN(holeH / 2, 360);
-    if (bh < 1) return 0.0;
+    size_t bw = (size_t)MIN((x1 - x0) / 2, 420);
+    if (bw < 1) return 0.0;
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-    uint8_t *buf = calloc(bh * 4, 1);
+    uint8_t *buf = calloc(bw * 4, 1);
     if (!buf) { CGColorSpaceRelease(cs); return 0.0; }
-    CGContextRef ctx = CGBitmapContextCreate(buf, 1, bh, 8, 4, cs,
+    CGContextRef ctx = CGBitmapContextCreate(buf, bw, 1, 8, bw * 4, cs,
                                              kCGImageAlphaPremultipliedLast);
     CGColorSpaceRelease(cs);
     if (!ctx) { free(buf); return 0.0; }
-    // Draw a 1-px column at the left edge of the screen opening. Quartz's
-    // bitmap buffer is already stored top-row first (same convention used by
-    // SSRGBAData), so do not flip the context here.
-    CGImageRef column = SSCrop(image, CGRectMake(x0, y0, 1, bh));
-    if (column) {
-        CGContextDrawImage(ctx, CGRectMake(0, 0, 1, (CGFloat)bh), column);
-        CGImageRelease(column);
+    CGImageRef row = SSCrop(image, CGRectMake(x0, y0, (CGFloat)bw, 1));
+    if (row) {
+        CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)bw, 1), row);
+        CGImageRelease(row);
     }
     CGContextRelease(ctx);
     NSInteger lastOpaque = -1;
-    for (size_t y = 0; y < bh; y++) {
-        if (buf[y * 4 + 3] >= 128) lastOpaque = (NSInteger)y;
+    for (size_t x = 0; x < bw; x++) {
+        if (buf[x * 4 + 3] >= 128) lastOpaque = (NSInteger)x;
+        else if (lastOpaque >= 0) break;
     }
     free(buf);
     CGFloat radius = lastOpaque >= 0 ? (CGFloat)(lastOpaque + 1) : 0.0;
-    radius = MIN(radius, (CGFloat)bh);
+    radius = MIN(radius, (CGFloat)bw);
     if (fileName.length) {
         @synchronized (cache) { cache[fileName] = @(radius); }
     }
