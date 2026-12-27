@@ -133,6 +133,27 @@ static double SSZNCC(const Gray &a, const Gray &b, int dy) {
     NSInteger delta;
     if (q >= 0.45) {
         delta = (NSInteger)lrint(-dy * scale);
+        // Full-res refinement: gray rows quantize delta to ~6px steps,
+        // which ghosts text at seams. Search +-8 full rows by row diff.
+        const uint8_t *fa = (const uint8_t *)self.lastFrame.bytes;
+        const uint8_t *fb = (const uint8_t *)frame.bytes;
+        NSInteger bestDelta = delta; double bestErr = 1e18;
+        for (NSInteger cand = delta - 8; cand <= delta + 8; cand++) {
+            double err = 0; long n = 0;
+            int top = h * 20 / 100, bottom = h * 80 / 100;
+            for (int y = top; y < bottom; y += 6) {
+                NSInteger by = y - cand;
+                if (by < 0 || by >= h) continue;
+                const uint8_t *ra = fa + (size_t)y * w * 4;
+                const uint8_t *rb = fb + (size_t)by * w * 4;
+                for (int x = 40; x < w - 40; x += 24) {
+                    err += std::abs((int)ra[x * 4 + 1] - (int)rb[x * 4 + 1]);
+                    n++;
+                }
+            }
+            if (n && err / n < bestErr) { bestErr = err / n; bestDelta = cand; }
+        }
+        delta = bestDelta;
     } else if (std::abs(self.velocity) > 2.0) {
         // Hard stitch: matcher lost it (too fast / blank), trust velocity.
         delta = (NSInteger)lrint(std::max(-0.62 * h, std::min(0.62 * h, self.velocity)));
