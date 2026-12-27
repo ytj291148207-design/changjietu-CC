@@ -283,7 +283,6 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     BOOL vertical=PCWConfigInteger(@"buttonLayout",0)==1;
     CGFloat pScale=MAX(0.6,MIN(1.5,PCWConfigDouble(@"previewScale",1.0)));
     CGFloat bScale=MAX(0.7,MIN(1.6,PCWConfigDouble(@"buttonScale",1.0)));
-    CGFloat panelW=vertical?158.0*pScale+5.0+64.0*bScale:158.0*pScale;
     CGFloat panelH=vertical?320.0*pScale:320.0*pScale+8.0+34.0*bScale;
     origin.x=MAX(4.0,MIN(origin.x,CGRectGetWidth(bounds)-158.0*pScale-4.0));
     origin.y=MAX(safe.top+4.0,MIN(origin.y,CGRectGetHeight(bounds)-safe.bottom-panelH-4.0));
