@@ -867,8 +867,13 @@ static void PCWTick(void) {
                 }
             }
             if (appended) {
+                // First frame: show the raw preview immediately. Mockup /
+                // template composition (frame PNG load + compose) is the
+                // slow part and made the monitor look stuck on appearance;
+                // it applies from the second frame on.
+                BOOL firstFrame = gPCWFrameCount <= 1;
                 UIImage *preview = [gPCWAccumulator previewImageWithMaxSize:CGSizeMake(474, 960)];
-                if (preview) {
+                if (preview && !firstFrame) {
                     if (gPCWFrameMockup.length) preview = SSMockupPreviewImage(preview, gPCWFrameMockup, CGSizeMake(474, 960)) ?: preview;
                     else if (gPCWFrameTemplate != SSFrameTemplateNone) preview = SSApplyFrameTemplate(preview, gPCWFrameTemplate) ?: preview;
                     preview = PCWDownsamplePreview(preview, CGSizeMake(474, 960));
