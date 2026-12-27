@@ -182,6 +182,9 @@ static CGFloat SSHoleRadius(NSString *fileName, CGImageRef image, int x0, int y0
     free(buf);
     CGFloat radius = lastOpaque >= 0 ? (CGFloat)(lastOpaque + 1) : 0.0;
     radius = MIN(radius, (CGFloat)bh);
+    // Column scan under-measures (that column is inside the opening), so
+    // floor the radius at the display corner proportion (~12.5% of width).
+    radius = MAX(radius, (x1 - x0) * 0.125);
     if (fileName.length) {
         @synchronized (cache) { cache[fileName] = @(radius); }
     }
