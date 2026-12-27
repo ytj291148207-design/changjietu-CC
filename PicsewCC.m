@@ -283,9 +283,10 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     self.saveButton.enabled=canSave&&!busy&&!saving;
     self.duplicateButton.enabled=canSave&&!busy&&!saving;
     self.deleteButton.enabled=!saving;
-    self.saveButton.alpha=self.saveButton.enabled?1.0:0.48;
-    self.duplicateButton.alpha=self.duplicateButton.enabled?1.0:0.48;
-    self.deleteButton.alpha=self.deleteButton.enabled?1.0:0.48;
+    // 不用整钮透明度表示禁用：否则复制/保存刚出现时与删除颜色不一致。
+    self.saveButton.alpha=1.0;
+    self.duplicateButton.alpha=1.0;
+    self.deleteButton.alpha=1.0;
 }
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
