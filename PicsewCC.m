@@ -281,8 +281,8 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     CGPoint origin=CGPointMake(_dragOrigin.x+translation.x,_dragOrigin.y+translation.y);
     CGRect bounds=self.view.bounds; UIEdgeInsets safe=self.view.safeAreaInsets;
     BOOL vertical=PCWConfigInteger(@"buttonLayout",0)==1;
-    CGFloat pScale=MAX(0.6,MIN(1.5,PCWConfigDouble(@"previewScale",1.0)));
-    CGFloat bScale=MAX(0.7,MIN(1.6,PCWConfigDouble(@"buttonScale",1.0)));
+    CGFloat pScale=MAX(0.6,MIN(1.2,PCWConfigDouble(@"previewScale",1.0)));
+    CGFloat bScale=MAX(0.6,MIN(1.2,PCWConfigDouble(@"buttonScale",1.0)));
     CGFloat panelH=vertical?320.0*pScale:320.0*pScale+8.0+34.0*bScale;
     origin.x=MAX(4.0,MIN(origin.x,CGRectGetWidth(bounds)-158.0*pScale-4.0));
     origin.y=MAX(safe.top+4.0,MIN(origin.y,CGRectGetHeight(bounds)-safe.bottom-panelH-4.0));
@@ -345,8 +345,8 @@ static void PCWSetSnapshotExcluded(UIView *view) {
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGRect bounds=self.view.bounds; UIEdgeInsets safe=self.view.safeAreaInsets;
-    CGFloat pScale=MAX(0.6,MIN(1.5,PCWConfigDouble(@"previewScale",1.0)));
-    CGFloat bScale=MAX(0.7,MIN(1.6,PCWConfigDouble(@"buttonScale",1.0)));
+    CGFloat pScale=MAX(0.6,MIN(1.2,PCWConfigDouble(@"previewScale",1.0)));
+    CGFloat bScale=MAX(0.6,MIN(1.2,PCWConfigDouble(@"buttonScale",1.0)));
     CGFloat previewW=158.0*pScale, previewH=320.0*pScale, buttonH=34.0*bScale, gapY=8.0, side=10.0, buttonGap=5.0;
     BOOL vertical=PCWConfigInteger(@"buttonLayout",0)==1;
     CGFloat panelW=vertical?previewW+buttonGap+64.0*bScale:previewW;
@@ -355,13 +355,6 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     if(PCWConfigInteger(@"monitorCustom",0)&&PCWConfigObject(@"monitorX")){
         x=PCWConfigDouble(@"monitorX",0)*MAX(1.0,CGRectGetWidth(bounds)-previewW);
         y=PCWConfigDouble(@"monitorY",0)*MAX(1.0,CGRectGetHeight(bounds)-panelH);
-    }else{
-        switch(PCWConfigInteger(@"monitorPosition",0)){
-            case 1: x=CGRectGetWidth(bounds)-side-panelW; y=safe.top+10.0; break;   // 右上
-            case 2: x=CGRectGetWidth(bounds)-side-panelW; break;                    // 右下
-            case 3: y=safe.top+10.0; break;                                        // 左上
-            default: break;                                                        // 左下
-        }
     }
     x=MAX(4.0,MIN(x,CGRectGetWidth(bounds)-previewW-4.0));
     y=MAX(safe.top+4.0,MIN(y,CGRectGetHeight(bounds)-safe.bottom-panelH-4.0));
@@ -387,6 +380,21 @@ static void PCWSetSnapshotExcluded(UIView *view) {
         self.saveButton.frame=CGRectMake(bx+buttonW+buttonGap,by,buttonW,buttonH);
         self.deleteButton.frame=CGRectMake(bx+(buttonW+buttonGap)*2.0,by,buttonW,buttonH);
     }
+    [self restyleButton:self.duplicateButton title:@"复制" symbol:@"doc.on.doc" kind:@"copy" scale:bScale];
+    NSString *saveTitle=self.saveButton.configuration.title?:@"保存";
+    [self restyleButton:self.saveButton title:saveTitle symbol:[saveTitle isEqualToString:@"保存"]?@"square.and.arrow.down":nil kind:@"save" scale:bScale];
+    [self restyleButton:self.deleteButton title:@"删除" symbol:@"trash" kind:@"delete" scale:bScale];
+}
+- (void)restyleButton:(UIButton *)button title:(NSString *)title symbol:(NSString *)symbol kind:(NSString *)kind scale:(CGFloat)scale {
+    UIButtonConfiguration *config=button.configuration;
+    config.title=title;
+    config.image=symbol?[UIImage systemImageNamed:symbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:9.0*scale weight:UIImageSymbolWeightSemibold]]:nil;
+    config.titleTextAttributesTransformer=^NSDictionary<NSAttributedStringKey,id> *(NSDictionary<NSAttributedStringKey,id> *incoming) {
+        NSMutableDictionary<NSAttributedStringKey,id> *out=[incoming mutableCopy];
+        out[NSFontAttributeName]=[UIFont systemFontOfSize:10.5*scale weight:UIFontWeightSemibold];
+        return out;
+    };
+    button.configuration=config;
 }
 - (void)copyTapped { PCWMonitorCopyTapped(); }
 - (void)saveTapped { PCWMonitorSaveTapped(); }

@@ -823,7 +823,7 @@ static NSBundle *PCWPrefsBundle(void) {
     UIColorWell *_bgWell, *_textWell;
     PCWPillLabel *_bgHexPill, *_textHexPill;
     UISlider *_radiusSlider, *_alphaSlider;
-    UISegmentedControl *_positionSeg, *_layoutSeg;
+    UISegmentedControl *_layoutSeg;
     UISwitch *_customSwitch, *_buttonCustomSwitch;
     UISlider *_previewSizeSlider, *_buttonSizeSlider;
     PCWPillLabel *_previewSizePill, *_buttonSizePill;
@@ -935,6 +935,22 @@ static NSBundle *PCWPrefsBundle(void) {
     return card;
 }
 
+- (UIView *)sliderRow:(NSString *)title slider:(UISlider *)slider pill:(PCWPillLabel *)pill {
+    UILabel *label = [UILabel new];
+    label.translatesAutoresizingMaskIntoConstraints = NO;
+    label.text = title;
+    label.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightMedium];
+    label.textColor = UIColor.labelColor;
+    [label.widthAnchor constraintEqualToConstant:78.0].active = YES;
+    slider.translatesAutoresizingMaskIntoConstraints = NO;
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[label, slider, pill]];
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    row.axis = UILayoutConstraintAxisHorizontal;
+    row.alignment = UIStackViewAlignmentCenter;
+    row.spacing = 10.0;
+    [row.heightAnchor constraintEqualToConstant:44.0].active = YES;
+    return [self insetView:row horizontal:kPCWRowPadX vertical:0];
+}
 - (UISegmentedControl *)segmentedWithItems:(NSArray<NSString *> *)items action:(SEL)action {
     UISegmentedControl *seg = [[UISegmentedControl alloc] initWithItems:items];
     seg.translatesAutoresizingMaskIntoConstraints = NO;
@@ -985,33 +1001,26 @@ static NSBundle *PCWPrefsBundle(void) {
     // 监控窗位置与按键排列
     UIStackView *positionCard = [self addCard];
     [positionCard addArrangedSubview:[self captionView:@"监控窗位置"]];
-    _positionSeg = [self segmentedWithItems:@[@"左下", @"右上", @"右下", @"左上"] action:@selector(positionChanged:)];
-    [positionCard addArrangedSubview:[self insetView:_positionSeg horizontal:kPCWRowPadX vertical:kPCWSpace8]];
     _customSwitch = [UISwitch new];
     _customSwitch.onTintColor = UIColor.systemGreenColor;
     [_customSwitch addTarget:self action:@selector(customPositionChanged:) forControlEvents:UIControlEventValueChanged];
-    [positionCard addArrangedSubview:[self rowWithIcon:@"ps_widget" title:@"自定义位置" subtitle:@"开启后长按预览窗拖动" accessory:_customSwitch chevron:NO]];
-    _layoutSeg = [self segmentedWithItems:@[@"按键横排", @"按键竖排"] action:@selector(layoutChanged:)];
-    [positionCard addArrangedSubview:[self insetView:_layoutSeg horizontal:kPCWRowPadX vertical:kPCWSpace8]];
+    [positionCard addArrangedSubview:[self rowWithIcon:@"ps_widget" title:@"预览自定义位置" subtitle:@"开启后长按预览窗拖动" accessory:_customSwitch chevron:NO]];
     _previewSizePill = [self valuePillWithText:@"100%"];
-    [positionCard addArrangedSubview:[self rowWithIcon:@"ps_widget" title:@"预览大小" subtitle:nil accessory:_previewSizePill chevron:NO]];
     _previewSizeSlider = [UISlider new];
-    _previewSizeSlider.minimumValue = 60.0f; _previewSizeSlider.maximumValue = 150.0f; _previewSizeSlider.continuous = YES;
-    [_previewSizeSlider.heightAnchor constraintEqualToConstant:kPCWSize40].active = YES;
+    _previewSizeSlider.minimumValue = 60.0f; _previewSizeSlider.maximumValue = 120.0f; _previewSizeSlider.continuous = YES;
     [_previewSizeSlider addTarget:self action:@selector(previewSizeChanged:) forControlEvents:UIControlEventValueChanged];
-    [positionCard addArrangedSubview:[self insetView:_previewSizeSlider horizontal:kPCWRowPadX vertical:kPCWSpace8]];
-    _buttonSizePill = [self valuePillWithText:@"100%"];
-    [positionCard addArrangedSubview:[self rowWithIcon:@"ps_widget" title:@"按键大小" subtitle:nil accessory:_buttonSizePill chevron:NO]];
-    _buttonSizeSlider = [UISlider new];
-    _buttonSizeSlider.minimumValue = 70.0f; _buttonSizeSlider.maximumValue = 160.0f; _buttonSizeSlider.continuous = YES;
-    [_buttonSizeSlider.heightAnchor constraintEqualToConstant:kPCWSize40].active = YES;
-    [_buttonSizeSlider addTarget:self action:@selector(buttonSizeChanged:) forControlEvents:UIControlEventValueChanged];
-    [positionCard addArrangedSubview:[self insetView:_buttonSizeSlider horizontal:kPCWRowPadX vertical:kPCWSpace8]];
+    [positionCard addArrangedSubview:[self sliderRow:@"预览大小" slider:_previewSizeSlider pill:_previewSizePill]];
     _buttonCustomSwitch = [UISwitch new];
     _buttonCustomSwitch.onTintColor = UIColor.systemGreenColor;
     [_buttonCustomSwitch addTarget:self action:@selector(buttonCustomChanged:) forControlEvents:UIControlEventValueChanged];
     [positionCard addArrangedSubview:[self rowWithIcon:@"ps_widget" title:@"按键自定义位置" subtitle:@"开启后长按任意按键拖动整组" accessory:_buttonCustomSwitch chevron:NO]];
-    [positionCard addArrangedSubview:[self hintView:@"右手操作推荐「右上」：向下划完顺手点复制/保存/删除，不易误触。竖排时按键在预览右侧竖着排。自定义位置开启后，长按预览窗拖动即可挪到任意位置并记住。"]];
+    _buttonSizePill = [self valuePillWithText:@"100%"];
+    _buttonSizeSlider = [UISlider new];
+    _buttonSizeSlider.minimumValue = 60.0f; _buttonSizeSlider.maximumValue = 120.0f; _buttonSizeSlider.continuous = YES;
+    [_buttonSizeSlider addTarget:self action:@selector(buttonSizeChanged:) forControlEvents:UIControlEventValueChanged];
+    [positionCard addArrangedSubview:[self sliderRow:@"按键大小" slider:_buttonSizeSlider pill:_buttonSizePill]];
+    _layoutSeg = [self segmentedWithItems:@[@"按键横排", @"按键竖排"] action:@selector(layoutChanged:)];
+    [positionCard addArrangedSubview:[self insetView:_layoutSeg horizontal:kPCWRowPadX vertical:kPCWSpace8]];
 
     // 按键外观
     UIStackView *buttonCard = [self addCard];
@@ -1044,44 +1053,32 @@ static NSBundle *PCWPrefsBundle(void) {
     [buttonCard addArrangedSubview:[self swatchRowForBackground:NO]];
 
     _radiusPill = [self valuePillWithText:@"12 pt"];
-    [buttonCard addArrangedSubview:[self rowWithIcon:@"ps_widget" title:@"背景圆弧" subtitle:nil accessory:_radiusPill chevron:NO]];
     _radiusSlider = [UISlider new];
     _radiusSlider.minimumValue = 0.0f;
     _radiusSlider.maximumValue = 17.0f;
     _radiusSlider.continuous = YES;
-    [_radiusSlider.heightAnchor constraintEqualToConstant:kPCWSize40].active = YES;
     [_radiusSlider addTarget:self action:@selector(radiusChanged:) forControlEvents:UIControlEventValueChanged];
-    [buttonCard addArrangedSubview:[self insetView:_radiusSlider horizontal:kPCWRowPadX vertical:kPCWSpace8]];
+    [buttonCard addArrangedSubview:[self sliderRow:@"背景圆弧" slider:_radiusSlider pill:_radiusPill]];
 
     _alphaPill = [self valuePillWithText:@"100%"];
-    [buttonCard addArrangedSubview:[self rowWithIcon:@"ps_layers" title:@"背景不透明度" subtitle:nil accessory:_alphaPill chevron:NO]];
     _alphaSlider = [UISlider new];
     _alphaSlider.minimumValue = 0.0f;
     _alphaSlider.maximumValue = 100.0f;
     _alphaSlider.continuous = YES;
-    [_alphaSlider.heightAnchor constraintEqualToConstant:kPCWSize40].active = YES;
     [_alphaSlider addTarget:self action:@selector(alphaChanged:) forControlEvents:UIControlEventValueChanged];
-    [buttonCard addArrangedSubview:[self insetView:_alphaSlider horizontal:kPCWRowPadX vertical:kPCWSpace8]];
+    [buttonCard addArrangedSubview:[self sliderRow:@"背景不透明度" slider:_alphaSlider pill:_alphaPill]];
     [buttonCard addArrangedSubview:[self hintView:@"默认背景完全不透明，看得最清楚；想透出底下画面就往左拉。圆弧拉满是胶囊形，拉到 0 是直角。"]];
 
     // 模块图标（原功能并入口味调节）
     UIStackView *sizeCard = [self addCard];
     [sizeCard addArrangedSubview:[self captionView:@"模块图标"]];
     self.valuePill = [self valuePillWithText:@"24 pt"];
-    PCWRowControl *sizeRow = [self rowWithIcon:@"ps_widget"
-                                         title:@"模块图标大小"
-                                      subtitle:nil
-                                     accessory:self.valuePill
-                                       chevron:NO];
-    [sizeCard addArrangedSubview:sizeRow];
-
     self.slider = [UISlider new];
     self.slider.minimumValue = 8.0f;
     self.slider.maximumValue = 48.0f;
     self.slider.continuous = YES;
-    [self.slider.heightAnchor constraintEqualToConstant:kPCWSize40].active = YES;
     [self.slider addTarget:self action:@selector(iconSizeChanged:) forControlEvents:UIControlEventValueChanged];
-    [sizeCard addArrangedSubview:[self insetView:self.slider horizontal:kPCWRowPadX vertical:kPCWSpace8]];
+    [sizeCard addArrangedSubview:[self sliderRow:@"模块图标大小" slider:self.slider pill:self.valuePill]];
     [sizeCard addArrangedSubview:[self hintView:@"控制中心模块图标的显示大小（8–48 pt），调整即时生效。"]];
 
     PCWRowControl *folderRow = [self rowWithIcon:@"ps_folder"
@@ -1125,13 +1122,12 @@ static NSBundle *PCWPrefsBundle(void) {
     self.valuePill.text = [NSString stringWithFormat:@"%.0f pt", size];
     NSInteger level = PCWConfigInteger(@"hapticLevel", 1);
     _hapticSeg.selectedSegmentIndex = MAX(0, MIN(4, level));
-    _positionSeg.selectedSegmentIndex = MAX(0, MIN(3, PCWConfigInteger(@"monitorPosition", 0)));
     _customSwitch.on = PCWConfigInteger(@"monitorCustom", 0) != 0;
     _layoutSeg.selectedSegmentIndex = MAX(0, MIN(1, PCWConfigInteger(@"buttonLayout", 0)));
-    CGFloat pScale = MAX(0.6, MIN(1.5, PCWConfigDouble(@"previewScale", 1.0)));
+    CGFloat pScale = MAX(0.6, MIN(1.2, PCWConfigDouble(@"previewScale", 1.0)));
     _previewSizeSlider.value = (float)(pScale * 100.0);
     _previewSizePill.text = [NSString stringWithFormat:@"%.0f%%", pScale * 100.0];
-    CGFloat bScale = MAX(0.7, MIN(1.6, PCWConfigDouble(@"buttonScale", 1.0)));
+    CGFloat bScale = MAX(0.6, MIN(1.2, PCWConfigDouble(@"buttonScale", 1.0)));
     _buttonSizeSlider.value = (float)(bScale * 100.0);
     _buttonSizePill.text = [NSString stringWithFormat:@"%.0f%%", bScale * 100.0];
     _buttonCustomSwitch.on = PCWConfigInteger(@"buttonCustom", 0) != 0;
@@ -1154,7 +1150,6 @@ static NSBundle *PCWPrefsBundle(void) {
 }
 
 - (void)targetChanged:(UISegmentedControl *)seg { [self refreshPreview]; }
-- (void)positionChanged:(UISegmentedControl *)seg { PCWConfigSetObject(@"monitorPosition", @(seg.selectedSegmentIndex)); }
 - (void)customPositionChanged:(UISwitch *)sender { PCWConfigSetObject(@"monitorCustom", @(sender.isOn ? 1 : 0)); }
 - (void)layoutChanged:(UISegmentedControl *)seg { PCWConfigSetObject(@"buttonLayout", @(seg.selectedSegmentIndex)); }
 - (void)previewSizeChanged:(UISlider *)slider {
