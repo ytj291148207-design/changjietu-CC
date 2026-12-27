@@ -503,6 +503,7 @@ static CFStringRef PCWDlsymCFString(void *handle, const char *name) {
 @property(nonatomic) void *surface;
 - (instancetype)initWithSize:(CGSize)points scale:(CGFloat)scale excludedContexts:(NSArray<NSNumber *> *)contexts;
 - (BOOL)captureChangedWithHandler:(void (^)(const uint8_t *pixels, size_t bytesPerRow, int width, int height))handler;
+- (void)updateExcludedContexts:(NSArray<NSNumber *> *)contexts;
 @end
 
 @implementation PCWFastScreenSource
@@ -578,6 +579,24 @@ static CFStringRef PCWDlsymCFString(void *handle, const char *name) {
 }
 - (void)dealloc {
     if (_surface) CFRelease((CFTypeRef)_surface);
+}
+- (void)updateExcludedContexts:(NSArray<NSNumber *> *)contexts {
+    if (!self.options) return;
+    NSMutableDictionary *opts = [self.options mutableCopy];
+    for (NSString *key in opts.allKeys) {
+        if ([key containsString:@"ContextList"]) {
+            NSMutableArray *list = [NSMutableArray array];
+            NSString *idKey = nil;
+            for (NSDictionary *entry in opts[key]) idKey = entry.allKeys.firstObject;
+            if (!idKey) idKey = @"contextId";
+            for (NSNumber *number in contexts) {
+                if (number.unsignedIntValue) [list addObject:@{idKey: number}];
+            }
+            opts[key] = list;
+        }
+    }
+    self.options = opts;
+    self.hasHash = NO;
 }
 - (BOOL)captureChangedWithHandler:(void (^)(const uint8_t *, size_t, int, int))handler {
     if (!self.surface || !self.options) return NO;
@@ -975,7 +994,8 @@ static void PCWStartCapture(void) {
     [gPCWDisplayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     // Keep the fast source alive between sessions: re-preparing it on
     // every trigger was the ~1s wait before the first preview frame.
-    if (!gPCWFastSource) PCWPrepareFastScreenSourceAsync();
+    if (gPCWFastSource) [gPCWFastSource updateExcludedContexts:PCWExcludedWindowContexts()];
+    else PCWPrepareFastScreenSourceAsync();
     PCWSetSelectedProgrammatically(YES);
     NSLog(@"[ScrollshotCC] SpringBoard full-screen capture started; waiting for user save");
 }
