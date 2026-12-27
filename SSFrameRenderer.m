@@ -350,39 +350,17 @@ UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName) {
     CGContextDrawImage(ctx, holeRect, shot);
     CGContextRestoreGState(ctx);
 
-    // 2. Side rails: stretch a clean straight strip from the frame's middle.
     NSInteger stripY = item[@"stripY"] ? [item[@"stripY"] integerValue] : (topCut + bottomCut) / 2;
     if (stripY < topCut || stripY + 12 > bottomCut) stripY = MAX(topCut, (topCut + bottomCut) / 2 - 6);
     NSInteger stripH = MIN(12, bottomCut - stripY);
     if (stripH < 2) stripH = 2;
-    NSInteger railTopY = (NSInteger)(outH - (H - bottomCut)); // top-left coord of bottom band
+    NSInteger railTopY = (NSInteger)(outH - (H - bottomCut));
     NSInteger railL = railTopY - topCut;
-    if (railL > 0) {
-        CGImageRef rails = SSCrop(frame, CGRectMake(0, stripY, W, stripH));
-        CGContextSetInterpolationQuality(ctx, kCGInterpolationNone);
-        CGContextDrawImage(ctx, CGRectMake(0, (CGFloat)(H - bottomCut), W, (CGFloat)railL), rails);
-        CGImageRelease(rails);
-        CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
-    }
-
-    // 3. Static top band over the screenshot: rounded corners + notch / Dynamic Island.
-    if (topCut > 0) {
-        CGImageRef top = SSCrop(frame, CGRectMake(0, 0, W, topCut));
-        CGContextDrawImage(ctx, CGRectMake(0, (CGFloat)(outH - topCut), W, (CGFloat)topCut), top);
-        CGImageRelease(top);
-    }
-
-    // 4. Static bottom band (rounded corners + home indicator).
     NSInteger bottomH = H - bottomCut;
-    if (bottomH > 0) {
-        CGImageRef bottom = SSCrop(frame, CGRectMake(0, bottomCut, W, bottomH));
-        CGContextDrawImage(ctx, CGRectMake(0, 0, W, (CGFloat)bottomH), bottom);
-        CGImageRelease(bottom);
-    }
 
-    // Silhouette mask: nothing may remain outside the handset outline.
-    // Mask = screen opening (rounded) UNION frame bands; applied once with
-    // destination-in. This kills corner leaks regardless of radius estimate.
+    // 2. Clip the screenshot to the shell's exact transparent opening:
+    // mask = hole rect MINUS frame alpha (destination-out), applied with
+    // destination-in. No radius guessing: corners follow the shell art.
     {
         CGColorSpaceRef mcs = CGColorSpaceCreateDeviceRGB();
         CGContextRef mctx = CGBitmapContextCreate(NULL, (size_t)W, (size_t)outH, 8, (size_t)W * 4, mcs,
@@ -391,9 +369,8 @@ UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName) {
         if (mctx) {
             CGContextClearRect(mctx, CGRectMake(0, 0, W, outH));
             CGContextSetRGBFillColor(mctx, 1, 1, 1, 1);
-            UIBezierPath *holePath = [UIBezierPath bezierPathWithRect:holeRect];
-            CGContextAddPath(mctx, holePath.CGPath);
-            CGContextFillPath(mctx);
+            CGContextFillRect(mctx, holeRect);
+            CGContextSetBlendMode(mctx, kCGBlendModeDestinationOut);
             if (railL > 0) {
                 CGImageRef rails = SSCrop(frame, CGRectMake(0, stripY, W, stripH));
                 if (rails) { CGContextDrawImage(mctx, CGRectMake(0, (CGFloat)(H - bottomCut), W, (CGFloat)railL), rails); CGImageRelease(rails); }
@@ -417,6 +394,26 @@ UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName) {
             }
         }
     }
+
+    // 3. Shell over the clipped screenshot: rails, top and bottom bands.
+    if (railL > 0) {
+        CGImageRef rails = SSCrop(frame, CGRectMake(0, stripY, W, stripH));
+        CGContextSetInterpolationQuality(ctx, kCGInterpolationNone);
+        CGContextDrawImage(ctx, CGRectMake(0, (CGFloat)(H - bottomCut), W, (CGFloat)railL), rails);
+        CGImageRelease(rails);
+        CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+    }
+    if (topCut > 0) {
+        CGImageRef top = SSCrop(frame, CGRectMake(0, 0, W, topCut));
+        CGContextDrawImage(ctx, CGRectMake(0, (CGFloat)(outH - topCut), W, (CGFloat)topCut), top);
+        CGImageRelease(top);
+    }
+    if (bottomH > 0) {
+        CGImageRef bottom = SSCrop(frame, CGRectMake(0, bottomCut, W, bottomH));
+        CGContextDrawImage(ctx, CGRectMake(0, 0, W, (CGFloat)bottomH), bottom);
+        CGImageRelease(bottom);
+    }
+
     CGImageRef out = CGBitmapContextCreateImage(ctx);
     CGContextRelease(ctx);
     if (!out) return screenshot;
