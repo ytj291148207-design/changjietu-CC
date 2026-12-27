@@ -859,7 +859,7 @@ static NSBundle *PCWPrefsBundle(void) {
     UIButtonConfiguration *config = [UIButtonConfiguration filledButtonConfiguration];
     NSInteger displayMode = PCWConfigInteger(@"btnDisplayMode", 0);
     config.title = displayMode == 1 ? nil : title;
-    config.image = displayMode == 2 ? nil : [UIImage systemImageNamed:symbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:displayMode == 1 ? 15.0 : 9.0 weight:UIImageSymbolWeightSemibold]];
+    config.image = displayMode == 2 ? nil : PCWButtonIcon(kind, displayMode == 1 ? 20.0 : 13.0);
     config.imagePadding = 2.5;
     config.contentInsets = NSDirectionalEdgeInsetsMake(4.0, 2.0, 4.0, 2.0);
     config.cornerStyle = UIButtonConfigurationCornerStyleFixed;

@@ -22,5 +22,6 @@ UIColor *PCWButtonBackgroundColor(NSString *kind);
 UIColor *PCWButtonTextColor(NSString *kind);
 CGFloat PCWButtonCornerRadius(NSString *kind);
 CGFloat PCWButtonBackgroundAlpha(NSString *kind);
+UIImage *PCWButtonIcon(NSString *kind, CGFloat pointSize);
 
 NS_ASSUME_NONNULL_END

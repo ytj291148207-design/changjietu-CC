@@ -389,7 +389,7 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     NSInteger displayMode=PCWConfigInteger(@"btnDisplayMode",0); // 0 文字+logo 1 纯logo 2 单文字
     BOOL busyTitle=[title containsString:@"…"]||[title isEqualToString:@"重试"];
     config.title=(displayMode==1&&!busyTitle)?nil:title;
-    config.image=(symbol&&displayMode!=2)?[UIImage systemImageNamed:symbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:(displayMode==1?15.0:9.0)*scale weight:UIImageSymbolWeightSemibold]]:nil;
+    config.image=(symbol&&displayMode!=2)?PCWButtonIcon(kind,(displayMode==1?20.0:13.0)*scale):nil;
     config.titleTextAttributesTransformer=^NSDictionary<NSAttributedStringKey,id> *(NSDictionary<NSAttributedStringKey,id> *incoming) {
         NSMutableDictionary<NSAttributedStringKey,id> *out=[incoming mutableCopy];
         out[NSFontAttributeName]=[UIFont systemFontOfSize:10.5*scale weight:UIFontWeightSemibold];
