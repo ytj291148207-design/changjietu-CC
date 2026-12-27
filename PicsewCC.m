@@ -242,6 +242,27 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     self.previewView.userInteractionEnabled=YES;
     UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(previewPanned:)];
     [self.previewView addGestureRecognizer:pan];
+    for(UIButton *b in @[self.duplicateButton,self.saveButton,self.deleteButton]){
+        UIPanGestureRecognizer *bp=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(buttonsPanned:)];
+        bp.minimumNumberOfTouches=1;
+        [b addGestureRecognizer:bp];
+    }
+}
+- (void)buttonsPanned:(UIPanGestureRecognizer *)pan {
+    if(!PCWConfigInteger(@"buttonCustom",0))return;
+    if(pan.state==UIGestureRecognizerStateBegan){
+        _dragOrigin=self.duplicateButton.frame.origin;
+        _hasDragOrigin=YES;
+    }
+    if(!_hasDragOrigin)return;
+    CGPoint translation=[pan translationInView:self.view];
+    CGRect bounds=self.view.bounds;
+    CGPoint origin=CGPointMake(_dragOrigin.x+translation.x,_dragOrigin.y+translation.y);
+    origin.x=MAX(0.0,MIN(origin.x,CGRectGetWidth(bounds)-60.0));
+    origin.y=MAX(0.0,MIN(origin.y,CGRectGetHeight(bounds)-40.0));
+    PCWConfigSetObject(@"buttonX",@(origin.x/MAX(1.0,CGRectGetWidth(bounds))));
+    PCWConfigSetObject(@"buttonY",@(origin.y/MAX(1.0,CGRectGetHeight(bounds))));
+    [self.view setNeedsLayout];
 }
 - (void)previewPanned:(UIPanGestureRecognizer *)pan {
     if(!PCWConfigInteger(@"monitorCustom",0))return;
@@ -254,8 +275,10 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     CGPoint origin=CGPointMake(_dragOrigin.x+translation.x,_dragOrigin.y+translation.y);
     CGRect bounds=self.view.bounds; UIEdgeInsets safe=self.view.safeAreaInsets;
     BOOL vertical=PCWConfigInteger(@"buttonLayout",0)==1;
-    CGFloat panelW=vertical?158.0+5.0+64.0:158.0;
-    CGFloat panelH=vertical?320.0:320.0+8.0+34.0;
+    CGFloat pScale=MAX(0.6,MIN(1.5,PCWConfigDouble(@"previewScale",1.0)));
+    CGFloat bScale=MAX(0.7,MIN(1.6,PCWConfigDouble(@"buttonScale",1.0)));
+    CGFloat panelW=vertical?158.0*pScale+5.0+64.0*bScale:158.0*pScale;
+    CGFloat panelH=vertical?320.0*pScale:320.0*pScale+8.0+34.0*bScale;
     origin.x=MAX(4.0,MIN(origin.x,CGRectGetWidth(bounds)-panelW-4.0));
     origin.y=MAX(safe.top+4.0,MIN(origin.y,CGRectGetHeight(bounds)-safe.bottom-panelH-4.0));
     PCWConfigSetObject(@"monitorX",@(origin.x/MAX(1.0,CGRectGetWidth(bounds)-panelW)));
@@ -317,9 +340,11 @@ static void PCWSetSnapshotExcluded(UIView *view) {
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGRect bounds=self.view.bounds; UIEdgeInsets safe=self.view.safeAreaInsets;
-    CGFloat previewW=158.0, previewH=320.0, buttonH=34.0, gapY=8.0, side=10.0, buttonGap=5.0;
+    CGFloat pScale=MAX(0.6,MIN(1.5,PCWConfigDouble(@"previewScale",1.0)));
+    CGFloat bScale=MAX(0.7,MIN(1.6,PCWConfigDouble(@"buttonScale",1.0)));
+    CGFloat previewW=158.0*pScale, previewH=320.0*pScale, buttonH=34.0*bScale, gapY=8.0, side=10.0, buttonGap=5.0;
     BOOL vertical=PCWConfigInteger(@"buttonLayout",0)==1;
-    CGFloat panelW=vertical?previewW+buttonGap+64.0:previewW;
+    CGFloat panelW=vertical?previewW+buttonGap+64.0*bScale:previewW;
     CGFloat panelH=vertical?previewH:previewH+gapY+buttonH;
     CGFloat x=side, y=CGRectGetHeight(bounds)-safe.bottom-10.0-panelH;
     if(PCWConfigInteger(@"monitorCustom",0)&&PCWConfigObject(@"monitorX")){
@@ -337,17 +362,25 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     y=MAX(safe.top+4.0,MIN(y,CGRectGetHeight(bounds)-safe.bottom-panelH-4.0));
     self.previewView.frame=CGRectMake(x,y,previewW,previewH);
     self.loadingLabel.frame=self.previewView.frame;
+    CGFloat groupX=x, groupY=y;
+    if(PCWConfigInteger(@"buttonCustom",0)&&PCWConfigObject(@"buttonX")){
+        groupX=PCWConfigDouble(@"buttonX",0)*CGRectGetWidth(bounds);
+        groupY=PCWConfigDouble(@"buttonY",0)*CGRectGetHeight(bounds);
+    }
     if(vertical){
-        CGFloat bw=64.0, bh=44.0, bx=x+previewW+buttonGap;
-        self.duplicateButton.frame=CGRectMake(bx,y,bw,bh);
-        self.saveButton.frame=CGRectMake(bx,y+bh+buttonGap,bw,bh);
-        self.deleteButton.frame=CGRectMake(bx,y+(bh+buttonGap)*2.0,bw,bh);
+        CGFloat bw=64.0*bScale, bh=44.0*bScale;
+        CGFloat bx=PCWConfigInteger(@"buttonCustom",0)?groupX:x+previewW+buttonGap;
+        CGFloat by=PCWConfigInteger(@"buttonCustom",0)?groupY:y;
+        self.duplicateButton.frame=CGRectMake(bx,by,bw,bh);
+        self.saveButton.frame=CGRectMake(bx,by+bh+buttonGap,bw,bh);
+        self.deleteButton.frame=CGRectMake(bx,by+(bh+buttonGap)*2.0,bw,bh);
     }else{
-        CGFloat buttonW=(previewW-buttonGap*2.0)/3.0;
-        CGFloat by=y+previewH+gapY;
-        self.duplicateButton.frame=CGRectMake(x,by,buttonW,buttonH);
-        self.saveButton.frame=CGRectMake(x+buttonW+buttonGap,by,buttonW,buttonH);
-        self.deleteButton.frame=CGRectMake(x+(buttonW+buttonGap)*2.0,by,buttonW,buttonH);
+        CGFloat buttonW=(previewW-buttonGap*2.0)/3.0*bScale;
+        CGFloat bx=PCWConfigInteger(@"buttonCustom",0)?groupX:x;
+        CGFloat by=PCWConfigInteger(@"buttonCustom",0)?groupY:y+previewH+gapY;
+        self.duplicateButton.frame=CGRectMake(bx,by,buttonW,buttonH);
+        self.saveButton.frame=CGRectMake(bx+buttonW+buttonGap,by,buttonW,buttonH);
+        self.deleteButton.frame=CGRectMake(bx+(buttonW+buttonGap)*2.0,by,buttonW,buttonH);
     }
 }
 - (void)copyTapped { PCWMonitorCopyTapped(); }
@@ -822,11 +855,11 @@ static void PCWTick(void) {
                 }
             }
             if (appended) {
-                UIImage *preview = [gPCWAccumulator previewImageWithMaxSize:CGSizeMake(264, 528)];
+                UIImage *preview = [gPCWAccumulator previewImageWithMaxSize:CGSizeMake(474, 960)];
                 if (preview) {
-                    if (gPCWFrameMockup.length) preview = SSMockupPreviewImage(preview, gPCWFrameMockup, CGSizeMake(264, 528)) ?: preview;
+                    if (gPCWFrameMockup.length) preview = SSMockupPreviewImage(preview, gPCWFrameMockup, CGSizeMake(474, 960)) ?: preview;
                     else if (gPCWFrameTemplate != SSFrameTemplateNone) preview = SSApplyFrameTemplate(preview, gPCWFrameTemplate) ?: preview;
-                    preview = PCWDownsamplePreview(preview, CGSizeMake(264, 528));
+                    preview = PCWDownsamplePreview(preview, CGSizeMake(474, 960));
                 }
                 if (preview) {
                     dispatch_async(dispatch_get_main_queue(), ^{

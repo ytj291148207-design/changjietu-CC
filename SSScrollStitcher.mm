@@ -446,7 +446,7 @@ static NSInteger SSTopInsetRows(NSInteger h) {
     CGSize outputSize=CGSizeMake((CGFloat)outW,(CGFloat)outH);
     UIImage *input=[UIImage imageWithCGImage:source scale:1.0 orientation:UIImageOrientationUp];
     UIImage *preview=[[[UIGraphicsImageRenderer alloc] initWithSize:outputSize format:format] imageWithActions:^(UIGraphicsImageRendererContext *context) {
-        CGContextSetInterpolationQuality(context.CGContext,kCGInterpolationLow);
+        CGContextSetInterpolationQuality(context.CGContext,kCGInterpolationHigh);
         [input drawInRect:CGRectMake(0,0,outputSize.width,outputSize.height)];
     }];
     CGImageRelease(source);
