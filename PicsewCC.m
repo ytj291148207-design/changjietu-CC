@@ -285,9 +285,9 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     CGFloat bScale=MAX(0.7,MIN(1.6,PCWConfigDouble(@"buttonScale",1.0)));
     CGFloat panelW=vertical?158.0*pScale+5.0+64.0*bScale:158.0*pScale;
     CGFloat panelH=vertical?320.0*pScale:320.0*pScale+8.0+34.0*bScale;
-    origin.x=MAX(4.0,MIN(origin.x,CGRectGetWidth(bounds)-panelW-4.0));
+    origin.x=MAX(4.0,MIN(origin.x,CGRectGetWidth(bounds)-158.0*pScale-4.0));
     origin.y=MAX(safe.top+4.0,MIN(origin.y,CGRectGetHeight(bounds)-safe.bottom-panelH-4.0));
-    PCWConfigSetObject(@"monitorX",@(origin.x/MAX(1.0,CGRectGetWidth(bounds)-panelW)));
+    PCWConfigSetObject(@"monitorX",@(origin.x/MAX(1.0,CGRectGetWidth(bounds)-158.0*pScale)));
     PCWConfigSetObject(@"monitorY",@(origin.y/MAX(1.0,CGRectGetHeight(bounds)-panelH)));
     [self.view setNeedsLayout];
 }
@@ -354,7 +354,7 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     CGFloat panelH=vertical?previewH:previewH+gapY+buttonH;
     CGFloat x=side, y=CGRectGetHeight(bounds)-safe.bottom-10.0-panelH;
     if(PCWConfigInteger(@"monitorCustom",0)&&PCWConfigObject(@"monitorX")){
-        x=PCWConfigDouble(@"monitorX",0)*MAX(1.0,CGRectGetWidth(bounds)-panelW);
+        x=PCWConfigDouble(@"monitorX",0)*MAX(1.0,CGRectGetWidth(bounds)-previewW);
         y=PCWConfigDouble(@"monitorY",0)*MAX(1.0,CGRectGetHeight(bounds)-panelH);
     }else{
         switch(PCWConfigInteger(@"monitorPosition",0)){
@@ -364,7 +364,7 @@ static void PCWSetSnapshotExcluded(UIView *view) {
             default: break;                                                        // 左下
         }
     }
-    x=MAX(4.0,MIN(x,CGRectGetWidth(bounds)-panelW-4.0));
+    x=MAX(4.0,MIN(x,CGRectGetWidth(bounds)-previewW-4.0));
     y=MAX(safe.top+4.0,MIN(y,CGRectGetHeight(bounds)-safe.bottom-panelH-4.0));
     self.previewView.frame=CGRectMake(x,y,previewW,previewH);
     self.loadingLabel.frame=self.previewView.frame;
@@ -375,7 +375,7 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     }
     if(vertical){
         CGFloat bw=64.0*bScale, bh=44.0*bScale;
-        CGFloat bx=PCWConfigInteger(@"buttonCustom",0)?groupX:x+previewW+buttonGap;
+        CGFloat bx=PCWConfigInteger(@"buttonCustom",0)?groupX:(x+previewW+buttonGap+bw>CGRectGetWidth(bounds)-4.0?x-buttonGap-bw:x+previewW+buttonGap);
         CGFloat by=PCWConfigInteger(@"buttonCustom",0)?groupY:y;
         self.duplicateButton.frame=CGRectMake(bx,by,bw,bh);
         self.saveButton.frame=CGRectMake(bx,by+bh+buttonGap,bw,bh);
