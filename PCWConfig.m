@@ -155,3 +155,8 @@ CGFloat PCWButtonIconScale(void) {
     double v = PCWConfigDouble(@"btnIconScale", 1.0);
     return (CGFloat)fmax(0.5, fmin(2.0, v));
 }
+
+CGFloat PCWButtonTextScale(void) {
+    double v = PCWConfigDouble(@"btnTextScale", 1.0);
+    return (CGFloat)fmax(0.5, fmin(2.0, v));
+}

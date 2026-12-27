@@ -25,5 +25,6 @@ CGFloat PCWButtonBackgroundAlpha(NSString *kind);
 UIImage *PCWButtonIcon(NSString *kind, CGFloat pointSize);
 UIColor *PCWButtonIconColor(NSString *kind);
 CGFloat PCWButtonIconScale(void);
+CGFloat PCWButtonTextScale(void);
 
 NS_ASSUME_NONNULL_END

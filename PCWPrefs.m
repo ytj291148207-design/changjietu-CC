@@ -823,13 +823,13 @@ static NSBundle *PCWPrefsBundle(void) {
     UIButton *_previewCopy, *_previewSave, *_previewDelete;
     UIColorWell *_bgWell, *_textWell, *_iconWell;
     PCWPillLabel *_bgHexPill, *_textHexPill, *_iconHexPill;
-    UISlider *_radiusSlider, *_alphaSlider, *_iconSizeSlider;
+    UISlider *_radiusSlider, *_alphaSlider, *_iconSizeSlider, *_textSizeSlider;
     UISegmentedControl *_layoutSeg;
     UISegmentedControl *_displaySeg;
     UISwitch *_customSwitch, *_buttonCustomSwitch;
     UISlider *_previewSizeSlider, *_buttonSizeSlider;
     PCWPillLabel *_previewSizePill, *_buttonSizePill;
-    PCWPillLabel *_radiusPill, *_alphaPill, *_iconSizePill;
+    PCWPillLabel *_radiusPill, *_alphaPill, *_iconSizePill, *_textSizePill;
 }
 
 - (NSArray<NSString *> *)targetKinds {
@@ -872,7 +872,7 @@ static NSBundle *PCWPrefsBundle(void) {
     config.background = bg;
     config.titleTextAttributesTransformer = ^NSDictionary<NSAttributedStringKey,id> *(NSDictionary<NSAttributedStringKey,id> *incoming) {
         NSMutableDictionary<NSAttributedStringKey,id> *out = [incoming mutableCopy];
-        out[NSFontAttributeName] = [UIFont systemFontOfSize:10.5 weight:UIFontWeightSemibold];
+        out[NSFontAttributeName] = [UIFont systemFontOfSize:10.5 * PCWButtonTextScale() weight:UIFontWeightSemibold];
         return out;
     };
     button.configuration = config;
@@ -889,6 +889,8 @@ static NSBundle *PCWPrefsBundle(void) {
     _iconHexPill.text = PCWHexFromColor(PCWButtonIconColor(kind));
     _iconSizeSlider.value = (float)(PCWButtonIconScale() * 100.0);
     _iconSizePill.text = [NSString stringWithFormat:@"%.0f%%", PCWButtonIconScale() * 100.0];
+    _textSizeSlider.value = (float)(PCWButtonTextScale() * 100.0);
+    _textSizePill.text = [NSString stringWithFormat:@"%.0f%%", PCWButtonTextScale() * 100.0];
     _bgHexPill.text = PCWHexFromColor(PCWButtonBackgroundColor(kind));
     _textHexPill.text = PCWHexFromColor(PCWButtonTextColor(kind));
     CGFloat radius = PCWButtonCornerRadius(kind);
@@ -1054,6 +1056,14 @@ static NSBundle *PCWPrefsBundle(void) {
     [_iconSizeSlider addTarget:self action:@selector(btnIconSizeChanged:) forControlEvents:UIControlEventValueChanged];
     [buttonCard addArrangedSubview:[self sliderRow:@"图标大小" slider:_iconSizeSlider pill:_iconSizePill]];
 
+    _textSizePill = [self valuePillWithText:@"100%"];
+    _textSizeSlider = [UISlider new];
+    _textSizeSlider.minimumValue = 50.0f;
+    _textSizeSlider.maximumValue = 200.0f;
+    _textSizeSlider.continuous = YES;
+    [_textSizeSlider addTarget:self action:@selector(btnTextSizeChanged:) forControlEvents:UIControlEventValueChanged];
+    [buttonCard addArrangedSubview:[self sliderRow:@"文字大小" slider:_textSizeSlider pill:_textSizePill]];
+
     _radiusPill = [self valuePillWithText:@"12 pt"];
     _radiusSlider = [UISlider new];
     _radiusSlider.minimumValue = 0.0f;
@@ -1181,6 +1191,11 @@ static NSBundle *PCWPrefsBundle(void) {
     if (!well.selectedColor) return;
     NSString *hex = PCWHexFromColor(well.selectedColor);
     for (NSString *kind in [self targetKinds]) PCWConfigSetObject([@"btnIcon_" stringByAppendingString:kind], hex);
+    [self refreshPreview];
+}
+- (void)btnTextSizeChanged:(UISlider *)slider {
+    float v = roundf(slider.value); slider.value = v;
+    PCWConfigSetObject(@"btnTextScale", @(v / 100.0));
     [self refreshPreview];
 }
 - (void)btnIconSizeChanged:(UISlider *)slider {

@@ -394,7 +394,7 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     config.imageColorTransformer=^UIColor *(UIColor *incoming){ return tint; };
     config.titleTextAttributesTransformer=^NSDictionary<NSAttributedStringKey,id> *(NSDictionary<NSAttributedStringKey,id> *incoming) {
         NSMutableDictionary<NSAttributedStringKey,id> *out=[incoming mutableCopy];
-        out[NSFontAttributeName]=[UIFont systemFontOfSize:10.5*scale weight:UIFontWeightSemibold];
+        out[NSFontAttributeName]=[UIFont systemFontOfSize:10.5*scale*PCWButtonTextScale() weight:UIFontWeightSemibold];
         return out;
     };
     button.configuration=config;
