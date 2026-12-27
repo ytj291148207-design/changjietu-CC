@@ -177,8 +177,14 @@ static int SSFindOffset(const uint8_t *a,const uint8_t *b,int w,int h,double &qu
     // gradient pages produce confident large-delta aliases; the true
     // per-frame delta is almost always the smallest plausible one.
     quality=top;best=verified[0].second;
+    // Velocity continuity beats smallest-motion: on repeated-row lists a
+    // fast fling aliases to a tiny delta and capture appears to stop.
+    // Among near-best scores pick the one closest to the previous delta.
     for(auto &pr:verified){
-        if(pr.first>=top-0.03&&std::abs(pr.second)<std::abs(best))best=pr.second;
+        if(pr.first<top-0.03)continue;
+        if(hintDelta!=0){
+            if(std::abs(pr.second-hintDelta)<std::abs(best-hintDelta))best=pr.second;
+        }else if(std::abs(pr.second)<std::abs(best))best=pr.second;
     }
     return best;
 }
