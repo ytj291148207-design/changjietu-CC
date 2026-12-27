@@ -157,6 +157,7 @@ static int SSFindOffset(const uint8_t *a,const uint8_t *b,int w,int h,double &qu
     };
     if(hintDelta!=0&&std::abs(hintDelta)<=maxD)candidates.push_back(hintDelta);
     int best=0;
+    std::vector<std::pair<double,int>> verified;
     for(int cand:candidates){
         // refine candidate on profile first
         double pq=-2.0;int refined=cand;
@@ -166,8 +167,18 @@ static int SSFindOffset(const uint8_t *a,const uint8_t *b,int w,int h,double &qu
         }
         for(int d=refined-2;d<=refined+2;d++){
             double sc=zncc(d);
-            if(sc>quality){quality=sc;best=d;}
+            if(sc>-1.0)verified.push_back({sc,d});
         }
+    }
+    if(verified.empty())return 0;
+    double top=-2.0;
+    for(auto &pr:verified)top=std::max(top,pr.first);
+    // Occam: among near-best scores prefer the smallest motion. Sparse
+    // gradient pages produce confident large-delta aliases; the true
+    // per-frame delta is almost always the smallest plausible one.
+    quality=top;best=verified[0].second;
+    for(auto &pr:verified){
+        if(pr.first>=top-0.03&&std::abs(pr.second)<std::abs(best))best=pr.second;
     }
     return best;
 }
@@ -333,8 +344,8 @@ static NSInteger SSTopInsetRows(NSInteger h) {
         double now=CFAbsoluteTimeGetCurrent();
         double dt=now-self.lastAppendTime;
         if(dt<0)dt=0; if(dt>1.0)dt=1.0;
-        double maxDelta=h*(0.06+dt*3.0);
-        if(std::abs(delta)>maxDelta&&quality<0.93){
+        double maxDelta=h*(0.03+dt*1.5);
+        if(std::abs(delta)>maxDelta&&quality<0.97){
             self.badPairs++;
             return NO;
         }
