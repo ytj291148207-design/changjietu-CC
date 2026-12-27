@@ -860,6 +860,8 @@ static NSBundle *PCWPrefsBundle(void) {
     NSInteger displayMode = PCWConfigInteger(@"btnDisplayMode", 0);
     config.title = displayMode == 1 ? nil : title;
     config.image = displayMode == 2 ? nil : PCWButtonIcon(kind, displayMode == 1 ? 20.0 : 13.0);
+    UIColor *iconTint = PCWButtonTextColor(kind);
+    config.imageColorTransformer = ^UIColor *(UIColor *incoming) { return iconTint; };
     config.imagePadding = 2.5;
     config.contentInsets = NSDirectionalEdgeInsetsMake(4.0, 2.0, 4.0, 2.0);
     config.cornerStyle = UIButtonConfigurationCornerStyleFixed;
