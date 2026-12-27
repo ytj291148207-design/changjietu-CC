@@ -196,18 +196,38 @@ static double SSZNCC(const Gray &a, const Gray &b, int dy) {
 
 - (UIImage *)previewImageWithMaxSize:(CGSize)maxSize {
     if (!self.started || self.finished || maxSize.width <= 0 || maxSize.height <= 0) return nil;
-    UIImage *full = [self imageFromCanvasRows:self.totalRows];
-    if (!full) return nil;
+    // Sample canvas directly into the thumbnail: never materialize a
+    // full-size image per frame, that was stalling capture at 60fps.
     CGFloat s = MIN(maxSize.width / self.width, maxSize.height / self.totalRows);
-    if (s >= 1) return full;
-    CGSize out = CGSizeMake(floor(self.width * s), floor(self.totalRows * s));
-    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
-    fmt.scale = 1; fmt.opaque = YES;
-    return [[[UIGraphicsImageRenderer alloc] initWithSize:out format:fmt]
-        imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-            CGContextSetInterpolationQuality(ctx.CGContext, kCGInterpolationHigh);
-            [full drawInRect:CGRectMake(0, 0, out.width, out.height)];
-        }];
+    if (s > 1) s = 1;
+    int outW = std::max(1, (int)floor(self.width * s));
+    int outH = std::max(1, (int)floor(self.totalRows * s));
+    NSMutableData *thumb = [NSMutableData dataWithLength:(size_t)outW * outH * 4];
+    const uint8_t *src = (const uint8_t *)self.canvas.bytes;
+    uint8_t *dst = (uint8_t *)thumb.mutableBytes;
+    size_t rowBytes = (size_t)self.width * 4;
+    NSInteger availRows = self.canvas.length / rowBytes;
+    for (int y = 0; y < outH; y++) {
+        NSInteger sy = std::min<NSInteger>(availRows - 1, (NSInteger)(y / s));
+        const uint8_t *srow = src + (size_t)sy * rowBytes;
+        uint8_t *drow = dst + (size_t)y * outW * 4;
+        for (int x = 0; x < outW; x++) {
+            NSInteger sx = std::min<NSInteger>(self.width - 1, (NSInteger)(x / s));
+            memcpy(drow + (size_t)x * 4, srow + (size_t)sx * 4, 4);
+        }
+    }
+    CFTypeRef owner = (__bridge_retained CFTypeRef)thumb;
+    CGDataProviderRef provider = CGDataProviderCreateWithData((void *)owner, thumb.bytes,
+                                                              thumb.length, SSProviderRelease);
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGImageRef cg = CGImageCreate((size_t)outW, (size_t)outH, 8, 32, (size_t)outW * 4, cs,
+                                  kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little,
+                                  provider, NULL, false, kCGRenderingIntentDefault);
+    CGColorSpaceRelease(cs); CGDataProviderRelease(provider);
+    if (!cg) return nil;
+    UIImage *img = [UIImage imageWithCGImage:cg scale:1 orientation:UIImageOrientationUp];
+    CGImageRelease(cg);
+    return img;
 }
 
 - (UIImage *)finish {
