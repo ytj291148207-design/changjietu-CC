@@ -349,7 +349,6 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     CGFloat bScale=MAX(0.6,MIN(1.2,PCWConfigDouble(@"buttonScale",1.0)));
     CGFloat previewW=158.0*pScale, previewH=320.0*pScale, buttonH=34.0*bScale, gapY=8.0, side=10.0, buttonGap=5.0;
     BOOL vertical=PCWConfigInteger(@"buttonLayout",0)==1;
-    CGFloat panelW=vertical?previewW+buttonGap+64.0*bScale:previewW;
     CGFloat panelH=vertical?previewH:previewH+gapY+buttonH;
     CGFloat x=side, y=CGRectGetHeight(bounds)-safe.bottom-10.0-panelH;
     if(PCWConfigInteger(@"monitorCustom",0)&&PCWConfigObject(@"monitorX")){
