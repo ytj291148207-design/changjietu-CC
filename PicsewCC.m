@@ -375,7 +375,7 @@ static void PCWSetSnapshotExcluded(UIView *view) {
         self.saveButton.frame=CGRectMake(bx,by+bh+buttonGap,bw,bh);
         self.deleteButton.frame=CGRectMake(bx,by+(bh+buttonGap)*2.0,bw,bh);
     }else{
-        CGFloat buttonW=(previewW-buttonGap*2.0)/3.0*bScale;
+        CGFloat buttonW=(158.0-buttonGap*2.0)/3.0*bScale;
         CGFloat bx=PCWConfigInteger(@"buttonCustom",0)?groupX:x;
         CGFloat by=PCWConfigInteger(@"buttonCustom",0)?groupY:y+previewH+gapY;
         self.duplicateButton.frame=CGRectMake(bx,by,buttonW,buttonH);
