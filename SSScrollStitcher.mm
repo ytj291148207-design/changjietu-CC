@@ -112,8 +112,8 @@ static double SSProfileScore(const std::vector<float>&a,const std::vector<float>
 
 static int SSFindOffset(const uint8_t *a,const uint8_t *b,int w,int h,double &quality,int hintDelta) {
     quality=-2.0;
-    const int contentTop=h*14/100;
-    const int contentBottom=h*88/100;
+    const int contentTop=h*20/100;
+    const int contentBottom=h*80/100;
     // Stage 1: every-row profile derivative proposes candidate offsets.
     // Stage 2: dense 2-D edge correlation verifies each candidate. Neither
     // alone survives QQ-style pages (fixed gradient + sparse bubbles):
@@ -235,7 +235,7 @@ static NSInteger SSTopInsetRows(NSInteger h) {
     // Reserve the whole fixed top chrome (status bar + navigation bar/search
     // field), not just the status bar. Otherwise fast scrolls copy the fixed
     // navigation bar into the middle of the stitched image.
-    NSInteger chrome=(NSInteger)llround(h*0.14);
+    NSInteger chrome=(NSInteger)llround(h*0.20);
     if(chrome>rows) rows=chrome;
     if(rows>h/3) rows=h/3;
     return rows;
@@ -386,7 +386,7 @@ static NSInteger SSTopInsetRows(NSInteger h) {
         // 从下往上录（反向滚动）时，底部固定栏（输入框/工具栏）不能写进
         // 画布：每 prepend 一次，上一帧写下的固定栏就被顶到中间一截，
         // 形成重复工具栏并盖住内容。只写内容区，画布底部保留首帧的底栏。
-        NSInteger sourceEnd=h-h*11/100;
+        NSInteger sourceEnd=h-h*20/100;
         NSInteger sourceRows=MAX(0,sourceEnd-sourceStart);
         NSInteger destStart=next+sourceStart;
         NSInteger canvasRows=(NSInteger)(self.pageData.length/rowBytes);
