@@ -426,124 +426,23 @@ UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName) {
 }
 
 UIImage *SSMockupPreviewImage(UIImage *screenshot, NSString *fileName, CGSize maxSize) {
-    if (!screenshot.CGImage || fileName.length == 0) return screenshot;
-    NSDictionary *item = SSManifest()[fileName];
-    UIImage *frameImage = SSMockupFrame(fileName);
-    CGImageRef frame = frameImage.CGImage;
-    NSArray *sizeArr = item[@"size"], *screenArr = item[@"screen"];
-    if (!frame || sizeArr.count != 2 || screenArr.count != 4) return screenshot;
-    NSInteger W = [sizeArr[0] integerValue], H = [sizeArr[1] integerValue];
-    NSInteger x0 = [screenArr[0] integerValue], y0 = [screenArr[1] integerValue];
-    NSInteger x1 = [screenArr[2] integerValue], y1 = [screenArr[3] integerValue];
-    NSInteger screenW = x1 - x0;
-    NSInteger screenH = y1 - y0;
-    if (W <= 0 || H <= 0 || screenW <= 0 || screenH <= 0) return screenshot;
-    CGFloat shotScale = (CGFloat)screenW / CGImageGetWidth(screenshot.CGImage);
-    NSInteger longH = (NSInteger)lrint(screenshot.size.height * shotScale);
-    NSInteger topCut = item[@"topCut"] ? [item[@"topCut"] integerValue] : y0;
-    NSInteger bottomCut = item[@"bottomCut"] ? [item[@"bottomCut"] integerValue] : y1;
-    if (topCut < y0 || topCut > y1) topCut = y0;
-    if (bottomCut < topCut || bottomCut > y1) bottomCut = y1;
-    NSInteger outRows = y0 + longH + (H - y1);
-    if (outRows <= 0) return screenshot;
-    CGFloat scale = MIN(1.0, MIN(maxSize.width / W, maxSize.height / outRows));
-    if (scale <= 0) return screenshot;
-    CGSize out = CGSizeMake(MAX(1.0, ceil(W * scale)), MAX(1.0, ceil(outRows * scale)));
+    // Preview uses the exact same composition as the saved image, then
+    // downsamples. The previous separate preview geometry diverged and
+    // produced an all-white interior.
+    UIImage *full = SSApplyMockupFrame(screenshot, fileName);
+    if (!full || full == screenshot) return full;
+    CGFloat scale = MIN(1.0, MIN(maxSize.width / full.size.width,
+                                 maxSize.height / full.size.height));
+    if (scale >= 0.999) return full;
+    CGSize out = CGSizeMake(MAX(1.0, floor(full.size.width * scale)),
+                            MAX(1.0, floor(full.size.height * scale)));
     UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
     format.scale = 1.0; format.opaque = NO;
-    return [[[UIGraphicsImageRenderer alloc] initWithSize:out format:format] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-        CGContextRef cg = ctx.CGContext;
-        // Mirror SSApplyMockupFrame's piecewise geometry and draw order. Crop
-        // top/bottom bands, stretch the rail strip, and clip the image to the
-        // screen cut-out; do not stretch the frame PNG as a whole.
-        CGFloat topH = topCut * scale;
-        CGFloat bottomH = (H - bottomCut) * scale;
-        CGFloat stripY = item[@"stripY"] ? [item[@"stripY"] doubleValue] : (topCut + bottomCut) / 2.0;
-        NSInteger stripIY = (NSInteger)stripY;
-        if (stripIY < topCut || stripIY + 12 > bottomCut) stripIY = MAX(topCut, (topCut + bottomCut) / 2 - 6);
-        NSInteger stripIH = MIN(12, bottomCut - stripIY);
-        if (stripIH < 2) stripIH = 2;
-
-        CGRect opening = SSOpeningRect(fileName, frame, (int)W, (int)H, (int)x0, (int)y0, (int)x1, (int)y1);
-        CGFloat holeTop = opening.origin.y * scale;
-        CGFloat holeH = (longH - (opening.origin.y - y0) - (y1 - CGRectGetMaxY(opening))) * scale;
-        if (holeH < 1) holeH = longH * scale;
-        CGRect hole = CGRectMake(opening.origin.x * scale, holeTop, opening.size.width * scale, holeH);
-            UIBezierPath *clip = [UIBezierPath bezierPathWithRect:hole];
-        CGContextSaveGState(cg);
-        CGContextAddPath(cg, clip.CGPath);
-        CGContextClip(cg);
-        CGContextSetInterpolationQuality(cg, kCGInterpolationLow);
-        [screenshot drawInRect:hole];
-        CGContextRestoreGState(cg);
-
-        CGFloat railBottom = out.height - bottomH;
-        if (railBottom > topH) {
-            CGImageRef rails = SSCrop(frame, CGRectMake(0, stripIY, W, stripIH));
-            if (rails) {
-                CGContextSetInterpolationQuality(cg, kCGInterpolationNone);
-                [[UIImage imageWithCGImage:rails scale:1.0 orientation:UIImageOrientationUp]
-                    drawInRect:CGRectMake(0, topH, out.width, railBottom - topH)];
-                CGImageRelease(rails);
-            }
-        }
-        if (topCut > 0) {
-            CGImageRef top = SSCrop(frame, CGRectMake(0, 0, W, topCut));
-            if (top) {
-                [[UIImage imageWithCGImage:top scale:1.0 orientation:UIImageOrientationUp]
-                    drawInRect:CGRectMake(0, 0, out.width, topH)];
-                CGImageRelease(top);
-            }
-        }
-        if (H - bottomCut > 0) {
-            CGImageRef bottom = SSCrop(frame, CGRectMake(0, bottomCut, W, H - bottomCut));
-            if (bottom) {
-                [[UIImage imageWithCGImage:bottom scale:1.0 orientation:UIImageOrientationUp]
-                    drawInRect:CGRectMake(0, out.height - bottomH, out.width, bottomH)];
-                CGImageRelease(bottom);
-            }
-        }
-        // Silhouette mask (same as SSApplyMockupFrame): erase anything
-        // outside the handset outline so corners never leak in preview.
-        UIGraphicsImageRendererFormat *maskFormat = [UIGraphicsImageRendererFormat defaultFormat];
-        maskFormat.scale = 1.0; maskFormat.opaque = NO;
-        UIImage *mask = [[[UIGraphicsImageRenderer alloc] initWithSize:out format:maskFormat]
-            imageWithActions:^(UIGraphicsImageRendererContext *mctx) {
-                CGContextRef mcg = mctx.CGContext;
-                [[UIColor whiteColor] setFill];
-                [clip fill];
-                if (railBottom > topH) {
-                    CGImageRef rails = SSCrop(frame, CGRectMake(0, stripIY, W, stripIH));
-                    if (rails) {
-                        [[UIImage imageWithCGImage:rails scale:1.0 orientation:UIImageOrientationUp]
-                            drawInRect:CGRectMake(0, topH, out.width, railBottom - topH)];
-                        CGImageRelease(rails);
-                    }
-                }
-                if (topCut > 0) {
-                    CGImageRef top = SSCrop(frame, CGRectMake(0, 0, W, topCut));
-                    if (top) {
-                        [[UIImage imageWithCGImage:top scale:1.0 orientation:UIImageOrientationUp]
-                            drawInRect:CGRectMake(0, 0, out.width, topH)];
-                        CGImageRelease(top);
-                    }
-                }
-                if (H - bottomCut > 0) {
-                    CGImageRef bottom = SSCrop(frame, CGRectMake(0, bottomCut, W, H - bottomCut));
-                    if (bottom) {
-                        [[UIImage imageWithCGImage:bottom scale:1.0 orientation:UIImageOrientationUp]
-                            drawInRect:CGRectMake(0, out.height - bottomH, out.width, bottomH)];
-                        CGImageRelease(bottom);
-                    }
-                }
-                (void)mcg;
-            }];
-        CGContextSaveGState(cg);
-        CGContextSetBlendMode(cg, kCGBlendModeDestinationIn);
-        [mask drawInRect:CGRectMake(0, 0, out.width, out.height)];
-        CGContextRestoreGState(cg);
-        CGContextSetInterpolationQuality(cg, kCGInterpolationHigh);
-    }];
+    return [[[UIGraphicsImageRenderer alloc] initWithSize:out format:format]
+        imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+            CGContextSetInterpolationQuality(ctx.CGContext, kCGInterpolationHigh);
+            [full drawInRect:CGRectMake(0, 0, out.width, out.height)];
+        }];
 }
 
 void SSWarmMockupCache(NSString *fileName) {
