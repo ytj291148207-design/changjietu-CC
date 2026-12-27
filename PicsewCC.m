@@ -956,8 +956,9 @@ static void PCWStartCapture(void) {
         gPCWDisplayLink.preferredFramesPerSecond = 60;
     }
     [gPCWDisplayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
-    gPCWFastSource = nil;
-    PCWPrepareFastScreenSourceAsync();
+    // Keep the fast source alive between sessions: re-preparing it on
+    // every trigger was the ~1s wait before the first preview frame.
+    if (!gPCWFastSource) PCWPrepareFastScreenSourceAsync();
     PCWSetSelectedProgrammatically(YES);
     NSLog(@"[ScrollshotCC] SpringBoard full-screen capture started; waiting for user save");
 }

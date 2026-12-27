@@ -182,7 +182,7 @@ static double SSZNCC(const Gray &a, const Gray &b, int dy) {
         self.totalRows = next + h;
     }
     // Write content band only; fixed top/bottom chrome comes from edges.
-    NSInteger top = h * 12 / 100, bottom = h * 88 / 100;
+    NSInteger top = h * 25 / 100, bottom = h * 75 / 100;
     uint8_t *dst = (uint8_t *)self.canvas.mutableBytes;
     const uint8_t *src = (const uint8_t *)frame.bytes;
     if (next == 0) top = 0;
