@@ -436,10 +436,12 @@ static void PCWMonitorShow(void) {
         PCWMonitorLowerAfterControlCenterDismisses(window);
     });
 }
+static void PCWPrewarmFastSource(void);
 static void PCWMonitorHide(void) {
     if(![NSThread isMainThread]){dispatch_async(dispatch_get_main_queue(),^{PCWMonitorHide();});return;}
     PCWMonitorWindow *window=gPCWMonitorWindow; gPCWMonitorWindow=nil; gPCWMonitorController=nil;
     if(window){window.hidden=YES;window.rootViewController=nil;}
+    PCWPrewarmFastSource();
 }
 static void PCWMonitorUpdate(UIImage *preview, BOOL busy, BOOL canSave, BOOL retry, BOOL saving) {
     if(![NSThread isMainThread]){dispatch_async(dispatch_get_main_queue(),^{PCWMonitorUpdate(preview,busy,canSave,retry,saving);});return;}
@@ -629,6 +631,21 @@ static void PCWPrepareFastScreenSourceAsync(void) {
                 if (generation != gPCWStartGeneration || !gPCWRecordingActive) return;
                 gPCWFastSource = source;
                 if (!source) NSLog(@"[ScrollshotCC] CARenderServerSnapshot fast source unavailable; using screenshot fallback");
+            });
+        }
+    });
+}
+
+// Prewarm a fresh fast source while idle (after a session ends / at load)
+// so the next trigger captures instantly, like Clippa's preview window.
+static void PCWPrewarmFastSource(void) {
+    CGSize size = UIScreen.mainScreen.bounds.size;
+    CGFloat scale = UIScreen.mainScreen.scale;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        @autoreleasepool {
+            PCWFastScreenSource *source = [[PCWFastScreenSource alloc] initWithSize:size scale:scale excludedContexts:@[]];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (!gPCWRecordingActive && source) gPCWFastSource = source;
             });
         }
     });
