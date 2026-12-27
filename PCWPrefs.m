@@ -22,17 +22,17 @@ static const CGFloat kPCWSpace12 = 12.0;
 static const CGFloat kPCWSpace24 = 24.0;
 
 static const CGFloat kPCWSize16   = 16.0;   // inline small icon
-static const CGFloat kPCWSize32   = 32.0;   // row icon container
+static const CGFloat kPCWSize32   = 26.0;   // row icon container
 static const CGFloat kPCWSize40   = 40.0;   // slider hit container
-static const CGFloat kPCWHeroSize = 80.0;   // header icon (2 × 40)
+static const CGFloat kPCWHeroSize = 56.0;   // header icon (2 × 40)
 
-static const CGFloat kPCWCardGap    = 24.0; // 3 × 8
+static const CGFloat kPCWCardGap    = 14.0; // 3 × 8
 static const CGFloat kPCWCardPad    = 8.0;
-static const CGFloat kPCWRowHeight  = 56.0; // 7 × 8
+static const CGFloat kPCWRowHeight  = 48.0; // 7 × 8
 static const CGFloat kPCWRowPadX    = 16.0;
 static const CGFloat kPCWIconGap    = 12.0; // icon ↔ text
 
-static const CGFloat kPCWRadiusCard  = 24.0;
+static const CGFloat kPCWRadiusCard  = 18.0;
 static const CGFloat kPCWRadiusInner = 16.0; // max(0, 24 - 8)
 static const CGFloat kPCWRadiusIcon  = 8.0;  // max(0, 16 - 8)
 static const CGFloat kPCWRadiusPill  = 12.0;
@@ -311,7 +311,7 @@ static NSBundle *PCWPrefsBundle(void) {
     UILabel *titleLabel = [UILabel new];
     titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
     titleLabel.text = title;
-    titleLabel.font = [UIFont systemFontOfSize:17.0 weight:UIFontWeightMedium];
+    titleLabel.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightMedium];
     titleLabel.textColor = UIColor.labelColor;
     titleLabel.numberOfLines = 1;
     titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
@@ -370,7 +370,7 @@ static NSBundle *PCWPrefsBundle(void) {
         subtitleLabel = [UILabel new];
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = NO;
         subtitleLabel.text = subtitle;
-        subtitleLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightRegular];
+        subtitleLabel.font = [UIFont systemFontOfSize:12.0 weight:UIFontWeightRegular];
         subtitleLabel.textColor = UIColor.secondaryLabelColor;
         subtitleLabel.numberOfLines = 1;
         subtitleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
@@ -404,7 +404,7 @@ static NSBundle *PCWPrefsBundle(void) {
     UILabel *titleLabel = [UILabel new];
     titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
     titleLabel.text = @"滚动长截图";
-    titleLabel.font = [UIFont systemFontOfSize:24.0 weight:UIFontWeightBold];
+    titleLabel.font = [UIFont systemFontOfSize:20.0 weight:UIFontWeightBold];
     titleLabel.textColor = UIColor.labelColor;
     titleLabel.textAlignment = NSTextAlignmentCenter;
 
@@ -938,7 +938,7 @@ static NSBundle *PCWPrefsBundle(void) {
 - (UISegmentedControl *)segmentedWithItems:(NSArray<NSString *> *)items action:(SEL)action {
     UISegmentedControl *seg = [[UISegmentedControl alloc] initWithItems:items];
     seg.translatesAutoresizingMaskIntoConstraints = NO;
-    [seg.heightAnchor constraintEqualToConstant:36.0].active = YES;
+    [seg.heightAnchor constraintEqualToConstant:32.0].active = YES;
     [seg addTarget:self action:action forControlEvents:UIControlEventValueChanged];
     return seg;
 }
@@ -955,7 +955,7 @@ static NSBundle *PCWPrefsBundle(void) {
     for (NSString *hex in hexes) {
         UIButton *swatch = [UIButton buttonWithType:UIButtonTypeSystem];
         swatch.translatesAutoresizingMaskIntoConstraints = NO;
-        [swatch.heightAnchor constraintEqualToConstant:30.0].active = YES;
+        [swatch.heightAnchor constraintEqualToConstant:24.0].active = YES;
         swatch.backgroundColor = PCWColorFromHex(hex, UIColor.grayColor);
         swatch.layer.cornerRadius = 10.0;
         swatch.layer.cornerCurve = kCACornerCurveContinuous;
