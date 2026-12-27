@@ -288,7 +288,28 @@ static CGFloat SSHoleRadius(NSString *fileName, CGImageRef image, int x0, int y0
     }
     return radius;
 }
-UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName) {
+static CGFloat SSOuterRadius(CGImageRef image, int W) {
+    // First opaque pixel in a near-top row = outer corner radius approx.
+    size_t n = (size_t)(W / 2);
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    uint8_t *buf = calloc(n * 4, 1);
+    if (!buf) { CGColorSpaceRelease(cs); return 0; }
+    CGContextRef ctx = CGBitmapContextCreate(buf, n, 1, 8, n * 4, cs,
+                                             kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(cs);
+    if (!ctx) { free(buf); return 0; }
+    CGImageRef crop = SSCrop(image, CGRectMake(0, 2, (CGFloat)n, 1));
+    if (crop) { CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)n, 1), crop); CGImageRelease(crop); }
+    CGContextRelease(ctx);
+    CGFloat radius = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (buf[i * 4 + 3] >= 128) { radius = (CGFloat)i; break; }
+    }
+    free(buf);
+    return radius;
+}
+
+static UIImage *SSApplyMockupFrameScaled(UIImage *screenshot, NSString *fileName, CGFloat outScale) {
     if (!screenshot || fileName.length == 0) return screenshot;
     NSDictionary *item = SSManifest()[fileName];
     if (![item isKindOfClass:[NSDictionary class]]) return screenshot;
@@ -315,11 +336,15 @@ UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName) {
     NSInteger outH = y0 + longH + (H - y1);
     if (outH <= 0) return screenshot;
 
+    if (outScale <= 0 || outScale > 1) outScale = 1;
+    size_t outWpx = (size_t)MAX(1.0, floor(W * outScale));
+    size_t outHpx = (size_t)MAX(1.0, floor(outH * outScale));
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-    CGContextRef ctx = CGBitmapContextCreate(NULL, (size_t)W, (size_t)outH, 8, (size_t)W * 4, cs,
+    CGContextRef ctx = CGBitmapContextCreate(NULL, outWpx, outHpx, 8, outWpx * 4, cs,
                                              kCGImageAlphaPremultipliedLast);
     CGColorSpaceRelease(cs);
     if (!ctx) return screenshot;
+    CGContextScaleCTM(ctx, outScale, outScale);
 
     // CoreGraphics bitmap context: origin bottom-left, y grows upward.
     // Layout is computed in top-left output coordinates and converted:
@@ -363,13 +388,19 @@ UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName) {
     // destination-in. No radius guessing: corners follow the shell art.
     {
         CGColorSpaceRef mcs = CGColorSpaceCreateDeviceRGB();
-        CGContextRef mctx = CGBitmapContextCreate(NULL, (size_t)W, (size_t)outH, 8, (size_t)W * 4, mcs,
+        CGContextRef mctx = CGBitmapContextCreate(NULL, outWpx, outHpx, 8, outWpx * 4, mcs,
                                                   kCGImageAlphaPremultipliedLast);
         CGColorSpaceRelease(mcs);
         if (mctx) {
+            CGContextScaleCTM(mctx, outScale, outScale);
             CGContextClearRect(mctx, CGRectMake(0, 0, W, outH));
             CGContextSetRGBFillColor(mctx, 1, 1, 1, 1);
-            CGContextFillRect(mctx, holeRect);
+            // Silhouette first (outer rounded rect), then subtract shell:
+            // mask = opening only, corners outside shell are erased too.
+            UIBezierPath *silhouette = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, W, outH)
+                                                                  cornerRadius:SSOuterRadius(frame, W)];
+            CGContextAddPath(mctx, silhouette.CGPath);
+            CGContextFillPath(mctx);
             CGContextSetBlendMode(mctx, kCGBlendModeDestinationOut);
             if (railL > 0) {
                 CGImageRef rails = SSCrop(frame, CGRectMake(0, stripY, W, stripH));
@@ -422,24 +453,20 @@ UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName) {
     return result;
 }
 
+UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName) {
+    return SSApplyMockupFrameScaled(screenshot, fileName, 1.0);
+}
+
 UIImage *SSMockupPreviewImage(UIImage *screenshot, NSString *fileName, CGSize maxSize) {
-    // Preview uses the exact same composition as the saved image, then
-    // downsamples. The previous separate preview geometry diverged and
-    // produced an all-white interior.
-    UIImage *full = SSApplyMockupFrame(screenshot, fileName);
-    if (!full || full == screenshot) return full;
-    CGFloat scale = MIN(1.0, MIN(maxSize.width / full.size.width,
-                                 maxSize.height / full.size.height));
-    if (scale >= 0.999) return full;
-    CGSize out = CGSizeMake(MAX(1.0, floor(full.size.width * scale)),
-                            MAX(1.0, floor(full.size.height * scale)));
-    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
-    format.scale = 1.0; format.opaque = NO;
-    return [[[UIGraphicsImageRenderer alloc] initWithSize:out format:format]
-        imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-            CGContextSetInterpolationQuality(ctx.CGContext, kCGInterpolationHigh);
-            [full drawInRect:CGRectMake(0, 0, out.width, out.height)];
-        }];
+    // Compose directly at preview resolution (not full frame size then
+    // downsample) so preview can keep up with 60fps capture.
+    NSDictionary *item = SSManifest()[fileName];
+    NSArray *sizeArr = item[@"size"];
+    if (![item isKindOfClass:[NSDictionary class]] || sizeArr.count != 2) return screenshot;
+    CGFloat W = [sizeArr[0] doubleValue];
+    if (W < 1) return screenshot;
+    CGFloat scale = MIN(1.0, maxSize.width / W);
+    return SSApplyMockupFrameScaled(screenshot, fileName, scale);
 }
 
 void SSWarmMockupCache(NSString *fileName) {
