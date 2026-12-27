@@ -5,6 +5,8 @@
 #import <string.h>
 #import <notify.h>
 #import <QuartzCore/QuartzCore.h>
+#import <AudioToolbox/AudioToolbox.h>
+#import <objc/runtime.h>
 #import "PCWConfig.h"
 #import "SSMockupPicker.h"
 #import "SSFrameRenderer.h"
@@ -490,7 +492,7 @@ static NSBundle *PCWPrefsBundle(void) {
     UIStackView *featureCard = [self addCard];
 
     self.iconRow = [self rowWithIcon:@"ps_widget"
-                               title:@"模块图标"
+                               title:@"口味调节"
                             subtitle:@" "
                            accessory:nil
                              chevron:YES];
@@ -546,7 +548,9 @@ static NSBundle *PCWPrefsBundle(void) {
         PCWConfigSetObject(@"customURL", customURL);
     }
     CGFloat iconSize = fmax(8.0, fmin(48.0, PCWConfigDouble(@"iconSize", 24.0)));
-    self.iconRow.subtitleLabel.text = [NSString stringWithFormat:@"图标大小 %.0f pt", iconSize];
+    NSArray<NSString *> *hapticNames = @[@"关闭", @"轻", @"中", @"强", @"原版"];
+    NSInteger hapticLevel = MAX(0, MIN(4, PCWConfigInteger(@"hapticLevel", 1)));
+    self.iconRow.subtitleLabel.text = [NSString stringWithFormat:@"震动%@ · 按键外观 · 图标 %.0f pt", hapticNames[(NSUInteger)hapticLevel], iconSize];
 
     NSMutableArray<NSString *> *gestures = [NSMutableArray array];
     if (PCWConfigInteger(@"gestureVolumeUp", 0)) [gestures addObject:@"音量+双击"];
@@ -808,16 +812,224 @@ static NSBundle *PCWPrefsBundle(void) {
 
 @end
 
-#pragma mark - Icon page
+#pragma mark - 口味调节 page
 
+@implementation PCWIconSettingsController {
+    UISegmentedControl *_hapticSeg;
+    UISegmentedControl *_targetSeg;      // 0 全部 1 复制 2 保存 3 删除
+    UIButton *_previewCopy, *_previewSave, *_previewDelete;
+    UIColorWell *_bgWell, *_textWell;
+    PCWPillLabel *_bgHexPill, *_textHexPill;
+    UISlider *_radiusSlider, *_alphaSlider;
+    PCWPillLabel *_radiusPill, *_alphaPill;
+}
 
-@implementation PCWIconSettingsController
+- (NSArray<NSString *> *)targetKinds {
+    switch (_targetSeg.selectedSegmentIndex) {
+        case 1: return @[@"copy"];
+        case 2: return @[@"save"];
+        case 3: return @[@"delete"];
+        default: return @[@"copy", @"save", @"delete"];
+    }
+}
+- (NSString *)representativeKind { return [self targetKinds].firstObject; }
+
+- (UIButton *)previewButton:(NSString *)title symbol:(NSString *)symbol kind:(NSString *)kind {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+    button.translatesAutoresizingMaskIntoConstraints = NO;
+    [button.heightAnchor constraintEqualToConstant:34.0].active = YES;
+    button.layer.shadowColor = UIColor.blackColor.CGColor;
+    button.layer.shadowOpacity = 0.28;
+    button.layer.shadowRadius = 6.0;
+    button.layer.shadowOffset = CGSizeMake(0, 2);
+    button.tag = [@[@"copy", @"save", @"delete"] indexOfObject:kind];
+    [self stylePreviewButton:button title:title symbol:symbol kind:kind];
+    return button;
+}
+
+- (void)stylePreviewButton:(UIButton *)button title:(NSString *)title symbol:(NSString *)symbol kind:(NSString *)kind {
+    UIButtonConfiguration *config = [UIButtonConfiguration filledButtonConfiguration];
+    config.title = title;
+    config.image = [UIImage systemImageNamed:symbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:9.0 weight:UIImageSymbolWeightSemibold]];
+    config.imagePadding = 2.5;
+    config.contentInsets = NSDirectionalEdgeInsetsMake(4.0, 2.0, 4.0, 2.0);
+    config.cornerStyle = UIButtonConfigurationCornerStyleFixed;
+    config.baseBackgroundColor = [PCWButtonBackgroundColor(kind) colorWithAlphaComponent:PCWButtonBackgroundAlpha(kind)];
+    config.baseForegroundColor = PCWButtonTextColor(kind);
+    UIBackgroundConfiguration *bg = config.background;
+    bg.cornerRadius = PCWButtonCornerRadius(kind);
+    config.background = bg;
+    config.titleTextAttributesTransformer = ^NSDictionary<NSAttributedStringKey,id> *(NSDictionary<NSAttributedStringKey,id> *incoming) {
+        NSMutableDictionary<NSAttributedStringKey,id> *out = [incoming mutableCopy];
+        out[NSFontAttributeName] = [UIFont systemFontOfSize:10.5 weight:UIFontWeightSemibold];
+        return out;
+    };
+    button.configuration = config;
+}
+
+- (void)refreshPreview {
+    [self stylePreviewButton:_previewCopy title:@"复制" symbol:@"doc.on.doc" kind:@"copy"];
+    [self stylePreviewButton:_previewSave title:@"保存" symbol:@"square.and.arrow.down" kind:@"save"];
+    [self stylePreviewButton:_previewDelete title:@"删除" symbol:@"trash" kind:@"delete"];
+    NSString *kind = [self representativeKind];
+    _bgWell.selectedColor = PCWButtonBackgroundColor(kind);
+    _textWell.selectedColor = PCWButtonTextColor(kind);
+    _bgHexPill.text = PCWHexFromColor(PCWButtonBackgroundColor(kind));
+    _textHexPill.text = PCWHexFromColor(PCWButtonTextColor(kind));
+    CGFloat radius = PCWButtonCornerRadius(kind);
+    CGFloat alpha = PCWButtonBackgroundAlpha(kind);
+    _radiusSlider.value = (float)radius;
+    _radiusPill.text = [NSString stringWithFormat:@"%.0f pt", radius];
+    _alphaSlider.value = (float)(alpha * 100.0);
+    _alphaPill.text = [NSString stringWithFormat:@"%.0f%%", alpha * 100.0];
+}
+
+- (UIView *)previewCard {
+    UIView *card = [UIView new];
+    card.translatesAutoresizingMaskIntoConstraints = NO;
+    card.layer.cornerRadius = kPCWRadiusCard;
+    card.layer.cornerCurve = kCACornerCurveContinuous;
+    card.layer.masksToBounds = YES;
+    CAGradientLayer *gradient = [CAGradientLayer layer];
+    gradient.colors = @[(id)[UIColor colorWithRed:0.16 green:0.35 blue:0.55 alpha:1].CGColor,
+                        (id)[UIColor colorWithRed:0.45 green:0.25 blue:0.55 alpha:1].CGColor,
+                        (id)[UIColor colorWithRed:0.85 green:0.45 blue:0.35 alpha:1].CGColor];
+    gradient.startPoint = CGPointMake(0, 0);
+    gradient.endPoint = CGPointMake(1, 1);
+    [card.layer insertSublayer:gradient atIndex:0];
+    // Keep gradient sized via a layout hook on the card itself.
+    card.tag = 7701;
+    objc_setAssociatedObject(card, "pcwGradient", gradient, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+    UILabel *caption = [UILabel new];
+    caption.translatesAutoresizingMaskIntoConstraints = NO;
+    caption.text = @"实时预览 · 与监控窗按键一致";
+    caption.font = [UIFont systemFontOfSize:12.0 weight:UIFontWeightSemibold];
+    caption.textColor = [UIColor.whiteColor colorWithAlphaComponent:0.85];
+
+    _previewCopy = [self previewButton:@"复制" symbol:@"doc.on.doc" kind:@"copy"];
+    _previewSave = [self previewButton:@"保存" symbol:@"square.and.arrow.down" kind:@"save"];
+    _previewDelete = [self previewButton:@"删除" symbol:@"trash" kind:@"delete"];
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[_previewCopy, _previewSave, _previewDelete]];
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    row.axis = UILayoutConstraintAxisHorizontal;
+    row.distribution = UIStackViewDistributionFillEqually;
+    row.spacing = 5.0;
+
+    [card addSubview:caption];
+    [card addSubview:row];
+    [NSLayoutConstraint activateConstraints:@[
+        [caption.topAnchor constraintEqualToAnchor:card.topAnchor constant:14.0],
+        [caption.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16.0],
+        [row.topAnchor constraintEqualToAnchor:caption.bottomAnchor constant:12.0],
+        [row.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16.0],
+        [row.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16.0],
+        [row.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-16.0],
+    ]];
+    return card;
+}
+
+- (UISegmentedControl *)segmentedWithItems:(NSArray<NSString *> *)items action:(SEL)action {
+    UISegmentedControl *seg = [[UISegmentedControl alloc] initWithItems:items];
+    seg.translatesAutoresizingMaskIntoConstraints = NO;
+    [seg.heightAnchor constraintEqualToConstant:36.0].active = YES;
+    [seg addTarget:self action:action forControlEvents:UIControlEventValueChanged];
+    return seg;
+}
+
+- (UIView *)swatchRowForBackground:(BOOL)isBackground {
+    NSArray<NSString *> *hexes = isBackground
+        ? @[@"#1C1C1E", @"#FFFFFF", @"#0A84FF", @"#30D158", @"#FF9F0A", @"#FF453A", @"#BF5AF2", @"#64D2FF"]
+        : @[@"#FFFFFF", @"#1C1C1E", @"#5EEAD4", @"#6CB8FF", @"#FF6B6B", @"#FFD60A", @"#30D158", @"#FF9F0A"];
+    UIStackView *row = [UIStackView new];
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    row.axis = UILayoutConstraintAxisHorizontal;
+    row.distribution = UIStackViewDistributionFillEqually;
+    row.spacing = 8.0;
+    for (NSString *hex in hexes) {
+        UIButton *swatch = [UIButton buttonWithType:UIButtonTypeSystem];
+        swatch.translatesAutoresizingMaskIntoConstraints = NO;
+        [swatch.heightAnchor constraintEqualToConstant:30.0].active = YES;
+        swatch.backgroundColor = PCWColorFromHex(hex, UIColor.grayColor);
+        swatch.layer.cornerRadius = 10.0;
+        swatch.layer.cornerCurve = kCACornerCurveContinuous;
+        swatch.layer.borderWidth = 1.0;
+        swatch.layer.borderColor = [UIColor.separatorColor colorWithAlphaComponent:0.6].CGColor;
+        objc_setAssociatedObject(swatch, "pcwHex", hex, OBJC_ASSOCIATION_COPY_NONATOMIC);
+        [swatch addTarget:self action:isBackground ? @selector(bgSwatchTapped:) : @selector(textSwatchTapped:)
+         forControlEvents:UIControlEventTouchUpInside];
+        [row addArrangedSubview:swatch];
+    }
+    return [self insetView:row horizontal:kPCWRowPadX vertical:kPCWSpace8];
+}
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"模块图标";
+    self.title = @"口味调节";
 
+    [self.stack addArrangedSubview:[self previewCard]];
+
+    // 震动强度
+    UIStackView *hapticCard = [self addCard];
+    [hapticCard addArrangedSubview:[self captionView:@"震动强度"]];
+    _hapticSeg = [self segmentedWithItems:@[@"关闭", @"轻", @"中", @"强", @"原版"] action:@selector(hapticChanged:)];
+    [hapticCard addArrangedSubview:[self insetView:_hapticSeg horizontal:kPCWRowPadX vertical:kPCWSpace8]];
+    [hapticCard addArrangedSubview:[self hintView:@"开始长截图时的震动。默认「轻」，点选任意档位会当场试震一次；「原版」是以前震手的那个强度。"]];
+
+    // 按键外观
+    UIStackView *buttonCard = [self addCard];
+    [buttonCard addArrangedSubview:[self captionView:@"监控窗按键"]];
+    _targetSeg = [self segmentedWithItems:@[@"全部", @"复制", @"保存", @"删除"] action:@selector(targetChanged:)];
+    _targetSeg.selectedSegmentIndex = 0;
+    [buttonCard addArrangedSubview:[self insetView:_targetSeg horizontal:kPCWRowPadX vertical:kPCWSpace8]];
+    [buttonCard addArrangedSubview:[self hintView:@"选「全部」一次改三个键，选单个键只改它自己。"]];
+
+    _bgWell = [UIColorWell new];
+    _bgWell.supportsAlpha = NO;
+    [_bgWell addTarget:self action:@selector(bgWellChanged:) forControlEvents:UIControlEventValueChanged];
+    _bgHexPill = [self valuePillWithText:@"#1C1C1E"];
+    UIStackView *bgAccessory = [[UIStackView alloc] initWithArrangedSubviews:@[_bgHexPill, _bgWell]];
+    bgAccessory.axis = UILayoutConstraintAxisHorizontal;
+    bgAccessory.alignment = UIStackViewAlignmentCenter;
+    bgAccessory.spacing = 8.0;
+    [buttonCard addArrangedSubview:[self rowWithIcon:@"ps_palette" title:@"背景颜色" subtitle:nil accessory:bgAccessory chevron:NO]];
+    [buttonCard addArrangedSubview:[self swatchRowForBackground:YES]];
+
+    _textWell = [UIColorWell new];
+    _textWell.supportsAlpha = NO;
+    [_textWell addTarget:self action:@selector(textWellChanged:) forControlEvents:UIControlEventValueChanged];
+    _textHexPill = [self valuePillWithText:@"#FFFFFF"];
+    UIStackView *textAccessory = [[UIStackView alloc] initWithArrangedSubviews:@[_textHexPill, _textWell]];
+    textAccessory.axis = UILayoutConstraintAxisHorizontal;
+    textAccessory.alignment = UIStackViewAlignmentCenter;
+    textAccessory.spacing = 8.0;
+    [buttonCard addArrangedSubview:[self rowWithIcon:@"ps_palette" title:@"文字颜色" subtitle:nil accessory:textAccessory chevron:NO]];
+    [buttonCard addArrangedSubview:[self swatchRowForBackground:NO]];
+
+    _radiusPill = [self valuePillWithText:@"12 pt"];
+    [buttonCard addArrangedSubview:[self rowWithIcon:@"ps_widget" title:@"背景圆弧" subtitle:nil accessory:_radiusPill chevron:NO]];
+    _radiusSlider = [UISlider new];
+    _radiusSlider.minimumValue = 0.0f;
+    _radiusSlider.maximumValue = 17.0f;
+    _radiusSlider.continuous = YES;
+    [_radiusSlider.heightAnchor constraintEqualToConstant:kPCWSize40].active = YES;
+    [_radiusSlider addTarget:self action:@selector(radiusChanged:) forControlEvents:UIControlEventValueChanged];
+    [buttonCard addArrangedSubview:[self insetView:_radiusSlider horizontal:kPCWRowPadX vertical:kPCWSpace8]];
+
+    _alphaPill = [self valuePillWithText:@"100%"];
+    [buttonCard addArrangedSubview:[self rowWithIcon:@"ps_layers" title:@"背景不透明度" subtitle:nil accessory:_alphaPill chevron:NO]];
+    _alphaSlider = [UISlider new];
+    _alphaSlider.minimumValue = 0.0f;
+    _alphaSlider.maximumValue = 100.0f;
+    _alphaSlider.continuous = YES;
+    [_alphaSlider.heightAnchor constraintEqualToConstant:kPCWSize40].active = YES;
+    [_alphaSlider addTarget:self action:@selector(alphaChanged:) forControlEvents:UIControlEventValueChanged];
+    [buttonCard addArrangedSubview:[self insetView:_alphaSlider horizontal:kPCWRowPadX vertical:kPCWSpace8]];
+    [buttonCard addArrangedSubview:[self hintView:@"默认背景完全不透明，看得最清楚；想透出底下画面就往左拉。圆弧拉满是胶囊形，拉到 0 是直角。"]];
+
+    // 模块图标（原功能并入口味调节）
     UIStackView *sizeCard = [self addCard];
+    [sizeCard addArrangedSubview:[self captionView:@"模块图标"]];
     self.valuePill = [self valuePillWithText:@"24 pt"];
     PCWRowControl *sizeRow = [self rowWithIcon:@"ps_widget"
                                          title:@"模块图标大小"
@@ -833,20 +1045,36 @@ static NSBundle *PCWPrefsBundle(void) {
     [self.slider.heightAnchor constraintEqualToConstant:kPCWSize40].active = YES;
     [self.slider addTarget:self action:@selector(iconSizeChanged:) forControlEvents:UIControlEventValueChanged];
     [sizeCard addArrangedSubview:[self insetView:self.slider horizontal:kPCWRowPadX vertical:kPCWSpace8]];
-    [sizeCard addArrangedSubview:[self hintView:@"控制中心模块图标 的显示大小（8–48 pt），调整即时生效。"]];
+    [sizeCard addArrangedSubview:[self hintView:@"控制中心模块图标的显示大小（8–48 pt），调整即时生效。"]];
 
-    UIStackView *actionCard = [self addCard];
     PCWRowControl *folderRow = [self rowWithIcon:@"ps_folder"
                                            title:@"图标素材目录"
                                         subtitle:@"用 Filza 打开 CustomIcons"
                                        accessory:nil
                                          chevron:YES];
     [folderRow addTarget:self action:@selector(openIconDirectory) forControlEvents:UIControlEventTouchUpInside];
-    [actionCard addArrangedSubview:folderRow];
+    [sizeCard addArrangedSubview:folderRow];
 
-    [self.stack addArrangedSubview:[self hintView:@"自定义素材：把透明的 Icon@3x.png（144×144）或 Icon@2x.png（96×96）放进该目录，返回设置页即可生效。"]];
+    UIStackView *resetCard = [self addCard];
+    PCWRowControl *resetRow = [self rowWithIcon:@"ps_refresh"
+                                          title:@"恢复口味默认"
+                                       subtitle:@"震动轻 · 深色不透明按键"
+                                      accessory:nil
+                                        chevron:YES];
+    [resetRow addTarget:self action:@selector(resetTasteTapped) forControlEvents:UIControlEventTouchUpInside];
+    [resetCard addArrangedSubview:resetRow];
+
+    [self.stack addArrangedSubview:[self hintView:@"自定义图标素材：把透明的 Icon@3x.png（144×144）或 Icon@2x.png（96×96）放进图标素材目录，返回设置页即可生效。所有口味调整下次长截图立即生效，无需 Respring。"]];
 
     [self reloadUI];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    for (UIView *view in self.stack.arrangedSubviews) {
+        CAGradientLayer *gradient = objc_getAssociatedObject(view, "pcwGradient");
+        if (gradient) gradient.frame = view.bounds;
+    }
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -858,6 +1086,66 @@ static NSBundle *PCWPrefsBundle(void) {
     CGFloat size = fmax(8.0, fmin(48.0, PCWConfigDouble(@"iconSize", 24.0)));
     self.slider.value = (float)size;
     self.valuePill.text = [NSString stringWithFormat:@"%.0f pt", size];
+    NSInteger level = PCWConfigInteger(@"hapticLevel", 1);
+    _hapticSeg.selectedSegmentIndex = MAX(0, MIN(4, level));
+    [self refreshPreview];
+}
+
+- (void)playHapticLevel:(NSInteger)level {
+    if (level <= 0) return;
+    if (level >= 4) { AudioServicesPlaySystemSound(4095); return; }
+    UIImpactFeedbackStyle style = level == 1 ? UIImpactFeedbackStyleLight
+                                : (level == 2 ? UIImpactFeedbackStyleMedium : UIImpactFeedbackStyleHeavy);
+    UIImpactFeedbackGenerator *gen = [[UIImpactFeedbackGenerator alloc] initWithStyle:style];
+    [gen prepare];
+    [gen impactOccurred];
+}
+
+- (void)hapticChanged:(UISegmentedControl *)seg {
+    PCWConfigSetObject(@"hapticLevel", @(seg.selectedSegmentIndex));
+    [self playHapticLevel:seg.selectedSegmentIndex];
+}
+
+- (void)targetChanged:(UISegmentedControl *)seg { [self refreshPreview]; }
+
+- (void)applyBackgroundHex:(NSString *)hex {
+    for (NSString *kind in [self targetKinds]) PCWConfigSetObject([@"btnBg_" stringByAppendingString:kind], hex);
+    [self refreshPreview];
+}
+- (void)applyTextHex:(NSString *)hex {
+    for (NSString *kind in [self targetKinds]) PCWConfigSetObject([@"btnText_" stringByAppendingString:kind], hex);
+    [self refreshPreview];
+}
+- (void)bgWellChanged:(UIColorWell *)well { if (well.selectedColor) [self applyBackgroundHex:PCWHexFromColor(well.selectedColor)]; }
+- (void)textWellChanged:(UIColorWell *)well { if (well.selectedColor) [self applyTextHex:PCWHexFromColor(well.selectedColor)]; }
+- (void)bgSwatchTapped:(UIButton *)sender { [self applyBackgroundHex:objc_getAssociatedObject(sender, "pcwHex")]; }
+- (void)textSwatchTapped:(UIButton *)sender { [self applyTextHex:objc_getAssociatedObject(sender, "pcwHex")]; }
+
+- (void)radiusChanged:(UISlider *)slider {
+    float v = roundf(slider.value);
+    slider.value = v;
+    for (NSString *kind in [self targetKinds]) PCWConfigSetObject([@"btnRadius_" stringByAppendingString:kind], @(v));
+    [self refreshPreview];
+}
+
+- (void)alphaChanged:(UISlider *)slider {
+    float v = roundf(slider.value);
+    slider.value = v;
+    for (NSString *kind in [self targetKinds]) PCWConfigSetObject([@"btnAlpha_" stringByAppendingString:kind], @(v / 100.0));
+    [self refreshPreview];
+}
+
+- (void)resetTasteTapped {
+    PCWConfigSetObject(@"hapticLevel", @(1));
+    NSDictionary<NSString *, NSString *> *textDefaults = @{@"copy": @"#5EEAD4", @"save": @"#6CB8FF", @"delete": @"#FF6B6B"};
+    for (NSString *kind in @[@"copy", @"save", @"delete"]) {
+        PCWConfigSetObject([@"btnBg_" stringByAppendingString:kind], @"#1C1C1E");
+        PCWConfigSetObject([@"btnText_" stringByAppendingString:kind], textDefaults[kind]);
+        PCWConfigSetObject([@"btnRadius_" stringByAppendingString:kind], @(12.0));
+        PCWConfigSetObject([@"btnAlpha_" stringByAppendingString:kind], @(1.0));
+    }
+    [self reloadUI];
+    [self playHapticLevel:1];
 }
 
 - (void)iconSizeChanged:(UISlider *)slider {
@@ -1063,6 +1351,15 @@ static NSBundle *PCWPrefsBundle(void) {
     PCWConfigSetObject(@"gestureVolumeDown", @(0));
     PCWConfigSetObject(@"gestureLockLongPress", @(0));
     PCWConfigSetObject(@"gestureLockDuration", @(0.8));
+    PCWConfigSetObject(@"hapticLevel", @(1));
+    for (NSString *kind in @[@"copy", @"save", @"delete"]) {
+        PCWConfigSetObject([@"btnBg_" stringByAppendingString:kind], @"#1C1C1E");
+        PCWConfigSetObject([@"btnRadius_" stringByAppendingString:kind], @(12.0));
+        PCWConfigSetObject([@"btnAlpha_" stringByAppendingString:kind], @(1.0));
+    }
+    PCWConfigSetObject(@"btnText_copy", @"#5EEAD4");
+    PCWConfigSetObject(@"btnText_save", @"#6CB8FF");
+    PCWConfigSetObject(@"btnText_delete", @"#FF6B6B");
     PCWPostIconChanged();
 
     UIAlertController *done = [UIAlertController alertControllerWithTitle:@"已恢复默认设置"

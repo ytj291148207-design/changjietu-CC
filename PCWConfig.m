@@ -66,3 +66,61 @@ void PCWConfigSetObject(NSString *key, id value) {
     }
     NSLog(@"[ScrollshotCC] setting %@=%@", key, value);
 }
+#pragma mark - 口味调节
+
+UIColor *PCWColorFromHex(NSString *hex, UIColor *fallback) {
+    if (![hex isKindOfClass:[NSString class]]) return fallback;
+    NSString *s = [[hex stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] stringByReplacingOccurrencesOfString:@"#" withString:@""];
+    if (s.length == 3) {
+        NSMutableString *expanded = [NSMutableString string];
+        for (NSUInteger i = 0; i < 3; i++) {
+            NSString *c = [s substringWithRange:NSMakeRange(i, 1)];
+            [expanded appendString:c]; [expanded appendString:c];
+        }
+        s = expanded;
+    }
+    if (s.length != 6) return fallback;
+    unsigned int value = 0;
+    if (![[NSScanner scannerWithString:s] scanHexInt:&value]) return fallback;
+    return [UIColor colorWithRed:((value >> 16) & 0xFF) / 255.0
+                           green:((value >> 8) & 0xFF) / 255.0
+                            blue:(value & 0xFF) / 255.0 alpha:1.0];
+}
+
+NSString *PCWHexFromColor(UIColor *color) {
+    CGFloat r = 0, g = 0, b = 0, a = 1;
+    if (![color getRed:&r green:&g blue:&b alpha:&a]) {
+        CGFloat white = 0;
+        if ([color getWhite:&white alpha:&a]) { r = g = b = white; }
+    }
+    return [NSString stringWithFormat:@"#%02X%02X%02X",
+            (unsigned int)lround(fmax(0, fmin(1, r)) * 255),
+            (unsigned int)lround(fmax(0, fmin(1, g)) * 255),
+            (unsigned int)lround(fmax(0, fmin(1, b)) * 255)];
+}
+
+static NSString *PCWButtonDefaultTextHex(NSString *kind) {
+    if ([kind isEqualToString:@"copy"]) return @"#5EEAD4";
+    if ([kind isEqualToString:@"delete"]) return @"#FF6B6B";
+    return @"#6CB8FF"; // save
+}
+
+UIColor *PCWButtonBackgroundColor(NSString *kind) {
+    NSString *hex = PCWConfigString([@"btnBg_" stringByAppendingString:kind], @"#1C1C1E");
+    return PCWColorFromHex(hex, [UIColor colorWithRed:0.11 green:0.11 blue:0.12 alpha:1.0]);
+}
+
+UIColor *PCWButtonTextColor(NSString *kind) {
+    NSString *hex = PCWConfigString([@"btnText_" stringByAppendingString:kind], PCWButtonDefaultTextHex(kind));
+    return PCWColorFromHex(hex, UIColor.whiteColor);
+}
+
+CGFloat PCWButtonCornerRadius(NSString *kind) {
+    double v = PCWConfigDouble([@"btnRadius_" stringByAppendingString:kind], 12.0);
+    return (CGFloat)fmax(0.0, fmin(17.0, v));
+}
+
+CGFloat PCWButtonBackgroundAlpha(NSString *kind) {
+    double v = PCWConfigDouble([@"btnAlpha_" stringByAppendingString:kind], 1.0);
+    return (CGFloat)fmax(0.0, fmin(1.0, v));
+}

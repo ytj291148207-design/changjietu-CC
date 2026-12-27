@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -13,5 +14,13 @@ NSInteger PCWConfigInteger(NSString *key, NSInteger fallback);
 NSString *PCWConfigString(NSString *key, NSString *fallback);
 void PCWConfigSetObject(NSString *key, id value);
 NSMutableDictionary *PCWConfigDictionary(void);
+
+// 口味调节（监控窗按键外观）。kind: @"copy" / @"save" / @"delete"
+UIColor *PCWColorFromHex(NSString *hex, UIColor *fallback);
+NSString *PCWHexFromColor(UIColor *color);
+UIColor *PCWButtonBackgroundColor(NSString *kind);
+UIColor *PCWButtonTextColor(NSString *kind);
+CGFloat PCWButtonCornerRadius(NSString *kind);
+CGFloat PCWButtonBackgroundAlpha(NSString *kind);
 
 NS_ASSUME_NONNULL_END

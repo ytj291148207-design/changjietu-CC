@@ -22,7 +22,7 @@ ScrollshotCCPrefs_BUNDLE_EXTENSION = bundle
 ScrollshotCCPrefs_FILES = PCWPrefs.m PCWConfig.m SSFrameRenderer.m SSMockupPicker.m
 ScrollshotCCPrefs_RESOURCE_DIRS = PrefsResources
 ScrollshotCCPrefs_CFLAGS = -fobjc-arc -Wno-deprecated-declarations
-ScrollshotCCPrefs_FRAMEWORKS = UIKit CoreGraphics
+ScrollshotCCPrefs_FRAMEWORKS = UIKit CoreGraphics AudioToolbox
 ScrollshotCCPrefs_INSTALL_PATH = /Library/PreferenceBundles
 ScrollshotCCPrefs_LDFLAGS = -Wl,-fixup_chains -Wl,-undefined,dynamic_lookup
 

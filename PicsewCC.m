@@ -229,22 +229,30 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     self.loadingLabel.font=[UIFont systemFontOfSize:12.0 weight:UIFontWeightMedium];
     self.loadingLabel.textColor=UIColor.secondaryLabelColor;
     [self.view addSubview:self.loadingLabel];
-    self.duplicateButton=[self button:@"复制" symbol:@"doc.on.doc" tint:[UIColor colorWithRed:0.07 green:0.58 blue:0.65 alpha:1.0] action:@selector(copyTapped)];
-    self.saveButton=[self button:@"保存" symbol:@"square.and.arrow.down" tint:UIColor.systemBlueColor action:@selector(saveTapped)];
-    self.deleteButton=[self button:@"删除" symbol:@"trash" tint:UIColor.systemRedColor action:@selector(deleteTapped)];
+    self.duplicateButton=[self button:@"复制" symbol:@"doc.on.doc" kind:@"copy" action:@selector(copyTapped)];
+    self.saveButton=[self button:@"保存" symbol:@"square.and.arrow.down" kind:@"save" action:@selector(saveTapped)];
+    self.deleteButton=[self button:@"删除" symbol:@"trash" kind:@"delete" action:@selector(deleteTapped)];
     [self.view addSubview:self.duplicateButton];
     [self.view addSubview:self.saveButton];
     [self.view addSubview:self.deleteButton];
 }
-- (UIButton *)button:(NSString *)title symbol:(NSString *)symbol tint:(UIColor *)tint action:(SEL)action {
+- (UIButton *)button:(NSString *)title symbol:(NSString *)symbol kind:(NSString *)kind action:(SEL)action {
     UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];
-    UIButtonConfiguration *config=[UIButtonConfiguration grayButtonConfiguration];
+    UIButtonConfiguration *config=[UIButtonConfiguration filledButtonConfiguration];
     config.title=title;
     config.image=[UIImage systemImageNamed:symbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:9.0 weight:UIImageSymbolWeightSemibold]];
     config.imagePadding=2.5;
     config.contentInsets=NSDirectionalEdgeInsetsMake(4.0,2.0,4.0,2.0);
-    config.cornerStyle=UIButtonConfigurationCornerStyleCapsule;
-    config.baseForegroundColor=tint;
+    config.cornerStyle=UIButtonConfigurationCornerStyleFixed;
+    config.baseBackgroundColor=[PCWButtonBackgroundColor(kind) colorWithAlphaComponent:PCWButtonBackgroundAlpha(kind)];
+    config.baseForegroundColor=PCWButtonTextColor(kind);
+    UIBackgroundConfiguration *bg=config.background;
+    bg.cornerRadius=PCWButtonCornerRadius(kind);
+    config.background=bg;
+    button.layer.shadowColor=UIColor.blackColor.CGColor;
+    button.layer.shadowOpacity=0.28;
+    button.layer.shadowRadius=6.0;
+    button.layer.shadowOffset=CGSizeMake(0,2);
     config.titleLineBreakMode=NSLineBreakByClipping;
     config.titleTextAttributesTransformer=^NSDictionary<NSAttributedStringKey,id> *(NSDictionary<NSAttributedStringKey,id> *incoming) {
         NSMutableDictionary<NSAttributedStringKey,id> *out=[incoming mutableCopy];
@@ -543,7 +551,15 @@ static void PCWTick(void);
 @end
 #pragma mark - SpringBoard full-screen capture
 
-static void PCWVibrate(void) { AudioServicesPlaySystemSound(4095); }
+static void PCWVibrate(void) {
+    // 口味调节 · 震动强度：0 关闭 / 1 轻（默认）/ 2 中 / 3 强 / 4 原版
+    NSInteger level=PCWConfigInteger(@"hapticLevel",1);
+    if(level<=0)return;
+    if(level>=4){ AudioServicesPlaySystemSound(4095); return; }
+    UIImpactFeedbackStyle style=level==1?UIImpactFeedbackStyleLight:(level==2?UIImpactFeedbackStyleMedium:UIImpactFeedbackStyleHeavy);
+    UIImpactFeedbackGenerator *gen=[[UIImpactFeedbackGenerator alloc]initWithStyle:style];
+    [gen prepare]; [gen impactOccurred];
+}
 
 static void PCWTick(void);
 static void PCWFinishCapture(void);
