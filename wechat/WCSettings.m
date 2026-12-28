@@ -1360,7 +1360,25 @@ static UIImage *WCDevShellImage(void) {
 @property (nonatomic, copy) NSArray<NSNumber *> *values;
 @end
 @implementation WCDevDiagramView {
+    CADisplayLink *_marqueeLink;
+    CGFloat _marqueePhase;
 }
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (self.window && !_marqueeLink) {
+        _marqueeLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(marqueeTick:)];
+        _marqueeLink.preferredFramesPerSecond = 30;
+        [_marqueeLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    } else if (!self.window && _marqueeLink) {
+        [_marqueeLink invalidate];
+        _marqueeLink = nil;
+    }
+}
+- (void)marqueeTick:(CADisplayLink *)link {
+    _marqueePhase = fmod(link.timestamp / 2.8, 1.0);
+    [self setNeedsDisplay];
+}
+- (void)dealloc { [_marqueeLink invalidate]; }
 - (void)setValues:(NSArray<NSNumber *> *)values { _values = [values copy]; [self setNeedsDisplay]; }
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
     [super traitCollectionDidChange:previousTraitCollection];
@@ -1384,7 +1402,24 @@ static UIImage *WCDevShellImage(void) {
     [path closePath];
     return path;
 }
-// 直线炫光边框：实色常显 + 静态发光阴影，无动画，不绕圆角
+// 霓虹跑马灯边框：1.2pt 实色底线常显 + 近白亮段沿矩形周长流动（无缝相位）
+- (UIColor *)brightColor:(UIColor *)color alpha:(CGFloat)alpha {
+    CGFloat r, g, b, a;
+    [color getRed:&r green:&g blue:&b alpha:&a];
+    (void)a;
+    return [UIColor colorWithRed:r + (1.0 - r) * 0.85 green:g + (1.0 - g) * 0.85 blue:b + (1.0 - b) * 0.85 alpha:alpha];
+}
+- (CGPoint)pointOnRect:(CGRect)r distance:(CGFloat)d perimeter:(CGFloat)per {
+    CGFloat w = CGRectGetWidth(r), h = CGRectGetHeight(r);
+    d = fmod(fmod(d, per) + per, per);
+    if (d < w) return CGPointMake(CGRectGetMinX(r) + d, CGRectGetMinY(r));
+    d -= w;
+    if (d < h) return CGPointMake(CGRectGetMaxX(r), CGRectGetMinY(r) + d);
+    d -= h;
+    if (d < w) return CGPointMake(CGRectGetMaxX(r) - d, CGRectGetMaxY(r));
+    d -= w;
+    return CGPointMake(CGRectGetMinX(r), CGRectGetMaxY(r) - d);
+}
 - (void)strokeStraightLineFrom:(CGPoint)from to:(CGPoint)to color:(UIColor *)color ctx:(CGContextRef)ctx {
     CGContextSaveGState(ctx);
     CGContextSetShadowWithColor(ctx, CGSizeZero, 12.0, [color colorWithAlphaComponent:1.0].CGColor);
@@ -1394,15 +1429,56 @@ static UIImage *WCDevShellImage(void) {
     CGContextMoveToPoint(ctx, from.x, from.y);
     CGContextAddLineToPoint(ctx, to.x, to.y);
     CGContextStrokePath(ctx);
+    // 亮段沿线流动
+    CGFloat len = hypot(to.x - from.x, to.y - from.y);
+    if (len > 1) {
+        CGFloat seg = len * 0.22;
+        CGFloat head = _marqueePhase * (len + seg);
+        NSInteger steps = 20;
+        for (NSInteger i = 0; i < steps; i++) {
+            CGFloat t0 = head - seg * (CGFloat)i / steps;
+            CGFloat t1 = head - seg * (CGFloat)(i + 1) / steps;
+            CGFloat a0 = MAX(0, MIN(len, t1)), a1 = MAX(0, MIN(len, t0));
+            if (a1 <= a0) continue;
+            CGFloat alpha = 1.0 - (CGFloat)i / steps;
+            CGContextSetStrokeColorWithColor(ctx, [self brightColor:color alpha:alpha].CGColor);
+            CGContextSetLineWidth(ctx, 1.6);
+            CGContextMoveToPoint(ctx, from.x + (to.x - from.x) * a0 / len, from.y + (to.y - from.y) * a0 / len);
+            CGContextAddLineToPoint(ctx, from.x + (to.x - from.x) * a1 / len, from.y + (to.y - from.y) * a1 / len);
+            CGContextStrokePath(ctx);
+        }
+    }
     CGContextRestoreGState(ctx);
 }
 - (void)strokeStraight:(CGRect)r color:(UIColor *)color ctx:(CGContextRef)ctx {
-    CGFloat x0 = CGRectGetMinX(r), y0 = CGRectGetMinY(r);
-    CGFloat x1 = CGRectGetMaxX(r), y1 = CGRectGetMaxY(r);
-    [self strokeStraightLineFrom:CGPointMake(x0, y0) to:CGPointMake(x1, y0) color:color ctx:ctx];
-    [self strokeStraightLineFrom:CGPointMake(x0, y1) to:CGPointMake(x1, y1) color:color ctx:ctx];
-    [self strokeStraightLineFrom:CGPointMake(x0, y0) to:CGPointMake(x0, y1) color:color ctx:ctx];
-    [self strokeStraightLineFrom:CGPointMake(x1, y0) to:CGPointMake(x1, y1) color:color ctx:ctx];
+    // 实色底线常显
+    CGContextSaveGState(ctx);
+    CGContextSetShadowWithColor(ctx, CGSizeZero, 12.0, [color colorWithAlphaComponent:1.0].CGColor);
+    CGContextSetLineWidth(ctx, 1.2);
+    CGContextSetLineJoin(ctx, kCGLineJoinRound);
+    CGContextSetStrokeColorWithColor(ctx, [color colorWithAlphaComponent:1.0].CGColor);
+    CGContextStrokeRect(ctx, r);
+    // 亮段沿周长流动，尾部渐隐
+    CGFloat per = 2.0 * (CGRectGetWidth(r) + CGRectGetHeight(r));
+    if (per > 1) {
+        CGFloat seg = per * 0.18;
+        CGFloat head = _marqueePhase * per;
+        NSInteger steps = 28;
+        CGContextSetLineCap(ctx, kCGLineCapRound);
+        for (NSInteger i = 0; i < steps; i++) {
+            CGFloat d0 = head - seg * (CGFloat)(i + 1) / steps;
+            CGFloat d1 = head - seg * (CGFloat)i / steps;
+            CGFloat alpha = 1.0 - (CGFloat)i / steps;
+            CGContextSetStrokeColorWithColor(ctx, [self brightColor:color alpha:alpha].CGColor);
+            CGContextSetLineWidth(ctx, 1.6);
+            CGPoint p0 = [self pointOnRect:r distance:d0 perimeter:per];
+            CGPoint p1 = [self pointOnRect:r distance:d1 perimeter:per];
+            CGContextMoveToPoint(ctx, p0.x, p0.y);
+            CGContextAddLineToPoint(ctx, p1.x, p1.y);
+            CGContextStrokePath(ctx);
+        }
+    }
+    CGContextRestoreGState(ctx);
 }
 - (void)drawRect:(CGRect)rect {
     [super drawRect:rect];
