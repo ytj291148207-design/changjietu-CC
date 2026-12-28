@@ -474,10 +474,9 @@ static UIColor *WCDynamicColor(UIColor *light, UIColor *dark) {
     }
 
     NSMutableArray<NSString *> *gestures = [NSMutableArray array];
-    if (WCConfigInteger(@"gestureVolumeUp", 0)) [gestures addObject:@"音量+双击"];
-    if (WCConfigInteger(@"gestureVolumeDown", 0)) [gestures addObject:@"音量-双击"];
     if (WCConfigInteger(@"gestureThreeFinger", 0)) [gestures addObject:@"三指双击"];
     if (WCConfigInteger(@"gestureShake", 0)) [gestures addObject:@"摇一摇"];
+    if (WCConfigInteger(@"gestureLongPress", 0)) [gestures addObject:[NSString stringWithFormat:@"单指长按%.0f秒", fmax(1.0, fmin(10.0, WCConfigDouble(@"gestureLongPressSeconds", 3.0)))]];
     NSString *gestureSummary = gestures.count ? [gestures componentsJoinedByString:@" · "] : @"按键手势默认关闭";
     self.triggerRow.subtitleLabel.text = [NSString stringWithFormat:@"weixin://scrollshot · %@", gestureSummary];
 
@@ -502,10 +501,11 @@ UIViewController *WCSettingsViewControllerCreate(void) {
 #pragma mark - Trigger settings page
 
 @implementation WCTriggerSettingsController {
-    UISwitch *_volumeUpSwitch;
-    UISwitch *_volumeDownSwitch;
     UISwitch *_threeFingerSwitch;
     UISwitch *_shakeSwitch;
+    UISwitch *_longPressSwitch;
+    UISlider *_longPressSlider;
+    WCPillLabel *_longPressPill;
 }
 
 - (UISwitch *)switchForAction:(SEL)action key:(NSString *)key {
@@ -534,16 +534,6 @@ UIViewController *WCSettingsViewControllerCreate(void) {
     UIStackView *switchCard = [self addCard];
     [switchCard addArrangedSubview:[self captionView:@"按键手势"]];
 
-    _volumeUpSwitch = [self switchForAction:@selector(volumeUpChanged:) key:@"gestureVolumeUp"];
-    [switchCard addArrangedSubview:[self rowWithIcon:@"ps_hud" title:@"双击音量 +"
-                                              subtitle:@"连按两下音量加键开始长截图"
-                                             accessory:_volumeUpSwitch]];
-
-    _volumeDownSwitch = [self switchForAction:@selector(volumeDownChanged:) key:@"gestureVolumeDown"];
-    [switchCard addArrangedSubview:[self rowWithIcon:@"ps_hud" title:@"双击音量 −"
-                                              subtitle:@"连按两下音量减键开始长截图"
-                                             accessory:_volumeDownSwitch]];
-
     _threeFingerSwitch = [self switchForAction:@selector(threeFingerChanged:) key:@"gestureThreeFinger"];
     [switchCard addArrangedSubview:[self rowWithIcon:@"ps_clock" title:@"三指双击屏幕"
                                               subtitle:@"三根手指连续点两下屏幕开始长截图"
@@ -554,6 +544,32 @@ UIViewController *WCSettingsViewControllerCreate(void) {
                                               subtitle:@"摇动手机开始长截图"
                                              accessory:_shakeSwitch]];
 
+    _longPressSwitch = [self switchForAction:@selector(longPressChanged:) key:@"gestureLongPress"];
+    [switchCard addArrangedSubview:[self rowWithIcon:@"ps_clock" title:@"单指长按"
+                                              subtitle:@"按住不动显示进度条，满时长开始长截图，松开清零"
+                                             accessory:_longPressSwitch]];
+    // 单行滑杆：长按时长 1-10 秒，默认 3 秒，整数秒。
+    {
+        double seconds = fmax(1.0, fmin(10.0, WCConfigDouble(@"gestureLongPressSeconds", 3.0)));
+        UILabel *title = [UILabel new];
+        title.text = @"长按时长";
+        title.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightMedium];
+        title.textColor = UIColor.labelColor;
+        [title setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        _longPressSlider = [UISlider new];
+        _longPressSlider.minimumValue = 1.0;
+        _longPressSlider.maximumValue = 10.0;
+        _longPressSlider.value = (float)seconds;
+        [_longPressSlider addTarget:self action:@selector(longPressSecondsChanged:)
+                   forControlEvents:UIControlEventValueChanged];
+        _longPressPill = [self valuePillWithText:[NSString stringWithFormat:@"%.0f 秒", seconds]];
+        UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[title, _longPressSlider, _longPressPill]];
+        row.axis = UILayoutConstraintAxisHorizontal;
+        row.alignment = UIStackViewAlignmentCenter;
+        row.spacing = 12.0;
+        [switchCard addArrangedSubview:[self insetView:row horizontal:kWCWRowPadX vertical:kWCWSpace8]];
+    }
+
 }
 
 - (void)copyURL {
@@ -561,10 +577,15 @@ UIViewController *WCSettingsViewControllerCreate(void) {
     self.urlRow.subtitleLabel.text = @"已复制到剪贴板";
 }
 
-- (void)volumeUpChanged:(UISwitch *)sender { WCConfigSetObject(@"gestureVolumeUp", @(sender.isOn)); WCRefreshVolumeTriggerState(); }
-- (void)volumeDownChanged:(UISwitch *)sender { WCConfigSetObject(@"gestureVolumeDown", @(sender.isOn)); WCRefreshVolumeTriggerState(); }
 - (void)threeFingerChanged:(UISwitch *)sender { WCConfigSetObject(@"gestureThreeFinger", @(sender.isOn)); }
 - (void)shakeChanged:(UISwitch *)sender { WCConfigSetObject(@"gestureShake", @(sender.isOn)); }
+- (void)longPressChanged:(UISwitch *)sender { WCConfigSetObject(@"gestureLongPress", @(sender.isOn)); }
+- (void)longPressSecondsChanged:(UISlider *)slider {
+    float v = roundf(slider.value);
+    slider.value = v;
+    WCConfigSetObject(@"gestureLongPressSeconds", @(v));
+    _longPressPill.text = [NSString stringWithFormat:@"%.0f 秒", v];
+}
 
 @end
 
