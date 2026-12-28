@@ -338,17 +338,18 @@ static UIImage *SSEIcon(NSString *name, CGFloat pt) {
     __weak typeof(self) weak=self;
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:^(UIAlertAction *act){
+        __strong typeof(weak) strong=weak; if(!strong) return;
         NSString *text=alert.textFields.firstObject.text;
         if (!text.length) return;
         SSEAnnotation *a=[SSEAnnotation new];
-        a.tool=SSEToolText; a.color=weak->_color; a.text=text;
-        CGFloat sx=[weak->_canvas scaleX];
-        a.width=weak->_widthPt*sx/weak->_scroll.zoomScale;
+        a.tool=SSEToolText; a.color=strong->_color; a.text=text;
+        CGFloat sx=[strong->_canvas scaleX];
+        a.width=strong->_widthPt*sx/strong->_scroll.zoomScale;
         CGFloat fs=a.width*6;
         CGSize size=[text sizeWithAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:fs weight:UIFontWeightSemibold]}];
         a.rect=CGRectMake(p.x,p.y,size.width+8,size.height+8);
-        [weak->_canvas.annotations addObject:a];
-        [weak->_canvas setNeedsDisplay];
+        [strong->_canvas.annotations addObject:a];
+        [strong->_canvas setNeedsDisplay];
     }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
