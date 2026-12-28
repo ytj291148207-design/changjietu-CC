@@ -740,6 +740,7 @@ static UIImage *PCWDownsamplePreview(UIImage *image,CGSize maximum) {
 }
 
 
+static void PCWStopCaptureClock(void);
 static void PCWOpenEditor(void) {
     if(!gPCWHasPendingResult || !gPCWPendingImage) return;
     UIImage *image=gPCWPendingImage;
