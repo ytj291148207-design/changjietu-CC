@@ -412,7 +412,8 @@ typedef NS_ENUM(NSInteger, STTool) {
     STToolUndo = 7,
     STToolRedo = 8,
     STToolCopy = 9,
-    STToolCrop = 10
+    STToolCrop = 10,
+    STToolMove = 11
 };
 
 static inline BOOL STToolIsStyleTool(STTool tool) {
@@ -2580,6 +2581,7 @@ static UIImage *STEditorNormalize(UIImage *image) {
 - (NSArray<NSArray<NSString *> *> *)toolItems {
     // {标题, 图标名, STTool 代码}；显示顺序：涂鸦在箭头左边。
     return @[
+        @[@"移动", @"mkMove", @"11"],
         @[@"涂鸦", @"mkDoodle", @"1"],
         @[@"箭头", @"mkArrow", @"0"],
         @[@"打码", @"mkMosaic", @"2"],
@@ -3070,7 +3072,7 @@ static UIImage *STEditorNormalize(UIImage *image) {
         if (fabs(self.imageView.contentScaleFactor - desired) > 0.01)
             self.imageView.contentScaleFactor = desired;
     }
-    BOOL zoomed = self.zoomScale > 1.02;
+    BOOL zoomed = self.zoomScale > 1.02 || self.zoomScale < 0.98;
     self.zoomBadge.hidden = !zoomed;
     if (zoomed) {
         self.zoomBadge.text = [NSString stringWithFormat:@"%.1f×", self.zoomScale];
@@ -3128,7 +3130,7 @@ static UIImage *STEditorNormalize(UIImage *image) {
             return;
         }
         CGFloat rawScale = self.pinchStartScale * gesture.scale;
-        CGFloat newScale = isfinite(rawScale) ? MAX(1.0, MIN(8.0, rawScale)) : self.zoomScale;
+        CGFloat newScale = isfinite(rawScale) ? MAX(1.0/6.0, MIN(8.0, rawScale)) : self.zoomScale;
         CGFloat oldScale = MAX(0.001, self.zoomScale);
         CGPoint focal = [gesture locationInView:self.stageClip];
         CGPoint clipCenter = CGPointMake(CGRectGetMidX(self.stageClip.bounds), CGRectGetMidY(self.stageClip.bounds));
@@ -3150,6 +3152,7 @@ static UIImage *STEditorNormalize(UIImage *image) {
     if ([gestureRecognizer isKindOfClass:UIPanGestureRecognizer.class] &&
         ((UIPanGestureRecognizer *)gestureRecognizer).maximumNumberOfTouches == 1) {
         if ([self editorBusy] || self.cropOverlay) return NO;
+        if (self.currentTool == STToolMove) return YES;
         if ([self.canvas isEditingExistingAnnotation]) return NO; // 拖已有标注/把手优先
         // 内容必须纵向溢出（长图或已放大）才有滚动意义。
         CGFloat scaledH = self.imageView.bounds.size.height * self.zoomScale;
@@ -3169,7 +3172,10 @@ static UIImage *STEditorNormalize(UIImage *image) {
 - (void)handleLongScrollPan:(UIPanGestureRecognizer *)gesture {
     if ([self editorBusy]) return;
     CGPoint translation = [gesture translationInView:self.stageClip];
-    self.zoomOffset = CGPointMake(self.zoomOffset.x, self.zoomOffset.y + translation.y);
+    if (self.currentTool == STToolMove)
+        self.zoomOffset = CGPointMake(self.zoomOffset.x + translation.x, self.zoomOffset.y + translation.y);
+    else
+        self.zoomOffset = CGPointMake(self.zoomOffset.x, self.zoomOffset.y + translation.y);
     [gesture setTranslation:CGPointZero inView:self.stageClip];
     [self clampZoomOffset];
     [self applyZoomTransform];
@@ -3210,7 +3216,7 @@ static UIImage *STEditorNormalize(UIImage *image) {
     NSInteger selectedIndex = -1;
     for (NSUInteger i = 0; i < count; i++) {
         NSInteger code = self.toolButtons[i].tag;
-        if (STToolIsStyleTool((STTool)code) && code == (NSInteger)self.currentTool) {
+        if ((STToolIsStyleTool((STTool)code) || code == STToolMove) && code == (NSInteger)self.currentTool) {
             selectedIndex = (NSInteger)i;
             break;
         }
@@ -3305,7 +3311,7 @@ static UIImage *STEditorNormalize(UIImage *image) {
         if (self.toolScroll.contentSize.width > self.toolScroll.bounds.size.width + 0.5) {
             for (NSUInteger i = 0; i < self.toolButtons.count; i++) {
                 NSInteger code = self.toolButtons[i].tag;
-                if (STToolIsStyleTool((STTool)code) && code == (NSInteger)self.currentTool) {
+                if ((STToolIsStyleTool((STTool)code) || code == STToolMove) && code == (NSInteger)self.currentTool) {
                     CGRect visible = CGRectMake(self.toolScroll.contentOffset.x, 0.0,
                                                 self.toolScroll.bounds.size.width,
                                                 self.toolScroll.bounds.size.height);
@@ -3343,14 +3349,14 @@ static UIImage *STEditorNormalize(UIImage *image) {
         STToolButton *toolButton = [button isKindOfClass:STToolButton.class] ? (STToolButton *)button : nil;
         NSInteger code = button.tag;
         BOOL drawing = STToolIsStyleTool((STTool)code);
-        BOOL selected = drawing && (code == (NSInteger)self.currentTool);
+        BOOL selected = (drawing || code == STToolMove) && (code == (NSInteger)self.currentTool);
         BOOL enabled = ![self editorBusy];
         if (code == STToolUndo) enabled = enabled && self.undoStack.count > 0;
         else if (code == STToolRedo) enabled = enabled && self.redoStack.count > 0;
         // 选中图标按 34pt 渲染保证放大后清晰，未选中 26pt；切换时 frame 同步弹簧过渡。
         UIImage *icon = STIconNamedSized(items[i][1],
                                          selected ? kSTToolSelectedIconSize : kSTToolIconSize)
-                        ?: [UIImage systemImageNamed:@"circle"];
+                        ?: [UIImage systemImageNamed:(code == STToolMove ? @"arrow.up.and.down.and.arrow.left.and.right" : @"circle")];
         if (toolButton) {
             toolButton.lightForeground = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
             [toolButton setIcon:icon title:items[i][0] selected:selected enabled:enabled];
@@ -3791,7 +3797,16 @@ static UIImage *STEditorNormalize(UIImage *image) {
     if (tag == STToolRedo) { [self redoPressed]; return; }
     if (tag == STToolCopy) { [self copyPressed]; return; }
     if (tag == STToolCrop) { [self cropPressed]; return; }
+    if (tag == STToolMove) {
+        self.currentTool = STToolMove;
+        self.canvas.userInteractionEnabled = NO;
+        [self refreshToolButtons];
+        [self rebuildStylePanel];
+        [self layoutToolButtonsAnimated:YES];
+        return;
+    }
     if (!STToolIsStyleTool((STTool)tag)) return;
+    self.canvas.userInteractionEnabled = YES;
     STToolButton *toolButton = [sender isKindOfClass:STToolButton.class] ? (STToolButton *)sender : nil;
     if ((NSInteger)self.currentTool == tag) {
         [toolButton playPressFeedback];
