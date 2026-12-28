@@ -1410,7 +1410,7 @@ static UIImage *WCDevShellImage(void) {
 - (void)strokeStraightLineFrom:(CGPoint)from to:(CGPoint)to color:(UIColor *)color ctx:(CGContextRef)ctx {
     CGContextSaveGState(ctx);
     CGContextSetShadowWithColor(ctx, CGSizeZero, 12.0, [color colorWithAlphaComponent:1.0].CGColor);
-    CGContextSetLineWidth(ctx, 1.8);
+    CGContextSetLineWidth(ctx, 1.2);
     CGContextSetLineCap(ctx, kCGLineCapRound);
     CGMutablePathRef line = CGPathCreateMutable();
     CGPathMoveToPoint(line, NULL, from.x, from.y);
@@ -1474,7 +1474,7 @@ static UIImage *WCDevShellImage(void) {
     CGFloat shellH = shellW * 2688.0 / 1320.0;
     CGRect shell = CGRectMake((CGRectGetWidth(rect) - shellW) / 2.0, (CGRectGetHeight(rect) - shellH) / 2.0, shellW, shellH);
     [WCDevShellImage() drawInRect:shell];
-    // 屏幕内沿（新素材 1320x2688 实测：白屏 x68-1251 y60-2627，圆角约180px）
+    // 屏幕内沿（新素材 1320x2688 实测：白屏 x67-1252 y59-2628，区域再内缩2.2pt不碰黑边，圆角约180px）
     CGRect screen = CGRectMake(CGRectGetMinX(shell) + shellW * 68.0 / 1320.0,
                                CGRectGetMinY(shell) + shellH * 60.0 / 2688.0,
                                shellW * 1184.0 / 1320.0,
@@ -1509,7 +1509,7 @@ static UIImage *WCDevShellImage(void) {
         CGFloat y0 = CGRectGetMinY(screen) + CGRectGetHeight(screen) * boundsPct[i] / 100.0;
         CGFloat y1 = CGRectGetMinY(screen) + CGRectGetHeight(screen) * boundsPct[i + 1] / 100.0;
         if (y1 - y0 < 0.5) continue;
-        CGRect band = CGRectInset(CGRectMake(CGRectGetMinX(screen), y0, CGRectGetWidth(screen), y1 - y0), 1.5, 1.0);
+        CGRect band = CGRectInset(CGRectMake(CGRectGetMinX(screen), y0, CGRectGetWidth(screen), y1 - y0), 2.2, 2.2);
         CGFloat tr = (i == 0) ? radius : 0;
         CGFloat br = (i == 4) ? radius : 0;
         UIBezierPath *path = [self bandPath:band topRadius:tr bottomRadius:br];
@@ -1519,30 +1519,26 @@ static UIImage *WCDevShellImage(void) {
     }
     // 左右安全区红色：0% 只是一条线
     if (leftSafe > 0) {
-        CGRect r = CGRectMake(CGRectGetMinX(screen) + 1.0, CGRectGetMinY(screen) + 1.0,
-                              CGRectGetWidth(screen) * leftSafe / 100.0, CGRectGetHeight(screen) - 2.0);
+        CGRect r = CGRectMake(CGRectGetMinX(screen) + 2.2, CGRectGetMinY(screen) + 2.2,
+                              CGRectGetWidth(screen) * leftSafe / 100.0, CGRectGetHeight(screen) - 4.4);
         [[WCDevRed() colorWithAlphaComponent:0.45] setFill];
         UIRectFill(r);
         [self strokeStraight:r color:WCDevRed() ctx:ctx];
     } else {
-        CGContextSetStrokeColorWithColor(ctx, WCDevRed().CGColor);
-        CGContextSetLineWidth(ctx, 2.0);
-        CGContextMoveToPoint(ctx, CGRectGetMinX(screen) + 1.5, CGRectGetMinY(screen));
-        CGContextAddLineToPoint(ctx, CGRectGetMinX(screen) + 1.5, CGRectGetMaxY(screen));
-        CGContextStrokePath(ctx);
+        [self strokeStraightLineFrom:CGPointMake(CGRectGetMinX(screen) + 2.2, CGRectGetMinY(screen) + 2.2)
+                                  to:CGPointMake(CGRectGetMinX(screen) + 2.2, CGRectGetMaxY(screen) - 2.2)
+                               color:WCDevRed() ctx:ctx];
     }
     if (rightSafe > 0) {
         CGFloat w = CGRectGetWidth(screen) * rightSafe / 100.0;
-        CGRect r = CGRectMake(CGRectGetMaxX(screen) - w - 1.0, CGRectGetMinY(screen) + 1.0, w, CGRectGetHeight(screen) - 2.0);
+        CGRect r = CGRectMake(CGRectGetMaxX(screen) - w - 2.2, CGRectGetMinY(screen) + 2.2, w, CGRectGetHeight(screen) - 4.4);
         [[WCDevRed() colorWithAlphaComponent:0.45] setFill];
         UIRectFill(r);
         [self strokeStraight:r color:WCDevRed() ctx:ctx];
     } else {
-        CGContextSetStrokeColorWithColor(ctx, WCDevRed().CGColor);
-        CGContextSetLineWidth(ctx, 2.0);
-        CGContextMoveToPoint(ctx, CGRectGetMaxX(screen) - 1.5, CGRectGetMinY(screen));
-        CGContextAddLineToPoint(ctx, CGRectGetMaxX(screen) - 1.5, CGRectGetMaxY(screen));
-        CGContextStrokePath(ctx);
+        [self strokeStraightLineFrom:CGPointMake(CGRectGetMaxX(screen) - 2.2, CGRectGetMinY(screen) + 2.2)
+                                  to:CGPointMake(CGRectGetMaxX(screen) - 2.2, CGRectGetMaxY(screen) - 2.2)
+                               color:WCDevRed() ctx:ctx];
     }
     CGContextRestoreGState(ctx);
     // 居中一行式文字
