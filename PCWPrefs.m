@@ -844,6 +844,8 @@ static NSBundle *PCWPrefsBundle(void) {
     UISlider *_previewSizeSlider, *_buttonSizeSlider;
     PCWPillLabel *_previewSizePill, *_buttonSizePill;
     PCWPillLabel *_radiusPill, *_alphaPill, *_iconSizePill, *_textSizePill;
+    CAGradientLayer *_previewGradient;
+    UILabel *_previewCaption;
 }
 
 - (NSArray<NSString *> *)targetKinds {
@@ -922,21 +924,20 @@ static NSBundle *PCWPrefsBundle(void) {
     card.layer.cornerCurve = kCACornerCurveContinuous;
     card.layer.masksToBounds = YES;
     CAGradientLayer *gradient = [CAGradientLayer layer];
-    gradient.colors = @[(id)[UIColor colorWithRed:0.16 green:0.35 blue:0.55 alpha:1].CGColor,
-                        (id)[UIColor colorWithRed:0.45 green:0.25 blue:0.55 alpha:1].CGColor,
-                        (id)[UIColor colorWithRed:0.85 green:0.45 blue:0.35 alpha:1].CGColor];
     gradient.startPoint = CGPointMake(0, 0);
     gradient.endPoint = CGPointMake(1, 1);
     [card.layer insertSublayer:gradient atIndex:0];
     // Keep gradient sized via a layout hook on the card itself.
     card.tag = 7701;
     objc_setAssociatedObject(card, "pcwGradient", gradient, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    _previewGradient = gradient;
 
     UILabel *caption = [UILabel new];
     caption.translatesAutoresizingMaskIntoConstraints = NO;
     caption.text = @"实时预览 · 与监控窗按键一致";
     caption.font = [UIFont systemFontOfSize:12.0 weight:UIFontWeightSemibold];
-    caption.textColor = [UIColor.whiteColor colorWithAlphaComponent:0.85];
+    _previewCaption = caption;
+    [self updatePreviewAppearance];
 
     _previewCopy = [self previewButton:@"复制" symbol:@"doc.on.doc" kind:@"copy"];
     _previewSave = [self previewButton:@"保存" symbol:@"square.and.arrow.down" kind:@"save"];
@@ -958,6 +959,26 @@ static NSBundle *PCWPrefsBundle(void) {
         [row.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-16.0],
     ]];
     return card;
+}
+
+// 预览卡底图模拟壁纸：深色保持原浓彩渐变+白字，浅色换浅彩渐变+深字。
+- (void)updatePreviewAppearance {
+    BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    if (dark) {
+        _previewGradient.colors = @[(id)[UIColor colorWithRed:0.16 green:0.35 blue:0.55 alpha:1].CGColor,
+                                    (id)[UIColor colorWithRed:0.45 green:0.25 blue:0.55 alpha:1].CGColor,
+                                    (id)[UIColor colorWithRed:0.85 green:0.45 blue:0.35 alpha:1].CGColor];
+        _previewCaption.textColor = [UIColor.whiteColor colorWithAlphaComponent:0.85];
+    } else {
+        _previewGradient.colors = @[(id)[UIColor colorWithRed:0.62 green:0.78 blue:0.95 alpha:1].CGColor,
+                                    (id)[UIColor colorWithRed:0.80 green:0.72 blue:0.95 alpha:1].CGColor,
+                                    (id)[UIColor colorWithRed:0.98 green:0.80 blue:0.68 alpha:1].CGColor];
+        _previewCaption.textColor = [[UIColor colorWithRed:0.10 green:0.14 blue:0.22 alpha:1] colorWithAlphaComponent:0.85];
+    }
+}
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    [self updatePreviewAppearance];
 }
 
 - (UIView *)sliderRow:(NSString *)title slider:(UISlider *)slider pill:(PCWPillLabel *)pill {
@@ -1150,6 +1171,7 @@ static NSBundle *PCWPrefsBundle(void) {
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    [self updatePreviewAppearance];
     [self reloadUI];
 }
 
@@ -1322,6 +1344,7 @@ static NSBundle *PCWPrefsBundle(void) {
     self.urlField.translatesAutoresizingMaskIntoConstraints = NO;
     self.urlField.font = [UIFont monospacedSystemFontOfSize:16.0 weight:UIFontWeightMedium];
     self.urlField.textColor = UIColor.labelColor;
+    self.urlField.tintColor = UIColor.systemBlueColor;
     self.urlField.backgroundColor = UIColor.tertiarySystemFillColor;
     self.urlField.layer.cornerRadius = kPCWRadiusInner;
     self.urlField.layer.cornerCurve = kCACornerCurveContinuous;
@@ -1502,6 +1525,41 @@ static UIColor *PCWDevSilver(void) { return [UIColor colorWithRed:0.88 green:0.9
 static UIColor *PCWDevIce(void) { return [UIColor colorWithRed:0.43 green:0.78 blue:1.00 alpha:1.0]; }
 static UIColor *PCWDevJade(void) { return [UIColor colorWithRed:0.35 green:0.86 blue:0.70 alpha:1.0]; }
 static UIColor *PCWDevRed(void) { return [UIColor colorWithRed:1.00 green:0.24 blue:0.35 alpha:1.0]; }
+// 开发者模式跟随系统深浅：色带/机壳素材色（银白/冰蓝/玉髓绿/红）不变，
+// 页面底/玻璃卡/文字用 dynamic color，深色保持原高级深蓝黑，浅色浅玻璃+深字。
+static UIColor *PCWDevDynamic(UIColor *light, UIColor *dark) {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *tc) {
+        return tc.userInterfaceStyle == UIUserInterfaceStyleDark ? dark : light;
+    }];
+}
+static UIColor *PCWDevCardColor(void) {
+    return PCWDevDynamic([UIColor colorWithWhite:1.0 alpha:0.78],
+                         [UIColor colorWithRed:0.086 green:0.102 blue:0.157 alpha:0.92]);
+}
+static UIColor *PCWDevCardBorderColor(void) {
+    return PCWDevDynamic([UIColor colorWithRed:0.78 green:0.85 blue:0.93 alpha:1.0],
+                         [UIColor colorWithRed:0.24 green:0.27 blue:0.39 alpha:1.0]);
+}
+static UIColor *PCWDevCaptionColor(void) {
+    return PCWDevDynamic([UIColor colorWithRed:0.25 green:0.32 blue:0.42 alpha:1.0],
+                         [UIColor colorWithRed:0.71 green:0.78 blue:0.86 alpha:1.0]);
+}
+static UIColor *PCWDevHintColor(void) {
+    return PCWDevDynamic([UIColor colorWithRed:0.38 green:0.44 blue:0.54 alpha:1.0],
+                         [UIColor colorWithRed:0.60 green:0.66 blue:0.76 alpha:1.0]);
+}
+static UIColor *PCWDevLabelColor(void) {
+    return PCWDevDynamic([UIColor colorWithRed:0.08 green:0.11 blue:0.16 alpha:1.0],
+                         UIColor.whiteColor);
+}
+static UIColor *PCWDevTrackColor(void) {
+    return PCWDevDynamic([UIColor colorWithRed:0.82 green:0.86 blue:0.92 alpha:1.0],
+                         [UIColor colorWithRed:0.24 green:0.27 blue:0.39 alpha:1.0]);
+}
+// pill/按钮文字：深色用色带本色，浅色加深保证可读（银白->石板灰、冰蓝->深蓝、玉髓->深绿、红->深红）。
+static UIColor *PCWDevSilverText(void) { return PCWDevDynamic([UIColor colorWithRed:0.32 green:0.38 blue:0.46 alpha:1.0], PCWDevSilver()); }
+static UIColor *PCWDevJadeText(void)   { return PCWDevDynamic([UIColor colorWithRed:0.00 green:0.55 blue:0.42 alpha:1.0], PCWDevJade()); }
+static UIColor *PCWDevRedText(void)    { return PCWDevDynamic([UIColor colorWithRed:0.85 green:0.12 blue:0.25 alpha:1.0], PCWDevRed()); }
 
 // 机壳素材（夕熙提供，440x704 JPEG base64 内嵌，屏幕内沿 x322-998 y322-1792 / 1320x2112，圆角88px）
 static UIImage *PCWDevShellImage(void) {
@@ -1646,6 +1704,10 @@ static UIImage *PCWDevShellImage(void) {
 @end
 @implementation PCWDevDiagramView
 - (void)setValues:(NSArray<NSNumber *> *)values { _values = [values copy]; [self setNeedsDisplay]; }
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    [self setNeedsDisplay];
+}
 - (UIBezierPath *)bandPath:(CGRect)r topRadius:(CGFloat)tr bottomRadius:(CGFloat)br {
     UIBezierPath *path = [UIBezierPath bezierPath];
     CGFloat x = CGRectGetMinX(r), y = CGRectGetMinY(r), w = CGRectGetWidth(r), h = CGRectGetHeight(r);
@@ -1774,8 +1836,10 @@ static UIImage *PCWDevShellImage(void) {
     // 左右安全区文字在机壳外侧
     NSMutableParagraphStyle *center = [NSMutableParagraphStyle new];
     center.alignment = NSTextAlignmentCenter;
+    // 机壳外侧文字落在卡片底色上：浅色模式用深红保证可读；屏内白字+阴影两模式不变。
+    UIColor *sideColor = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark ? PCWDevRed() : [PCWDevRedText() resolvedColorWithTraitCollection:self.traitCollection];
     NSDictionary *sideCenter = @{NSFontAttributeName: [UIFont systemFontOfSize:11.0 weight:UIFontWeightBold],
-                                 NSForegroundColorAttributeName: PCWDevRed(),
+                                 NSForegroundColorAttributeName: sideColor,
                                  NSParagraphStyleAttributeName: center};
     NSString *leftText = [NSString stringWithFormat:@"左安全区\n%.0f%%", leftSafe];
     NSString *rightText = [NSString stringWithFormat:@"右安全区\n%.0f%%", rightSafe];
@@ -1791,6 +1855,7 @@ static UIImage *PCWDevShellImage(void) {
     PCWDevDiagramView *_diagram;
     CAGradientLayer *_glowA;
     CAGradientLayer *_glowB;
+    NSMutableArray<UIView *> *_devCards;
 }
 // UI 顺序：上安全区/下安全区/右/左/写入区上/写入区下
 // 映射：上安全区=safeMatchTop，下安全区=100-safeMatchBottom，写入区上=safeTopWrite，写入区下=safeBottomWrite
@@ -1807,6 +1872,9 @@ static UIImage *PCWDevShellImage(void) {
 - (NSArray<UIColor *> *)specColors {
     return @[PCWDevSilver(), PCWDevSilver(), PCWDevRed(), PCWDevRed(), PCWDevJade(), PCWDevJade()];
 }
+- (NSArray<UIColor *> *)specTextColors {
+    return @[PCWDevSilverText(), PCWDevSilverText(), PCWDevRedText(), PCWDevRedText(), PCWDevJadeText(), PCWDevJadeText()];
+}
 - (NSArray<NSString *> *)specIcons {
     return @[
         @"iVBORw0KGgoAAAANSUhEUgAAAEgAAABICAYAAABV7bNHAAAABmJLR0QA/wD/AP+gvaeTAAABbElEQVR4nO3ZsUrDUBjF8fNpfQG7OjiV6urbilAoOPkmFVetm+Csiw9wXAyWCj019yb3Jjm/8YNcvvxJsgQwMzMzM6sdyQXJRek9qkNyRnLFXyuSs9J7VYHkKcl7/vVA8qz0fkUdiONIR8SZbqR/xJlepBZxphMpIc74I2WIM95IGeOML1IHccYTqcM4w4/UQ5zhRuoxzvAiFYgznEgF49QfqYI4jfoisZ44jXoisb44jToikVyXLnHAOvX+IjHOFYDn1CU6toyI17YXn+TcZIySAkXEC4C7TLt04Tbl6QESX7EGySWAi4QjzgHc7M2eAHwmnPmeGgcAsvxaiYgtgG3b60leArjeG28i4i1hrSz8DRIcSHAgwYEEBxIcSHAgwYEEBxIcSHAgwYEEBxIcSHAgwYEEBxIcSHAgwYEEBxIcSHAgwYEEBxIcSKgl0NeRs95VESgiPgA87ow2PzPbRXJOcl56DzMzMzMz6RspVQiUOPQQLAAAAABJRU5ErkJggg==",
@@ -1817,11 +1885,31 @@ static UIImage *PCWDevShellImage(void) {
         @"iVBORw0KGgoAAAANSUhEUgAAAEgAAABICAYAAABV7bNHAAAABmJLR0QA/wD/AP+gvaeTAAADiUlEQVR4nO2Zy4tcRRSHvxMNSVyIMAPuRISO4CD4WGTjIpBslJgsAr7AzRBEXQj+BeqfoOADNIjiRJEkKj7GpWAWM4qMIJg4igHNRlQCo4h5MJ+LucLQqWr7Vt+eSY/1QW+67u+cqtN163fPbahUKpVKpVKpVCqVSqVSqVQqlWGJUqE6DVzf4VzGyUpE/FYiLCqQehC4q0S7iXwVER+2FW1rK2h2zqQVB+DuZu6taF2gCce2gtYFau7lpba6q4CliPi9rWiUQ3ovsLdUv8EsAp9GROsdVFwgAPVO4ABwzShxxsgqMB8RX5YGGKlAAOotwAPAzlFjdcwF4HhEfD9KkJELBKBOAY8AU13E64DzwLGI+HXUQJ0UCEC9DngIuKmrmIWcA96JiD+7CNZZgQDUa4FDwO1dxm3BaeBkRFzqKmCnBfqXTXK4YqcaxCg2fyuwmjsEN9DhBjqV2gO2RcR3JcGLnqTVl4AzwLL6lrqr/5qIWALmgL9LcgzJBeDtVHHUXeocsAycUV8sSdB6B6m7gf5fYxE4FBG/JK4fl8NlnUq9EfgA2NM31IuIH9ok6aoX2wMsqDP9A83j/VHgp45ywZpTHc0UZwZY4MriFFHSiy0DryWGbgZOqfsTmr+AN4Fv2uZLcBp4I2XjTe5TzVz6ebXt7oHyHfQY8Fzi+xuAefXJ/oGIuBwRJ4DPCnPC2q38bsrG1Vngk2YO/bwAPF6ScNRebBZ4BdiemdTTEbGa0LV1uKxTqQE803z6uQw8FREvD5nnCrroxfYBx0n/cieBR5tbrF83bA+X7anUHcDrwMMJ3R/AgxEx/x/xB9JVL9YDPgZ6ieEvgIOFDjfIqaaB94B7ErqzwIGI+Ha4FeTpshebAt4nPeFzwP0R8XVCl+vhsj1V41QfkT6Ms48cm466Q50zzYp6X0a3XT2sPtt8Dqupcw11v3o+k+NEU/CrFzWaRaa4lHK4ddqpZifmxmfVi5nYz6uT8469y8UMUfQnxrmWsaHuG/V2UHeqxzIxVtR7N2ItY0PtqcuZBS661jfltNPq5xntj+ptG7mWseHa2ZJb6M/qHQnNjHo2o1kYVNiJxBYO56Q7VSkO4XBuJacqRT0yoAgpLqpHNnveG4qDHW49k+9UpTjY4XQrOVUp5h1u6zlVKTYv2NcVZ87EHwH/e9Tdrr06qVQqlUqlUqlUKpVKpVKpVCqVCeQf0AzqcdhuTqQAAAAASUVORK5CYII="
     ];
 }
-- (void)styleDarkCard:(UIStackView *)inner {
+- (void)styleDevCard:(UIStackView *)inner {
     UIView *card = inner.superview;
-    card.backgroundColor = [UIColor colorWithRed:0.086 green:0.102 blue:0.157 alpha:0.92];
+    card.backgroundColor = PCWDevCardColor();
     card.layer.borderWidth = 1.0;
-    card.layer.borderColor = [UIColor colorWithRed:0.24 green:0.27 blue:0.39 alpha:1.0].CGColor;
+    // borderColor 是 CGColor、不随 trait 自动变，登记后在 applyDevAppearance 里重解析。
+    card.layer.borderColor = [PCWDevCardBorderColor() resolvedColorWithTraitCollection:self.traitCollection].CGColor;
+    if (!_devCards) _devCards = [NSMutableArray array];
+    [_devCards addObject:card];
+}
+// CGColor 类属性（卡边框、光晕、背景渐变）+ 示意图在深浅切换时手动刷新；
+// 其余 UIColor 属性已是 dynamic color，系统自动切换。
+- (void)applyDevAppearance {
+    BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    CGColorRef border = [PCWDevCardBorderColor() resolvedColorWithTraitCollection:self.traitCollection].CGColor;
+    for (UIView *card in _devCards) card.layer.borderColor = border;
+    CGFloat glowAlpha = dark ? 0.32 : 0.20;
+    _glowA.colors = @[(id)[PCWDevIce() colorWithAlphaComponent:glowAlpha].CGColor,
+                      (id)[PCWDevIce() colorWithAlphaComponent:0.0].CGColor];
+    _glowB.colors = @[(id)[PCWDevJade() colorWithAlphaComponent:glowAlpha].CGColor,
+                      (id)[PCWDevJade() colorWithAlphaComponent:0.0].CGColor];
+    [_diagram setNeedsDisplay];
+}
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection]; // 基类刷新背景渐变（走下方 override）
+    [self applyDevAppearance];
 }
 - (UIView *)devSliderRow:(NSInteger)index slider:(UISlider *)slider pill:(PCWPillLabel *)pill {
     NSDictionary *s = [self specs][(NSUInteger)index];
@@ -1847,12 +1935,12 @@ static UIImage *PCWDevShellImage(void) {
     label.translatesAutoresizingMaskIntoConstraints = NO;
     label.text = s[@"title"];
     label.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightMedium];
-    label.textColor = UIColor.whiteColor;
+    label.textColor = PCWDevLabelColor();
     [label.widthAnchor constraintEqualToConstant:72.0].active = YES;
     slider.translatesAutoresizingMaskIntoConstraints = NO;
     slider.minimumTrackTintColor = color;
-    slider.maximumTrackTintColor = [UIColor colorWithRed:0.24 green:0.27 blue:0.39 alpha:1.0];
-    pill.textColor = color;
+    slider.maximumTrackTintColor = PCWDevTrackColor();
+    pill.textColor = [self specTextColors][(NSUInteger)index];
     pill.backgroundColor = [color colorWithAlphaComponent:0.16];
     UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[tile, label, slider, pill]];
     row.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1865,7 +1953,8 @@ static UIImage *PCWDevShellImage(void) {
 - (CAGradientLayer *)glowLayer:(UIColor *)color {
     CAGradientLayer *layer = [CAGradientLayer layer];
     if (@available(iOS 13.0, *)) layer.type = kCAGradientLayerRadial;
-    layer.colors = @[(id)[color colorWithAlphaComponent:0.32].CGColor, (id)[color colorWithAlphaComponent:0.0].CGColor];
+    CGFloat glowAlpha = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark ? 0.32 : 0.20;
+    layer.colors = @[(id)[color colorWithAlphaComponent:glowAlpha].CGColor, (id)[color colorWithAlphaComponent:0.0].CGColor];
     layer.locations = @[@0.0, @1.0];
     layer.startPoint = CGPointMake(0.5, 0.5);
     layer.endPoint = CGPointMake(1.0, 1.0);
@@ -1874,12 +1963,10 @@ static UIImage *PCWDevShellImage(void) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"开发者模式";
-    // 深色高级感：深蓝黑底 + 环境光晕（只影响本页）
-    self.view.backgroundColor = [UIColor colorWithRed:0.039 green:0.047 blue:0.078 alpha:1.0];
-    self.backgroundGradient.colors = @[
-        (id)[UIColor colorWithRed:0.039 green:0.047 blue:0.078 alpha:1.0].CGColor,
-        (id)[UIColor colorWithRed:0.055 green:0.070 blue:0.125 alpha:1.0].CGColor
-    ];
+    // 跟随系统深浅：深色深蓝黑高级感，浅色浅冰蓝底 + 浅玻璃卡（只影响本页）
+    self.view.backgroundColor = PCWDevDynamic([UIColor colorWithRed:0.965 green:0.975 blue:0.990 alpha:1.0],
+                                              [UIColor colorWithRed:0.039 green:0.047 blue:0.078 alpha:1.0]);
+    [self updateBackgroundGradient];
     _glowA = [self glowLayer:PCWDevIce()];
     _glowB = [self glowLayer:PCWDevJade()];
     [self.view.layer insertSublayer:_glowA above:self.backgroundGradient];
@@ -1888,11 +1975,11 @@ static UIImage *PCWDevShellImage(void) {
     _pills = [NSMutableArray array];
     // 示意图卡
     UIStackView *diagramCard = [self addCard];
-    [self styleDarkCard:diagramCard];
+    [self styleDevCard:diagramCard];
     UILabel *caption = [UILabel new];
     caption.text = @"安全区 · 实时预览";
     caption.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
-    caption.textColor = [UIColor colorWithRed:0.71 green:0.78 blue:0.86 alpha:1.0];
+    caption.textColor = PCWDevCaptionColor();
     [diagramCard addArrangedSubview:[self insetView:caption horizontal:kPCWRowPadX vertical:8.0]];
     _diagram = [PCWDevDiagramView new];
     _diagram.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1901,7 +1988,7 @@ static UIImage *PCWDevShellImage(void) {
     [diagramCard addArrangedSubview:_diagram];
     // 滑杆卡
     UIStackView *card = [self addCard];
-    [self styleDarkCard:card];
+    [self styleDevCard:card];
     NSArray<NSDictionary *> *specs = [self specs];
     for (NSUInteger i = 0; i < specs.count; i++) {
         NSDictionary *s = specs[i];
@@ -1919,25 +2006,34 @@ static UIImage *PCWDevShellImage(void) {
     UILabel *hint = [UILabel new];
     hint.text = @"匹配带是安全区与写入区中间剩余段（冰蓝），无独立滑杆。拉动立即生效，下一次长截图拼接即按新安全区。";
     hint.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
-    hint.textColor = [UIColor colorWithRed:0.60 green:0.66 blue:0.76 alpha:1.0];
+    hint.textColor = PCWDevHintColor();
     hint.numberOfLines = 0;
     [card addArrangedSubview:[self insetView:hint horizontal:kPCWRowPadX vertical:8.0]];
     UIStackView *resetCard = [self addCard];
-    [self styleDarkCard:resetCard];
+    [self styleDevCard:resetCard];
     UIButton *reset = [UIButton buttonWithType:UIButtonTypeSystem];
     [reset setTitle:@"恢复安全区默认" forState:UIControlStateNormal];
-    [reset setTitleColor:PCWDevRed() forState:UIControlStateNormal];
+    [reset setTitleColor:PCWDevRedText() forState:UIControlStateNormal];
     reset.titleLabel.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightMedium];
     [reset addTarget:self action:@selector(resetSafe) forControlEvents:UIControlEventTouchUpInside];
     [resetCard addArrangedSubview:[self insetView:reset horizontal:kPCWRowPadX vertical:8.0]];
+    [self applyDevAppearance];
     [self reloadSafe];
 }
 - (void)updateBackgroundGradient {
-    // 开发者模式恒深色，不跟随系统外观切换
-    self.backgroundGradient.colors = @[
-        (id)[UIColor colorWithRed:0.039 green:0.047 blue:0.078 alpha:1.0].CGColor,
-        (id)[UIColor colorWithRed:0.055 green:0.070 blue:0.125 alpha:1.0].CGColor
-    ];
+    // 开发者模式跟随系统外观：深色原深蓝黑，浅色浅冰蓝
+    BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    if (dark) {
+        self.backgroundGradient.colors = @[
+            (id)[UIColor colorWithRed:0.039 green:0.047 blue:0.078 alpha:1.0].CGColor,
+            (id)[UIColor colorWithRed:0.055 green:0.070 blue:0.125 alpha:1.0].CGColor
+        ];
+    } else {
+        self.backgroundGradient.colors = @[
+            (id)[UIColor colorWithRed:0.965 green:0.975 blue:0.990 alpha:1.0].CGColor,
+            (id)[UIColor colorWithRed:0.920 green:0.945 blue:0.970 alpha:1.0].CGColor
+        ];
+    }
 }
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];

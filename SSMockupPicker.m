@@ -17,6 +17,9 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"真机套壳";
+    // 跟随系统深浅（显式动态色，不依赖默认值）
+    self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    self.tableView.backgroundColor = UIColor.systemGroupedBackgroundColor;
     self.tableView.rowHeight = 52.0;
     UISearchController *search = [[UISearchController alloc] initWithSearchResultsController:nil];
     search.searchResultsUpdater = self;
@@ -87,7 +90,10 @@
     if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:cellID];
     NSString *fam = self.families[(NSUInteger)indexPath.section];
     NSDictionary *item = self.grouped[fam][(NSUInteger)indexPath.row];
+    cell.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+    cell.tintColor = UIColor.systemBlueColor;
     cell.textLabel.text = SSMockupDisplayName(item);
+    cell.textLabel.textColor = UIColor.labelColor;
     cell.textLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
     cell.imageView.image = SSMockupThumbnail(item[@"file"]);
     cell.imageView.contentMode = UIViewContentModeScaleAspectFit;
