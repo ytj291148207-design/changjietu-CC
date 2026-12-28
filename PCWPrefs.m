@@ -134,6 +134,8 @@ static NSBundle *PCWPrefsBundle(void) {
 @property (nonatomic, strong) CAGradientLayer *backgroundGradient;
 @property (nonatomic, strong) UIScrollView *scrollView;
 @property (nonatomic, strong) UIStackView *stack;
+@property (nonatomic, strong) NSMutableArray<UIView *> *cards;
+- (void)applyCardAppearance;
 @end
 
 @implementation PCWBaseController
@@ -194,6 +196,7 @@ static NSBundle *PCWPrefsBundle(void) {
         if (![self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection]) return;
     }
     [self updateBackgroundGradient];
+    [self applyCardAppearance];
 }
 
 - (void)updateBackgroundGradient {
@@ -208,6 +211,17 @@ static NSBundle *PCWPrefsBundle(void) {
             (id)[UIColor colorWithRed:0.945 green:0.955 blue:0.978 alpha:1.0].CGColor,
             (id)[UIColor colorWithRed:0.885 green:0.905 blue:0.940 alpha:1.0].CGColor
         ];
+    }
+}
+
+// 深色模式卡片不要边框（边框宽 0、阴影关）；浅色保留阴影轮廓。
+// 开发者模式卡片在此之后由 styleDevCard/applyDevAppearance 覆盖：浅色加 1pt 边框、深色 0。
+- (void)applyCardAppearance {
+    BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    for (UIView *card in self.cards) {
+        card.layer.borderWidth = 0.0;
+        card.layer.borderColor = UIColor.clearColor.CGColor;
+        card.layer.shadowOpacity = dark ? 0.0 : 0.10;
     }
 }
 
@@ -237,7 +251,8 @@ static NSBundle *PCWPrefsBundle(void) {
     card.layer.cornerRadius = kPCWRadiusCard;
     card.layer.cornerCurve = kCACornerCurveContinuous;
     card.layer.shadowColor = UIColor.blackColor.CGColor;
-    card.layer.shadowOpacity = 0.10;
+    card.layer.borderWidth = 0.0;
+    card.layer.shadowOpacity = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark) ? 0.0 : 0.10;
     card.layer.shadowRadius = 10.0;
     card.layer.shadowOffset = CGSizeMake(0, 3.0);
     card.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *tc) {
@@ -256,6 +271,8 @@ static NSBundle *PCWPrefsBundle(void) {
         [inner.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:kPCWCardPad],
         [inner.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-kPCWCardPad]
     ]];
+    if (!self.cards) self.cards = [NSMutableArray array];
+    [self.cards addObject:card];
     [self.stack addArrangedSubview:card];
     return inner;
 }
@@ -1552,18 +1569,28 @@ static UIColor *PCWDevHintColor(void) {
     return PCWDevDynamic([UIColor colorWithRed:0.38 green:0.44 blue:0.54 alpha:1.0],
                          [UIColor colorWithRed:0.60 green:0.66 blue:0.76 alpha:1.0]);
 }
-static UIColor *PCWDevLabelColor(void) {
-    return PCWDevDynamic([UIColor colorWithRed:0.08 green:0.11 blue:0.16 alpha:1.0],
-                         UIColor.whiteColor);
-}
 static UIColor *PCWDevTrackColor(void) {
-    return PCWDevDynamic([UIColor colorWithRed:0.82 green:0.86 blue:0.92 alpha:1.0],
+    return PCWDevDynamic([UIColor colorWithRed:0.78 green:0.82 blue:0.89 alpha:1.0],
                          [UIColor colorWithRed:0.24 green:0.27 blue:0.39 alpha:1.0]);
 }
 // pill/按钮文字：深色用色带本色，浅色加深保证可读（银白->石板灰、冰蓝->深蓝、玉髓->深绿、红->深红）。
 static UIColor *PCWDevSilverText(void) { return PCWDevDynamic([UIColor colorWithRed:0.32 green:0.38 blue:0.46 alpha:1.0], PCWDevSilver()); }
 static UIColor *PCWDevJadeText(void)   { return PCWDevDynamic([UIColor colorWithRed:0.00 green:0.55 blue:0.42 alpha:1.0], PCWDevJade()); }
 static UIColor *PCWDevRedText(void)    { return PCWDevDynamic([UIColor colorWithRed:0.85 green:0.12 blue:0.25 alpha:1.0], PCWDevRed()); }
+// 与全局版 WCDevAccentColor 完全一致：深色原色，浅色同色相 ×0.58 加深（图标砖/滑杆/胶囊）
+static UIColor *PCWDevAccentColor(UIColor *base, CGFloat alpha) {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *tc) {
+        UIColor *color = base;
+        if (tc.userInterfaceStyle != UIUserInterfaceStyleDark) {
+            CGFloat r, g, b, a;
+            if ([base getRed:&r green:&g blue:&b alpha:&a]) {
+                (void)a;
+                color = [UIColor colorWithRed:r * 0.58 green:g * 0.58 blue:b * 0.58 alpha:1.0];
+            }
+        }
+        return [color colorWithAlphaComponent:alpha];
+    }];
+}
 
 // 机壳素材（夕熙提供，裁紧机壳 410x806 JPEG base64 内嵌（原图裁 x250-1070 y250-1862），屏幕内沿换算见 drawRect）
 static UIImage *PCWDevShellImage(void) {
@@ -2056,7 +2083,8 @@ static UIImage *PCWDevShellImage(void) {
 - (void)styleDevCard:(UIStackView *)inner {
     UIView *card = inner.superview;
     card.backgroundColor = PCWDevCardColor();
-    card.layer.borderWidth = 1.0;
+    // 深色不要边框，浅色保留 1pt 边框轮廓
+    card.layer.borderWidth = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark) ? 0.0 : 1.0;
     // borderColor 是 CGColor、不随 trait 自动变，登记后在 applyDevAppearance 里重解析。
     card.layer.borderColor = [PCWDevCardBorderColor() resolvedColorWithTraitCollection:self.traitCollection].CGColor;
     if (!_devCards) _devCards = [NSMutableArray array];
@@ -2067,7 +2095,11 @@ static UIImage *PCWDevShellImage(void) {
 - (void)applyDevAppearance {
     BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
     CGColorRef border = [PCWDevCardBorderColor() resolvedColorWithTraitCollection:self.traitCollection].CGColor;
-    for (UIView *card in _devCards) card.layer.borderColor = border;
+    for (UIView *card in _devCards) {
+        card.layer.borderWidth = dark ? 0.0 : 1.0;
+        card.layer.borderColor = dark ? UIColor.clearColor.CGColor : border;
+        card.layer.shadowOpacity = dark ? 0.0 : 0.10;
+    }
     CGFloat glowAlpha = dark ? 0.32 : 0.20;
     _glowA.colors = @[(id)[PCWDevIce() colorWithAlphaComponent:glowAlpha].CGColor,
                       (id)[PCWDevIce() colorWithAlphaComponent:0.0].CGColor];
@@ -2085,7 +2117,7 @@ static UIImage *PCWDevShellImage(void) {
     UIView *tile = [UIView new];
     tile.translatesAutoresizingMaskIntoConstraints = NO;
     tile.backgroundColor = index < 2 ? [UIColor colorWithRed:0.36 green:0.42 blue:0.52 alpha:1.0]
-                           : (index >= 4 ? [UIColor colorWithRed:0.04 green:0.70 blue:0.53 alpha:1.0] : color);
+                           : (index >= 4 ? [UIColor colorWithRed:0.04 green:0.70 blue:0.53 alpha:1.0] : PCWDevAccentColor(color, 1.0));
     tile.layer.cornerRadius = 9.0;
     tile.layer.cornerCurve = kCACornerCurveContinuous;
     [tile.widthAnchor constraintEqualToConstant:34.0].active = YES;
@@ -2104,13 +2136,13 @@ static UIImage *PCWDevShellImage(void) {
     label.translatesAutoresizingMaskIntoConstraints = NO;
     label.text = s[@"title"];
     label.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightMedium];
-    label.textColor = PCWDevLabelColor();
+    label.textColor = UIColor.labelColor;
     [label.widthAnchor constraintEqualToConstant:72.0].active = YES;
     slider.translatesAutoresizingMaskIntoConstraints = NO;
-    slider.minimumTrackTintColor = color;
+    slider.minimumTrackTintColor = PCWDevAccentColor(color, 1.0);
     slider.maximumTrackTintColor = PCWDevTrackColor();
-    pill.textColor = [self specTextColors][(NSUInteger)index];
-    pill.backgroundColor = [color colorWithAlphaComponent:0.16];
+    pill.textColor = PCWDevAccentColor(color, 1.0);
+    pill.backgroundColor = PCWDevAccentColor(color, 0.16);
     UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[tile, label, slider, pill]];
     row.translatesAutoresizingMaskIntoConstraints = NO;
     row.axis = UILayoutConstraintAxisHorizontal;
