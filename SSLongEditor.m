@@ -498,29 +498,6 @@ static UIColor *STToolAccentColor(NSInteger code) {
     }
 }
 
-typedef NS_ENUM(NSInteger, STAnnotationKind) {
-    STAnnotationKindArrow = 0,
-    STAnnotationKindBrush = 1,
-    STAnnotationKindShape = 2,
-    STAnnotationKindMosaic = 3,
-    STAnnotationKindRectangle = 4,
-    STAnnotationKindHighlight = 5,
-    STAnnotationKindText = 6,
-    STAnnotationKindMagnifier = 7
-};
-
-typedef NS_ENUM(NSInteger, STShapeKind) {
-    STShapeKindLine = 0,
-    STShapeKindRectangle = 1,
-    STShapeKindEllipse = 2
-};
-
-static UIColor *STEditorColorHex(uint32_t hex, CGFloat alpha) {
-    return [UIColor colorWithRed:((hex >> 16) & 0xFF) / 255.0
-                           green:((hex >> 8) & 0xFF) / 255.0
-                            blue:(hex & 0xFF) / 255.0 alpha:alpha];
-}
-
 // StayShot palette: cyan, lime, amber, black, accent red (last two reconstructed).
 __attribute__((unused)) static UIColor *STEditorPaletteColor(NSInteger index) {
     static NSArray<NSNumber *> *colors;
