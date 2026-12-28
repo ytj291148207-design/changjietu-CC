@@ -441,7 +441,7 @@ static id PCWGenericOpenHook(id self, SEL _cmd, id a, id b, id c, id d) {
 }
 static void PCWInstallGenericOpenHooks(void) {
     if (!gPCWGenericOrig) gPCWGenericOrig = [NSMutableDictionary dictionary];
-    for (NSString *cn in @[@"FBSystemService", @"FBSOpenApplicationService", @"SBApplicationController", @"SBWorkspace", @"FBWorkspace"]) {
+    for (NSString *cn in @[@"FBSystemService", @"FBSOpenApplicationService", @"SBApplicationController", @"SBWorkspace", @"FBWorkspace", @"SBUIController", @"SpringBoard", @"SBMainWorkspace", @"SBSceneManager", @"SBApplicationSceneHandle"]) {
         Class fc = objc_getClass(cn.UTF8String);
         if (!fc) continue;
         unsigned int count = 0;
@@ -450,7 +450,7 @@ static void PCWInstallGenericOpenHooks(void) {
             SEL sel = method_getName(methods[i]);
             NSString *sn = NSStringFromSelector(sel);
             NSString *low = sn.lowercaseString;
-            if (![low containsString:@"open"] && ![low containsString:@"launch"]) continue;
+            if (![low containsString:@"open"] && ![low containsString:@"launch"] && ![low containsString:@"activateapplication"]) continue;
             if ([low containsString:@"canopen"] || [low containsString:@"isopen"]) continue;
             NSUInteger args = [[sn componentsSeparatedByString:@":"] count] - 1;
             if (args == 0 || args > 4) continue;
