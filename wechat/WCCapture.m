@@ -454,9 +454,10 @@ static void WCStopDisplayLink(void) {
         (int)CGImageGetWidth(snapCG) == width && (int)CGImageGetHeight(snapCG) == height) {
         CGContextSaveGState(gWCSnapshotContext);
         CGContextSetInterpolationQuality(gWCSnapshotContext, kCGInterpolationHigh);
-        // CGImage 行序自上而下，位图上下文原点左下：翻转后逐像素落位与旧路径一致。
-        CGContextTranslateCTM(gWCSnapshotContext, 0, height);
-        CGContextScaleCTM(gWCSnapshotContext, 1.0, -1.0);
+        // 不翻转：CGContextDrawImage 在未翻转的 CG 坐标里本就正向绘制
+        // （图顶落在 rect 上沿 = 位图内存首行），与拼接器自上而下的行序一致。
+        // 旧 renderInContext 路径才需要翻转（图层坐标原点左上），
+        // 这里再翻一次就会上下颠倒（真机已证）。
         CGContextDrawImage(gWCSnapshotContext, CGRectMake(0, 0, width, height), snapCG);
         CGContextRestoreGState(gWCSnapshotContext);
     } else {
