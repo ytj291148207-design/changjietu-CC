@@ -12,6 +12,7 @@
 #import "SSScrollStitcher.h"
 #import "SSFrameRenderer.h"
 #import "PCWConfig.h"
+#import "SSLongEditor.h"
 
 // Private UIKit screen capture used by SpringBoard's own screenshot pipeline.
 extern UIImage *_UICreateScreenUIImage(void);
@@ -69,6 +70,7 @@ static NSUInteger gPCWFrameCount = 0;
 static CFTimeInterval gPCWLastCaptureTime = 0;
 static BOOL gPCWCopyToPasteboard = NO;
 static BOOL gPCWCopyWhenReady = NO;
+static BOOL gPCWOpenEditorWhenReady = NO;
 static NSHashTable *gPCWModuleInstances = nil;
 
 #pragma mark - Settings and glyph
@@ -179,6 +181,7 @@ static UIImage *PCWLoadGlyph(void) {
 static void PCWMonitorSaveTapped(void);
 static void PCWMonitorDeleteTapped(void);
 static void PCWMonitorCopyTapped(void);
+static void PCWMonitorPreviewTapped(void);
 static void PCWShowToast(NSString *message);
 
 @interface PCWMonitorController : UIViewController
@@ -199,7 +202,7 @@ static void PCWShowToast(NSString *message);
     PCWMonitorController *controller=(PCWMonitorController *)self.rootViewController;
     if(!hit||![controller isKindOfClass:PCWMonitorController.class])return nil;
     if([hit isDescendantOfView:controller.duplicateButton] || [hit isDescendantOfView:controller.saveButton] || [hit isDescendantOfView:controller.deleteButton]) return hit;
-    if(PCWConfigInteger(@"monitorCustom",0) && [hit isDescendantOfView:controller.previewView]) return hit;
+    if([hit isDescendantOfView:controller.previewView]) return hit;
     return nil; // Preview itself never intercepts page scrolling.
 }
 @end
@@ -241,6 +244,8 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     [self.view addSubview:self.saveButton];
     [self.view addSubview:self.deleteButton];
     self.previewView.userInteractionEnabled=YES;
+    UITapGestureRecognizer *tap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(previewTapped)];
+    [self.previewView addGestureRecognizer:tap];
     UILongPressGestureRecognizer *pan=[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(previewPanned:)];
     pan.minimumPressDuration=0.35;
     [self.previewView addGestureRecognizer:pan];
@@ -400,6 +405,7 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     };
     button.configuration=config;
 }
+- (void)previewTapped { PCWMonitorPreviewTapped(); }
 - (void)copyTapped { PCWMonitorCopyTapped(); }
 - (void)saveTapped { PCWMonitorSaveTapped(); }
 - (void)deleteTapped { PCWMonitorDeleteTapped(); }
@@ -730,6 +736,27 @@ static UIImage *PCWDownsamplePreview(UIImage *image,CGSize maximum) {
     }];
 }
 
+
+static void PCWOpenEditor(void) {
+    if(!gPCWHasPendingResult || !gPCWPendingImage) return;
+    UIImage *image=gPCWPendingImage;
+    PCWMonitorHide();
+    SSShowLongEditor(image, PCWMonitorScene(), ^(UIImage *edited){
+        if(edited) gPCWPendingImage=edited;
+        gPCWState=PCWCaptureStateReview; gPCWHasPendingResult=YES;
+        PCWMonitorUpdate(PCWDownsamplePreview(gPCWPendingImage,CGSizeMake(570,1140)),NO,YES,NO,NO);
+    });
+}
+static void PCWMonitorPreviewTapped(void) {
+    if(![NSThread isMainThread]){dispatch_async(dispatch_get_main_queue(),^{PCWMonitorPreviewTapped();});return;}
+    // 点击预览：停止录制长截图，进入编辑页面（可放大缩小滑动）
+    if(gPCWState==PCWCaptureStateRecording && gPCWHasCapturedFrame) {
+        gPCWSaveWhenReady=NO; gPCWCopyWhenReady=NO; gPCWOpenEditorWhenReady=YES;
+        PCWFinishCapture(); return;
+    }
+    if(gPCWState==PCWCaptureStateReview && gPCWHasPendingResult) PCWOpenEditor();
+}
+
 static void PCWStopCaptureClock(void) {
     [gPCWCaptureTimer invalidate]; gPCWCaptureTimer = nil;
     [gPCWDisplayLink invalidate]; gPCWDisplayLink = nil;
@@ -744,7 +771,7 @@ static void PCWMonitorDeleteTapped(void) {
     SSScrollStitcher *discarded=gPCWAccumulator;
     if(!gPCWFrameQueue)gPCWFrameQueue=dispatch_queue_create("com.minis.scrollshot.capture",DISPATCH_QUEUE_SERIAL);
     dispatch_async(gPCWFrameQueue,^{if(gPCWAccumulator==discarded)gPCWAccumulator=nil;});
-    gPCWPendingImage=nil;gPCWHasPendingResult=NO;gPCWHasCapturedFrame=NO;gPCWSaveWhenReady=NO;gPCWCopyWhenReady=NO;
+    gPCWPendingImage=nil;gPCWHasPendingResult=NO;gPCWHasCapturedFrame=NO;gPCWSaveWhenReady=NO;gPCWCopyWhenReady=NO;gPCWOpenEditorWhenReady=NO;
     PCWMonitorHide();PCWSetSelectedProgrammatically(NO);
     NSLog(@"[ScrollshotCC] long screenshot deleted; no Photos or pasteboard write");
 }
@@ -841,7 +868,8 @@ static void PCWFinishCapture(void) {
             BOOL copyNow=gPCWCopyWhenReady;
             gPCWSaveWhenReady=NO;
             gPCWCopyWhenReady=NO;
-            if(saveNow) PCWBeginSavePendingImage();
+            if(gPCWOpenEditorWhenReady) { gPCWOpenEditorWhenReady=NO; PCWOpenEditor(); }
+            else if(saveNow) PCWBeginSavePendingImage();
             else if(copyNow) PCWCopyPendingImage();
         });
     });
