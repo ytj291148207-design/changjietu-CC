@@ -339,9 +339,12 @@ static void PCWSetSnapshotExcluded(UIView *view) {
     UIColor *saveTint=PCWButtonIconColor(@"save");
     saveConfig.imageColorTransformer=^UIColor *(UIColor *incoming){ return saveTint; };
     self.saveButton.configuration=saveConfig;
-    self.saveButton.enabled=canSave&&!busy&&!saving;
-    self.duplicateButton.enabled=canSave&&!busy&&!saving;
-    self.deleteButton.enabled=!saving;
+    // 三键始终 enabled 同步出现：disabled 态会把复制/保存背景变透明卡一下，
+    // 删除一直 enabled 所以只有它正常。点击由状态机守卫，无帧时点了没反应。
+    self.saveButton.enabled=YES;
+    self.duplicateButton.enabled=YES;
+    self.deleteButton.enabled=YES;
+    (void)canSave;
     // 不用整钮透明度表示禁用：否则复制/保存刚出现时与删除颜色不一致。
     self.saveButton.alpha=1.0;
     self.duplicateButton.alpha=1.0;
