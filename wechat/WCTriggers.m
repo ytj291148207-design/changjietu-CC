@@ -327,6 +327,11 @@ static void WCRestoreSystemVolume(float volume) {
     BOOL _systemHookArmed;
     CFTimeInterval _lastSystemKeyTime;
     NSInteger _lastSystemDirection;
+    float _lastSystemVolume;
+    BOOL _hasSystemVolume;
+    float _restoreTarget;
+    NSInteger _lastChangeDirection;
+    CFTimeInterval _lastEdgePressTime;
 }
 
 + (instancetype)shared {
@@ -460,6 +465,8 @@ static void WCRestoreSystemVolume(float volume) {
     if (!wasArmed) {
         _lastVolume = session.outputVolume;
         _hasVolume = YES;
+        _lastSystemVolume = _lastVolume;
+        _hasSystemVolume = YES;
         _pendingDirection = 0;
         NSLog(@"[ScrollshotCC-WeChat] volume trigger armed (media session active, volume=%.3f)", _lastVolume);
     }
@@ -470,16 +477,38 @@ static void WCRestoreSystemVolume(float volume) {
     [self handleVolumeChange];
 }
 
+- (void)registerPressDirection:(NSInteger)direction previousVolume:(float)previous now:(CFTimeInterval)now {
+    NSString *key = (direction == 1) ? @"gestureVolumeUp" : @"gestureVolumeDown";
+    if (!WCConfigInteger(key, 0)) { _pendingDirection = 0; return; }
+    if (_pendingDirection == direction && now - _pendingTime < 0.8) {
+        float restore = _volumeBeforePending;
+        _pendingDirection = 0;
+        _restoreTarget = restore;
+        _restoreWindow = now + 1.0;
+        WCRestoreSystemVolume(restore);
+        WCTriggerFired(direction == 1 ? @"volume+ double" : @"volume- double");
+    } else {
+        // 反向键打断时保留最初音量作回弹基准，避免净偏移一格。
+        if (!(_pendingDirection != 0 && _pendingDirection != direction && now - _pendingTime < 0.8)) {
+            _volumeBeforePending = previous;
+        }
+        _pendingDirection = direction;
+        _pendingTime = now;
+    }
+}
+
 - (void)handleVolumeChange {
     float volume = [AVAudioSession sharedInstance].outputVolume;
     if (!_hasVolume) { _hasVolume = YES; _lastVolume = volume; return; }
     CFTimeInterval now = CACurrentMediaTime();
     if (_restoreWindow > 0) {
-        if (now < _restoreWindow) {
+        if (now < _restoreWindow && fabsf(volume - _restoreTarget) < 0.001f) {
             _lastVolume = volume;
-            return; // our own restore echoing back through KVO
+            _lastSystemVolume = volume;
+            _hasSystemVolume = YES;
+            return; // our own restore echoing back through KVO (may be delayed)
         }
-        _restoreWindow = 0;
+        if (now >= _restoreWindow) _restoreWindow = 0;
     }
     float previous = _lastVolume;
     _lastVolume = volume;
@@ -489,12 +518,12 @@ static void WCRestoreSystemVolume(float volume) {
         return;
     }
     NSInteger direction = volume > previous ? 1 : 2;
-    NSString *key = (direction == 1) ? @"gestureVolumeUp" : @"gestureVolumeDown";
-    if (!WCConfigInteger(key, 0)) { _pendingDirection = 0; return; }
     // 只认实体键：滑杆拖动是连续小增量高频事件，实体键是固定步进
     // （约 1/16=0.0625，系统音量格）且事件稀疏。过滤规则：
-    // 1) 步进须接近整格（0.04~0.09）或贴边到 0/1 的整格残差；
-    // 2) 120ms 内连续同向变化视为滑杆拖动，整串作废；
+    // 1) 步进须接近整格（0.04~0.09）或贴边到 0/1 的整格残差，
+    //    系统确认也不能绕过步进检查（reason 可能误报）；
+    // 2) 120ms 内连续同向变化视为滑杆拖动，整串作废，
+    //    但系统已确认实体键时放行快速双击；
     // 3) AVSystemController 钩子若已确认实体键来源则放行（见下）。
     float step = fabsf(volume - previous);
     BOOL edgeStep = (volume <= 0.001f || volume >= 0.999f) && step > 0.01f && step < 0.09f;
@@ -507,21 +536,12 @@ static void WCRestoreSystemVolume(float volume) {
         _burstCount = 0;
     }
     _lastChangeTime = now;
-    if (!systemConfirmed && (!gridStep || _burstCount >= 2)) {
+    _lastChangeDirection = direction;
+    if (!gridStep || (!systemConfirmed && _burstCount >= 2)) {
         _pendingDirection = 0;
         return;
     }
-    if (_pendingDirection == direction && now - _pendingTime < 0.8) {
-        float restore = _volumeBeforePending;
-        _pendingDirection = 0;
-        _restoreWindow = now + 0.35;
-        WCRestoreSystemVolume(restore);
-        WCTriggerFired(direction == 1 ? @"volume+ double" : @"volume- double");
-    } else {
-        _pendingDirection = direction;
-        _pendingTime = now;
-        _volumeBeforePending = previous;
-    }
+    [self registerPressDirection:direction previousVolume:previous now:now];
 }
 
 // AVSystemController 系统音量变化通知带 change reason：实体键与滑杆
@@ -536,11 +556,38 @@ static void WCRestoreSystemVolume(float volume) {
     NSString *lower = reason.lowercaseString;
     BOOL hardware = [lower containsString:@"hardware"] || [lower containsString:@"button"] ||
                     [lower isEqualToString:@"volumechange"];
-    if (!hardware) return;
-    _systemHookArmed = YES;
-    _lastSystemKeyTime = CACurrentMediaTime();
     float volume = volumeNum ? volumeNum.floatValue : [AVAudioSession sharedInstance].outputVolume;
-    _lastSystemDirection = volume >= _lastVolume ? 1 : 2;
+    if (!hardware) {
+        _lastSystemVolume = volume;
+        _hasSystemVolume = YES;
+        return;
+    }
+    CFTimeInterval now = CACurrentMediaTime();
+    _systemHookArmed = YES;
+    _lastSystemKeyTime = now;
+    // 方向与上次系统音量比，不与 _lastVolume 比：通知可能在 KVO 之后到，
+    // 那时 _lastVolume 已是新值，音量-会被误判成音量+。
+    if (_hasSystemVolume && fabsf(volume - _lastSystemVolume) >= 0.0001f) {
+        _lastSystemDirection = volume > _lastSystemVolume ? 1 : 2;
+    } else if (volume >= 0.999f) {
+        _lastSystemDirection = 1;
+    } else if (volume <= 0.001f) {
+        _lastSystemDirection = 2;
+    }
+    BOOL edgeNoChange = _hasVolume && fabsf(volume - _lastVolume) < 0.0001f &&
+        (volume >= 0.999f || volume <= 0.001f);
+    _lastSystemVolume = volume;
+    _hasSystemVolume = YES;
+    // 贴边无变化：满格按音量+ / 零格按音量- 不产生 KVO，靠此通知计次。
+    // 去重：刚靠变化到达边缘的那次已由 KVO 计过（0.3s 内同向），
+    // 同一次按压的重复通知 80ms 内只计一次；快速双击间隔大于 80ms 可计两次。
+    if (edgeNoChange &&
+        [UIApplication sharedApplication].applicationState == UIApplicationStateActive &&
+        !(now - _lastChangeTime < 0.3 && _lastChangeDirection == _lastSystemDirection) &&
+        now - _lastEdgePressTime > 0.08) {
+        _lastEdgePressTime = now;
+        [self registerPressDirection:_lastSystemDirection previousVolume:volume now:now];
+    }
 }
 
 - (void)installSystemVolumeHook {
