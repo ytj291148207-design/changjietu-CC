@@ -350,7 +350,8 @@ static const CGFloat kWCWRadiusPill  = 12.0;
 
 @class WCTriggerSettingsController;
 @class WCFrameSettingsController;
-@class WCTasteSettingsController;
+@interface WCTasteSettingsController : UIViewController
+@end
 
 @interface WCSettingsController : WCBaseController
 @property (nonatomic, strong) UISwitch *pasteboardSwitch;
@@ -840,19 +841,19 @@ UIViewController *WCSettingsViewControllerCreate(void) {
     _bgWell = [UIColorWell new]; _bgHexPill = [self valuePillWithText:@""];
     [_bgWell addTarget:self action:@selector(bgColorChanged:) forControlEvents:UIControlEventValueChanged];
     UIStackView *bgAccessory = [[UIStackView alloc] initWithArrangedSubviews:@[_bgHexPill, _bgWell]];
-    bgAccessory.axis = UIStackViewAxisHorizontal; bgAccessory.spacing = 8.0; bgAccessory.alignment = UIStackViewAlignmentCenter;
+    bgAccessory.axis = UILayoutConstraintAxisHorizontal; bgAccessory.spacing = 8.0; bgAccessory.alignment = UIStackViewAlignmentCenter;
     [buttonCard addArrangedSubview:[self rowWithIcon:@"ps_palette" title:@"背景颜色" subtitle:nil accessory:bgAccessory]];
 
     _textWell = [UIColorWell new]; _textHexPill = [self valuePillWithText:@""];
     [_textWell addTarget:self action:@selector(textColorChanged:) forControlEvents:UIControlEventValueChanged];
     UIStackView *textAccessory = [[UIStackView alloc] initWithArrangedSubviews:@[_textHexPill, _textWell]];
-    textAccessory.axis = UIStackViewAxisHorizontal; textAccessory.spacing = 8.0; textAccessory.alignment = UIStackViewAlignmentCenter;
+    textAccessory.axis = UILayoutConstraintAxisHorizontal; textAccessory.spacing = 8.0; textAccessory.alignment = UIStackViewAlignmentCenter;
     [buttonCard addArrangedSubview:[self rowWithIcon:@"ps_palette" title:@"文字颜色" subtitle:nil accessory:textAccessory]];
 
     _iconWell = [UIColorWell new]; _iconHexPill = [self valuePillWithText:@""];
     [_iconWell addTarget:self action:@selector(iconColorChanged:) forControlEvents:UIControlEventValueChanged];
     UIStackView *iconAccessory = [[UIStackView alloc] initWithArrangedSubviews:@[_iconHexPill, _iconWell]];
-    iconAccessory.axis = UIStackViewAxisHorizontal; iconAccessory.spacing = 8.0; iconAccessory.alignment = UIStackViewAlignmentCenter;
+    iconAccessory.axis = UILayoutConstraintAxisHorizontal; iconAccessory.spacing = 8.0; iconAccessory.alignment = UIStackViewAlignmentCenter;
     [buttonCard addArrangedSubview:[self rowWithIcon:@"ps_palette" title:@"图标颜色" subtitle:nil accessory:iconAccessory]];
 
     _radiusSlider = [self sliderMin:0 max:17 action:@selector(radiusChanged:)];
