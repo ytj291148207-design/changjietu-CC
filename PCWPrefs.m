@@ -2067,7 +2067,6 @@ static UIImage *PCWDevShellImage(void) {
         colors = deep;
     }
     NSArray<NSString *> *names = @[@"安全区", @"匹配带", @"写入区", @"匹配带", @"安全区"];
-    NSArray<NSString *> *notes = @[@"不匹配", @"只匹配", @"写入长图", @"只匹配", @"不匹配"];
     CGContextSaveGState(ctx);
     // 关键：一切色带/边框裁剪在屏幕内沿圆角内，不碰黑边
     CGContextAddPath(ctx, [UIBezierPath bezierPathWithRoundedRect:screen cornerRadius:radius].CGPath);
@@ -2116,7 +2115,7 @@ static UIImage *PCWDevShellImage(void) {
         CGFloat y0 = CGRectGetMinY(screen) + CGRectGetHeight(screen) * boundsPct[i] / 100.0;
         CGFloat y1 = CGRectGetMinY(screen) + CGRectGetHeight(screen) * boundsPct[i + 1] / 100.0;
         if (y1 - y0 < fontSize + 3.0) continue;
-        NSString *text = [NSString stringWithFormat:@"%@%.0f-%.0f%%（%@）", names[i], boundsPct[i], boundsPct[i + 1], notes[i]];
+        NSString *text = [NSString stringWithFormat:@"%@%.0f-%.0f%%", names[i], boundsPct[i], boundsPct[i + 1]];
         CGSize ts = [text sizeWithAttributes:attrs];
         if (ts.width > CGRectGetWidth(screen) - 10.0) {
             NSDictionary *small = @{NSFontAttributeName: [UIFont systemFontOfSize:10.0 weight:UIFontWeightBold],
