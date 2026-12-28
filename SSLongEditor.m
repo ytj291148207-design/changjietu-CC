@@ -12,6 +12,10 @@
 #include <errno.h>
 #include <math.h>
 
+@interface STEditorViewController : UIViewController
+- (instancetype)initWithImage:(UIImage *)image completion:(void (^)(void))completion;
+@end
+
 // ------------------------------------------------------------------ 桩：类型
 typedef struct { double x, y; } STPixel;
 typedef struct { STPixel p[4]; } STQuad;
