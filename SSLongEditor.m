@@ -1103,7 +1103,7 @@ static void STDrawAnnotation(CGContextRef ctx, STEditorAnnotation *annotation, C
         _annotations = [NSMutableArray array];
         _selectedIndex = -1;
         _displayZoomScale = 1.0;
-        _tool = STToolArrow;
+        _tool = STToolMove; // 默认移动：进编辑先能拖图
         _strokeColor = STEditorAccentColor();
         _thicknessScale = 1.0;
         _highlightAlpha = 0.55;
@@ -2557,7 +2557,7 @@ static UIImage *STEditorNormalize(UIImage *image) {
         self.modalPresentationStyle = UIModalPresentationOverFullScreen;
         self.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
         self.modalInPresentation = YES;
-        _currentTool = STToolArrow;
+        _currentTool = STToolMove; // 默认选中移动
         for (NSInteger i = 0; i < 7; i++) _thicknessValues[i] = 1.0;
         _toolColors = [NSMutableArray array];
         for (NSInteger i = 0; i < 7; i++) [_toolColors addObject:UIColor.systemRedColor];
@@ -2626,7 +2626,7 @@ static UIImage *STEditorNormalize(UIImage *image) {
 }
 - (void)refreshBusyState {
     BOOL busy = [self editorBusy];
-    self.canvas.userInteractionEnabled = !busy;
+    self.canvas.userInteractionEnabled = !busy && self.currentTool != STToolMove; // 移动模式画布不吃触摸
     self.toolBar.userInteractionEnabled = !busy;
     self.cropBar.userInteractionEnabled = !busy;
     if (self.cropOverlay) self.cropOverlay.userInteractionEnabled = !busy;
@@ -2935,6 +2935,7 @@ static UIImage *STEditorNormalize(UIImage *image) {
     // 全图/冻结编辑同样保留磨砂卡片背景，工具按键在任意画面上都清晰。
 
     [self applyCanvasStyle];
+    if (self.currentTool == STToolMove) self.canvas.userInteractionEnabled = NO; // 与手动点移动一致
     [self rebuildStylePanel];
     [self refreshToolButtons];
     [self refreshFrameButton];
