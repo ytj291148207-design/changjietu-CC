@@ -1547,31 +1547,32 @@ static UIImage *WCDevShellImage(void) {
 @property (nonatomic, copy) NSArray<NSNumber *> *values;
 @end
 @implementation WCDevDiagramView {
-    CADisplayLink *_marqueeLink;
-    CGFloat _marqueePhase;
+    UIImage *_staticImage;
+    CGSize _staticSize;
+    BOOL _staticDark;
+    CALayer *_marqueeContainer;
+    NSMutableArray<CAShapeLayer *> *_marqueeLayers;
 }
 - (void)didMoveToWindow {
     [super didMoveToWindow];
-    if (self.window && !_marqueeLink) {
-        _marqueeLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(marqueeTick:)];
-        _marqueeLink.preferredFramesPerSecond = 30;
-        [_marqueeLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
-    } else if (!self.window && _marqueeLink) {
-        [_marqueeLink invalidate];
-        _marqueeLink = nil;
+    if (self.window) [self rebuildMarqueeLayers];
+}
+- (void)invalidateStatic {
+    _staticImage = nil;
+    [self setNeedsDisplay];
+    [self rebuildMarqueeLayers];
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (!CGSizeEqualToSize(_staticSize, self.bounds.size)) {
+        _staticSize = self.bounds.size;
+        [self invalidateStatic];
     }
 }
-- (void)marqueeTick:(CADisplayLink *)link {
-    _marqueePhase = fmod(link.timestamp / 2.8, 1.0);
-    [self setNeedsDisplay];
-}
-- (void)dealloc { [_marqueeLink invalidate]; }
-- (void)setValues:(NSArray<NSNumber *> *)values { _values = [values copy]; [self setNeedsDisplay]; }
+- (void)setValues:(NSArray<NSNumber *> *)values { _values = [values copy]; [self invalidateStatic]; }
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
     [super traitCollectionDidChange:previousTraitCollection];
-    if ([self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection]) {
-        [self setNeedsDisplay];
-    }
+    [self invalidateStatic];
 }
 - (UIBezierPath *)bandPath:(CGRect)r topRadius:(CGFloat)tr bottomRadius:(CGFloat)br {
     UIBezierPath *path = [UIBezierPath bezierPath];
@@ -1596,17 +1597,6 @@ static UIImage *WCDevShellImage(void) {
     (void)a;
     return [UIColor colorWithRed:r + (1.0 - r) * 0.85 green:g + (1.0 - g) * 0.85 blue:b + (1.0 - b) * 0.85 alpha:alpha];
 }
-- (CGPoint)pointOnRect:(CGRect)r distance:(CGFloat)d perimeter:(CGFloat)per {
-    CGFloat w = CGRectGetWidth(r), h = CGRectGetHeight(r);
-    d = fmod(fmod(d, per) + per, per);
-    if (d < w) return CGPointMake(CGRectGetMinX(r) + d, CGRectGetMinY(r));
-    d -= w;
-    if (d < h) return CGPointMake(CGRectGetMaxX(r), CGRectGetMinY(r) + d);
-    d -= h;
-    if (d < w) return CGPointMake(CGRectGetMaxX(r) - d, CGRectGetMaxY(r));
-    d -= w;
-    return CGPointMake(CGRectGetMinX(r), CGRectGetMaxY(r) - d);
-}
 - (void)strokeStraightLineFrom:(CGPoint)from to:(CGPoint)to color:(UIColor *)color ctx:(CGContextRef)ctx {
     CGContextSaveGState(ctx);
     CGContextSetShadowWithColor(ctx, CGSizeZero, 12.0, [color colorWithAlphaComponent:1.0].CGColor);
@@ -1616,25 +1606,6 @@ static UIImage *WCDevShellImage(void) {
     CGContextMoveToPoint(ctx, from.x, from.y);
     CGContextAddLineToPoint(ctx, to.x, to.y);
     CGContextStrokePath(ctx);
-    // 亮段沿线流动
-    CGFloat len = hypot(to.x - from.x, to.y - from.y);
-    if (len > 1) {
-        CGFloat seg = len * 0.22;
-        CGFloat head = _marqueePhase * (len + seg);
-        NSInteger steps = 20;
-        for (NSInteger i = 0; i < steps; i++) {
-            CGFloat t0 = head - seg * (CGFloat)i / steps;
-            CGFloat t1 = head - seg * (CGFloat)(i + 1) / steps;
-            CGFloat a0 = MAX(0, MIN(len, t1)), a1 = MAX(0, MIN(len, t0));
-            if (a1 <= a0) continue;
-            CGFloat alpha = 1.0 - (CGFloat)i / steps;
-            CGContextSetStrokeColorWithColor(ctx, [self brightColor:color alpha:alpha].CGColor);
-            CGContextSetLineWidth(ctx, 1.6);
-            CGContextMoveToPoint(ctx, from.x + (to.x - from.x) * a0 / len, from.y + (to.y - from.y) * a0 / len);
-            CGContextAddLineToPoint(ctx, from.x + (to.x - from.x) * a1 / len, from.y + (to.y - from.y) * a1 / len);
-            CGContextStrokePath(ctx);
-        }
-    }
     CGContextRestoreGState(ctx);
 }
 - (void)strokeStraight:(CGRect)r color:(UIColor *)color ctx:(CGContextRef)ctx {
@@ -1645,30 +1616,9 @@ static UIImage *WCDevShellImage(void) {
     CGContextSetLineJoin(ctx, kCGLineJoinRound);
     CGContextSetStrokeColorWithColor(ctx, [color colorWithAlphaComponent:1.0].CGColor);
     CGContextStrokeRect(ctx, r);
-    // 亮段沿周长流动，尾部渐隐
-    CGFloat per = 2.0 * (CGRectGetWidth(r) + CGRectGetHeight(r));
-    if (per > 1) {
-        CGFloat seg = per * 0.18;
-        CGFloat head = _marqueePhase * per;
-        NSInteger steps = 28;
-        CGContextSetLineCap(ctx, kCGLineCapRound);
-        for (NSInteger i = 0; i < steps; i++) {
-            CGFloat d0 = head - seg * (CGFloat)(i + 1) / steps;
-            CGFloat d1 = head - seg * (CGFloat)i / steps;
-            CGFloat alpha = 1.0 - (CGFloat)i / steps;
-            CGContextSetStrokeColorWithColor(ctx, [self brightColor:color alpha:alpha].CGColor);
-            CGContextSetLineWidth(ctx, 1.6);
-            CGPoint p0 = [self pointOnRect:r distance:d0 perimeter:per];
-            CGPoint p1 = [self pointOnRect:r distance:d1 perimeter:per];
-            CGContextMoveToPoint(ctx, p0.x, p0.y);
-            CGContextAddLineToPoint(ctx, p1.x, p1.y);
-            CGContextStrokePath(ctx);
-        }
-    }
     CGContextRestoreGState(ctx);
 }
-- (void)drawRect:(CGRect)rect {
-    [super drawRect:rect];
+- (void)drawStaticInRect:(CGRect)rect {
     if (self.values.count < 6) return;
     CGFloat topSafe = [self.values[0] doubleValue];
     CGFloat bottomSafe = [self.values[1] doubleValue];
@@ -1781,6 +1731,118 @@ static UIImage *WCDevShellImage(void) {
     [rightText drawInRect:CGRectMake(CGRectGetMaxX(shell) + 2.0, CGRectGetMidY(screen) - 16.0,
                                       CGRectGetWidth(rect) - CGRectGetMaxX(shell) - 2.0, 32.0) withAttributes:sideCenter];
 }
+
+// 跑马灯亮段：CAShapeLayer 虚线相位动画（GPU 合成），不再 30fps 全图重绘
+- (void)addMarqueePath:(UIBezierPath *)path color:(UIColor *)color period:(CGFloat)per seg:(CGFloat)seg line:(BOOL)line {
+    if (per <= 1 || seg <= 0) return;
+    CGFloat gap = line ? per : per - seg;
+    CGFloat tailSeg = seg * 1.8;
+    CGFloat tailGap = line ? per : per - tailSeg;
+    struct { CGFloat dash; CGFloat gap; CGFloat alpha; CGFloat phase0; } specs[2] = {
+        { tailSeg, tailGap, 0.35, tailSeg - seg },
+        { seg, gap, 0.95, 0 },
+    };
+    for (int i = 0; i < 2; i++) {
+        CAShapeLayer *layer = [CAShapeLayer layer];
+        layer.path = path.CGPath;
+        layer.fillColor = UIColor.clearColor.CGColor;
+        layer.strokeColor = [self brightColor:color alpha:specs[i].alpha].CGColor;
+        layer.lineWidth = 1.6;
+        layer.lineCap = kCALineCapRound;
+        layer.lineJoin = kCALineJoinRound;
+        layer.lineDashPattern = @[@(specs[i].dash), @(specs[i].gap)];
+        layer.shadowColor = color.CGColor;
+        layer.shadowOpacity = 0.8;
+        layer.shadowRadius = 6.0;
+        layer.shadowOffset = CGSizeZero;
+        CABasicAnimation *anim = [CABasicAnimation animationWithKeyPath:@"lineDashPhase"];
+        anim.fromValue = @(specs[i].phase0);
+        anim.toValue = @(specs[i].phase0 - (specs[i].dash + specs[i].gap));
+        anim.duration = 2.8;
+        anim.repeatCount = HUGE_VALF;
+        anim.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
+        [layer addAnimation:anim forKey:@"marquee"];
+        [_marqueeContainer addSublayer:layer];
+        [_marqueeLayers addObject:layer];
+    }
+}
+- (void)rebuildMarqueeLayers {
+    if (self.values.count < 6 || CGRectIsEmpty(self.bounds)) return;
+    if (!_marqueeContainer) {
+        _marqueeContainer = [CALayer layer];
+        [self.layer addSublayer:_marqueeContainer];
+    }
+    _marqueeContainer.frame = self.bounds;
+    for (CAShapeLayer *layer in _marqueeLayers) [layer removeFromSuperlayer];
+    _marqueeLayers = [NSMutableArray array];
+    CGFloat topSafe = [self.values[0] doubleValue];
+    CGFloat bottomSafe = [self.values[1] doubleValue];
+    CGFloat rightSafe = [self.values[2] doubleValue];
+    CGFloat leftSafe = [self.values[3] doubleValue];
+    CGFloat writeTop = [self.values[4] doubleValue];
+    CGFloat writeBottom = [self.values[5] doubleValue];
+    CGRect rect = self.bounds;
+    CGFloat availH = CGRectGetHeight(rect) - 8.0;
+    CGFloat shellW = MIN(CGRectGetWidth(rect) * 0.62, availH * 1470.0 / 2993.0);
+    CGFloat shellH = shellW * 2993.0 / 1470.0;
+    CGRect shell = CGRectMake((CGRectGetWidth(rect) - shellW) / 2.0, (CGRectGetHeight(rect) - shellH) / 2.0, shellW, shellH);
+    CGRect screen = CGRectMake(CGRectGetMinX(shell) + shellW * 75.0 / 1470.0,
+                               CGRectGetMinY(shell) + shellH * 66.0 / 2993.0,
+                               shellW * 1320.0 / 1470.0,
+                               shellH * 2861.0 / 2993.0);
+    CGFloat radius = shellW * 200.0 / 1470.0;
+    CAShapeLayer *mask = [CAShapeLayer layer];
+    mask.path = [UIBezierPath bezierPathWithRoundedRect:screen cornerRadius:radius].CGPath;
+    _marqueeContainer.mask = mask;
+    CGFloat boundsPct[6] = {0, topSafe, writeTop, 100.0 - writeBottom, 100.0 - bottomSafe, 100.0};
+    NSArray<UIColor *> *strokeColors = @[WCDevSilver(), WCDevIce(), WCDevJade(), WCDevIce(), WCDevSilver()];
+    for (NSInteger i = 0; i < 5; i++) {
+        CGFloat y0 = CGRectGetMinY(screen) + CGRectGetHeight(screen) * boundsPct[i] / 100.0;
+        CGFloat y1 = CGRectGetMinY(screen) + CGRectGetHeight(screen) * boundsPct[i + 1] / 100.0;
+        if (y1 - y0 < 0.5) continue;
+        CGRect band = CGRectInset(CGRectMake(CGRectGetMinX(screen), y0, CGRectGetWidth(screen), y1 - y0), 2.2, 2.2);
+        CGFloat per = 2.0 * (CGRectGetWidth(band) + CGRectGetHeight(band));
+        [self addMarqueePath:[UIBezierPath bezierPathWithRect:band] color:strokeColors[i] period:per seg:per * 0.18 line:NO];
+    }
+    if (leftSafe > 0) {
+        CGRect r = CGRectMake(CGRectGetMinX(screen) + 2.2, CGRectGetMinY(screen) + 2.2,
+                              CGRectGetWidth(screen) * leftSafe / 100.0, CGRectGetHeight(screen) - 4.4);
+        CGFloat per = 2.0 * (CGRectGetWidth(r) + CGRectGetHeight(r));
+        [self addMarqueePath:[UIBezierPath bezierPathWithRect:r] color:WCDevRed() period:per seg:per * 0.18 line:NO];
+    } else {
+        UIBezierPath *line = [UIBezierPath bezierPath];
+        [line moveToPoint:CGPointMake(CGRectGetMinX(screen) + 2.2, CGRectGetMinY(screen) + 2.2)];
+        [line addLineToPoint:CGPointMake(CGRectGetMinX(screen) + 2.2, CGRectGetMaxY(screen) - 2.2)];
+        CGFloat len = CGRectGetHeight(screen) - 4.4;
+        [self addMarqueePath:line color:WCDevRed() period:len seg:len * 0.22 line:YES];
+    }
+    if (rightSafe > 0) {
+        CGFloat w = CGRectGetWidth(screen) * rightSafe / 100.0;
+        CGRect r = CGRectMake(CGRectGetMaxX(screen) - w - 2.2, CGRectGetMinY(screen) + 2.2, w, CGRectGetHeight(screen) - 4.4);
+        CGFloat per = 2.0 * (CGRectGetWidth(r) + CGRectGetHeight(r));
+        [self addMarqueePath:[UIBezierPath bezierPathWithRect:r] color:WCDevRed() period:per seg:per * 0.18 line:NO];
+    } else {
+        UIBezierPath *line = [UIBezierPath bezierPath];
+        [line moveToPoint:CGPointMake(CGRectGetMaxX(screen) - 2.2, CGRectGetMinY(screen) + 2.2)];
+        [line addLineToPoint:CGPointMake(CGRectGetMaxX(screen) - 2.2, CGRectGetMaxY(screen) - 2.2)];
+        CGFloat len = CGRectGetHeight(screen) - 4.4;
+        [self addMarqueePath:line color:WCDevRed() period:len seg:len * 0.22 line:YES];
+    }
+}
+- (void)drawRect:(CGRect)rect {
+    BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    if (_staticImage && dark != _staticDark) _staticImage = nil;
+    if (!_staticImage && !CGRectIsEmpty(self.bounds)) {
+        _staticDark = dark;
+        UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:self.bounds.size];
+        _staticImage = [renderer imageWithActions:^(UIGraphicsImageRendererContext *rendererContext) {
+            (void)rendererContext;
+            [self drawStaticInRect:self.bounds];
+        }];
+    }
+    [_staticImage drawInRect:self.bounds];
+}
+
 @end
 
 @implementation WCDeveloperController {
