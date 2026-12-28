@@ -13,6 +13,8 @@
 		<array>
 			<string>com.apple.springboard</string>
 			<string>com.apple.shortcuts</string>
+			<string>com.apple.WorkflowKit</string>
+			<string>com.apple.shortcutsd</string>
 			<string>com.apple.mobilesafari</string>
 			<string>com.apple.Preferences</string>
 			<string>com.apple.mobiletimer</string>

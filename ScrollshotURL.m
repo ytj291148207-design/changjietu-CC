@@ -382,6 +382,31 @@ static BOOL PCWLSSensitiveThreeHook(id self, SEL _cmd, NSURL *url, NSDictionary 
     return gOrigLSSensitiveThree ? gOrigLSSensitiveThree(self, _cmd, url, options, error) : NO;
 }
 
+typedef void (*PCWGenericTwoIMP)(id, SEL, id, id);
+typedef void (*PCWGenericFourIMP)(id, SEL, id, id, id, id);
+static PCWGenericTwoIMP gOrigFBOpenTwo = NULL;
+static PCWGenericFourIMP gOrigFBOpenFour = NULL;
+static BOOL PCWAnyTriggerURL(id obj) {
+    if ([obj isKindOfClass:NSURL.class]) return PCWIsTriggerURL(obj);
+    if ([obj isKindOfClass:NSString.class]) return PCWIsTriggerURL([NSURL URLWithString:obj]);
+    if ([obj isKindOfClass:NSDictionary.class]) {
+        for (id v in [(NSDictionary *)obj allValues]) if (PCWAnyTriggerURL(v)) return YES;
+    }
+    if ([obj respondsToSelector:@selector(URL)]) {
+        id u = [(id)obj URL];
+        if (u != obj) return PCWAnyTriggerURL(u);
+    }
+    return NO;
+}
+static void PCWFBOpenTwoHook(id self, SEL _cmd, id a, id b) {
+    if (PCWAnyTriggerURL(a) || PCWAnyTriggerURL(b)) { PCWURLLog(@"FB open matched %@", NSStringFromSelector(_cmd)); PCWTriggerCapture(@"FB open"); return; }
+    if (gOrigFBOpenTwo) gOrigFBOpenTwo(self, _cmd, a, b);
+}
+static void PCWFBOpenFourHook(id self, SEL _cmd, id a, id b, id c, id d) {
+    if (PCWAnyTriggerURL(a) || PCWAnyTriggerURL(b) || PCWAnyTriggerURL(c)) { PCWURLLog(@"FB open4 matched %@", NSStringFromSelector(_cmd)); PCWTriggerCapture(@"FB open"); if (d && [d isKindOfClass:NSClassFromString(@"NSBlock")]) ((void (^)(BOOL))d)(YES); return; }
+    if (gOrigFBOpenFour) gOrigFBOpenFour(self, _cmd, a, b, c, d);
+}
+
 static void PCWHookMethod(Class cls, SEL sel, IMP replacement, IMP *original) {
     if (!cls) return;
     Method method = class_getInstanceMethod(cls, sel);
@@ -610,6 +635,18 @@ static void PCWInstallURLHooks(void) {
     if (PCWIsSpringBoardProcess()) {
         Class sbClass = objc_getClass("SpringBoard");
         PCWHookMethod(sbClass, sel_registerName("application:openURL:options:"), (IMP)PCWSBOpenURLHook, (IMP *)&gOrigSBOpenURL);
+        for (NSString *cn in @[@"FBSystemService", @"FBSOpenApplicationService", @"SBApplicationController"]) {
+            Class fc = objc_getClass(cn.UTF8String);
+            if (!fc) continue;
+            for (NSString *sn in @[@"openURL:options:", @"openURL:withOptions:"]) {
+                if (class_getInstanceMethod(fc, sel_registerName(sn.UTF8String)))
+                    PCWHookMethod(fc, sel_registerName(sn.UTF8String), (IMP)PCWFBOpenTwoHook, (IMP *)&gOrigFBOpenTwo);
+            }
+            for (NSString *sn in @[@"openURL:options:originator:completion:", @"openApplication:options:originator:completion:", @"openURL:withOptions:originator:completion:"]) {
+                if (class_getInstanceMethod(fc, sel_registerName(sn.UTF8String)))
+                    PCWHookMethod(fc, sel_registerName(sn.UTF8String), (IMP)PCWFBOpenFourHook, (IMP *)&gOrigFBOpenFour);
+            }
+        }
         PCWInstallGestureHooks();
 
         notify_register_dispatch(kPCWURLStartNotification, &gURLNotifyToken,

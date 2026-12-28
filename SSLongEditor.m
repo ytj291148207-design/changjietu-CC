@@ -443,7 +443,7 @@ static UIColor *STEditorColorHex(uint32_t hex, CGFloat alpha) {
 }
 
 // StayShot palette: cyan, lime, amber, black, accent red (last two reconstructed).
-static UIColor *STEditorPaletteColor(NSInteger index) {
+__attribute__((unused)) static UIColor *STEditorPaletteColor(NSInteger index) {
     static NSArray<NSNumber *> *colors;
     if (!colors) colors = @[@0x0AC7F2, @0xA3FF00, @0xFFC20A, @0x000000, @0xFA5151];
     NSInteger i = MAX(0, MIN((NSInteger)colors.count - 1, index));
@@ -452,7 +452,7 @@ static UIColor *STEditorPaletteColor(NSInteger index) {
 
 static UIColor *STEditorAccentColor(void) { return STEditorColorHex(0xFA5151, 1.0); }
 
-static CGFloat STEditorThicknessScale(NSInteger index) {
+__attribute__((unused)) static CGFloat STEditorThicknessScale(NSInteger index) {
     static const CGFloat scales[3] = {0.7, 1.0, 1.35};
     return scales[(NSUInteger)MAX(0, MIN(2, index))];
 }
