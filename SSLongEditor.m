@@ -803,7 +803,6 @@ static void STDrawAnnotation(CGContextRef ctx, STEditorAnnotation *annotation, C
         CGPoint s = STPointToCanvas(annotation.start, size);
         CGPoint e = STPointToCanvas(annotation.end, size);
         CGContextRestoreGState(ctx);
-        CGFloat minSide = MIN(size.width, size.height);
         CGFloat length = hypot(e.x - s.x, e.y - s.y);
         if (length < 1.0) return;
         CGFloat w = STCanvasLineWidth(annotation.lineWidth, size);
