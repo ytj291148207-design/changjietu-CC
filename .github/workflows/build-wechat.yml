@@ -51,6 +51,9 @@ jobs:
           PYCHK
           mkdir -p ../dist-wechat
           cp "$DYLIB" ../dist-wechat/ScrollshotCCWeChat.dylib
+          PREFS=$(find .theos -type d -name 'ScrollshotGlobalPrefs.bundle' | head -1)
+          test -n "$PREFS"
+          cp -R "$PREFS" ../dist-wechat/
           cd ..
           if command -v ldid >/dev/null 2>&1; then
             ldid -S dist-wechat/ScrollshotCCWeChat.dylib
