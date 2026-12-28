@@ -654,6 +654,18 @@ static void PCWInstallURLHooks(void) {
             PCWURLLog(@"SpringBoard received urlstart notification");
             PCWStartFromSpringBoard(@"urlstart notification");
         });
+        // 截图工具真联动：start 触发长截图（等同控制中心），ping 回 alive 供预检安装
+        static int gLinkStartToken, gLinkPingToken;
+        notify_register_dispatch("com.netskao.scrollshot.start", &gLinkStartToken,
+                                 dispatch_get_main_queue(), ^(__unused int token) {
+            PCWURLLog(@"link start received");
+            PCWStartFromSpringBoard(@"screenshottools link");
+        });
+        notify_register_dispatch("com.netskao.scrollshot.ping", &gLinkPingToken,
+                                 dispatch_get_main_queue(), ^(__unused int token) {
+            notify_post("com.netskao.scrollshot.alive");
+        });
+        notify_post("com.netskao.scrollshot.alive");
         PCWURLLog(@"SpringBoard notify listener registered");
     }
 }
