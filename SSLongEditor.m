@@ -8,6 +8,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <ImageIO/ImageIO.h>
+#import <objc/runtime.h>
 #include <stdlib.h>
 #include <errno.h>
 #include <math.h>
@@ -77,7 +78,30 @@ static BOOL STFlag(CFStringRef key, BOOL defaultValue) { return defaultValue; }
 static BOOL STAskDeleteOption(CFStringRef key) { return NO; }
 static void STDiagLog(NSString *message) {}
 static void STPost(CFStringRef name) {}
-static void STSetForcedActiveState(BOOL forced) {}
+// SpringBoard 前台是别的 App 时 applicationState 不是 Active，系统键盘不认
+// becomeFirstResponder（呼不出键盘）。原版截图工具在文字输入期间 hook
+// applicationState 临时报告 Active，移植时做成空桩导致越狱版键盘呼不出；
+// 全局版跑在前台 App 进程里本就是 Active，所以不受影响。这里原样补回：
+// 仅输入期间 forced=YES 时报告 Active，结束恢复原实现，不常驻改状态。
+static BOOL gSTForceActiveState = NO;
+static UIApplicationState (*gSTOrigApplicationState)(id, SEL) = NULL;
+static UIApplicationState STForcedApplicationState(id self, SEL _cmd) {
+    if (gSTForceActiveState) return UIApplicationStateActive;
+    return gSTOrigApplicationState ? gSTOrigApplicationState(self, _cmd)
+                                    : UIApplicationStateInactive;
+}
+static void STSetForcedActiveState(BOOL forced) {
+    if (forced && !gSTOrigApplicationState) {
+        Method method = class_getInstanceMethod(UIApplication.class,
+                                                @selector(applicationState));
+        if (method) {
+            gSTOrigApplicationState =
+                (UIApplicationState (*)(id, SEL))method_getImplementation(method);
+            method_setImplementation(method, (IMP)STForcedApplicationState);
+        }
+    }
+    gSTForceActiveState = forced;
+}
 static NSData *STSourceFingerprint(UIImage *image) { return nil; }
 static void STDeleteSourceFingerprintsExcluding(NSArray<NSData *> *fingerprints,
     NSArray<NSString *> *excludedIdentifiers, void (^completion)(BOOL ok, NSString *message)) {
@@ -5119,6 +5143,7 @@ static void STShowEditorInternal(UIImage *image, UIWindowScene *scene, BOOL capt
     gEditorWindow.windowLevel = UIWindowLevelAlert + 13000; // 高于贴图窗12000，贴图不压编辑器
     gEditorWindow.backgroundColor = [UIColor colorWithWhite:0.96 alpha:1.0];
     gEditorVC = [[STEditorViewController alloc] initWithImage:image completion:^{
+        STSetForcedActiveState(NO); // 输入中途关编辑器也不能把强制 Active 留下
         UIWindow *closing = gEditorWindow;
         [UIView animateWithDuration:0.18 animations:^{ closing.alpha = 0; } completion:^(BOOL finished) {
             closing.hidden = YES;
