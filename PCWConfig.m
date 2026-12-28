@@ -183,7 +183,7 @@ double SSSafeZonePercent(NSInteger which) {
         cachedAt = now;
         cached[0] = fmax(0, fmin(45, PCWConfigDouble(@"safeTopWrite", 25)));
         cached[1] = fmax(0, fmin(45, PCWConfigDouble(@"safeBottomWrite", 25)));
-        cached[2] = fmax(0, fmin(15, PCWConfigDouble(@"safeRight", 3)));
+        cached[2] = fmax(0, fmin(15, PCWConfigDouble(@"safeRight", 2)));
         cached[3] = fmax(0, fmin(15, PCWConfigDouble(@"safeLeft", 0)));
         cached[4] = fmax(0, fmin(45, PCWConfigDouble(@"safeMatchTop", 14)));
         cached[5] = fmax(55, fmin(100, PCWConfigDouble(@"safeMatchBottom", 86)));
