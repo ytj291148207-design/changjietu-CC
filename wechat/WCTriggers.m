@@ -524,8 +524,6 @@ static void WCRestoreSystemVolume(float volume) {
     }
 }
 
-@end
-
 // AVSystemController 系统音量变化通知带 change reason：实体键与滑杆
 // reason 不同（硬件键为 "VolumeChange"/"HardwareButton" 类，滑杆/程序
 // 设置为 "ExplicitVolumeChange" 等）。能区分时以此为准确认实体键来源，
@@ -558,6 +556,8 @@ static void WCRestoreSystemVolume(float volume) {
         if (cls) NSLog(@"[ScrollshotCC-WeChat] AVSystemController present, reason filter armed");
     });
 }
+
+@end
 
 void WCRefreshVolumeTriggerState(void) {
     [[WCAudioVolumeObserver shared] refresh];
