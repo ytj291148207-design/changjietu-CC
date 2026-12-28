@@ -350,8 +350,7 @@ static const CGFloat kWCWRadiusPill  = 12.0;
 
 @class WCTriggerSettingsController;
 @class WCFrameSettingsController;
-@interface WCTasteSettingsController : UIViewController
-@end
+@class WCTasteSettingsController;
 
 @interface WCSettingsController : WCBaseController
 @property (nonatomic, strong) UISwitch *pasteboardSwitch;
@@ -446,7 +445,7 @@ static const CGFloat kWCWRadiusPill  = 12.0;
 
 - (void)openTrigger { [self.navigationController pushViewController:[WCTriggerSettingsController new] animated:YES]; }
 - (void)openFrame { [self.navigationController pushViewController:[WCFrameSettingsController new] animated:YES]; }
-- (void)openTaste { [self.navigationController pushViewController:[WCTasteSettingsController new] animated:YES]; }
+- (void)openTaste { [self.navigationController pushViewController:(UIViewController *)[WCTasteSettingsController new] animated:YES]; }
 @end
 
 UIViewController *WCSettingsViewControllerCreate(void) {
