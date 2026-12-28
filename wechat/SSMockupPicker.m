@@ -18,6 +18,8 @@
     [super viewDidLoad];
     self.title = @"真机套壳";
     self.tableView.rowHeight = 64.0;
+    // 显式动态色跟随系统深浅模式（不依赖宿主默认外观）
+    self.tableView.backgroundColor = UIColor.systemGroupedBackgroundColor;
     UISearchController *search = [[UISearchController alloc] initWithSearchResultsController:nil];
     search.searchResultsUpdater = self;
     search.obscuresBackgroundDuringPresentation = NO;
@@ -88,6 +90,7 @@
     NSString *fam = self.families[(NSUInteger)indexPath.section];
     NSDictionary *item = self.grouped[fam][(NSUInteger)indexPath.row];
     cell.textLabel.text = SSMockupDisplayName(item);
+    cell.textLabel.textColor = UIColor.labelColor;
     cell.textLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
     NSString *current = WCConfigString(@"frameMockup", @"");
     BOOL selected = [current isEqualToString:item[@"file"]];
