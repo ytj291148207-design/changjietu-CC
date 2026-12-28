@@ -744,7 +744,16 @@ static void PCWOpenEditor(void) {
     if(!gPCWHasPendingResult || !gPCWPendingImage) return;
     UIImage *image=gPCWPendingImage;
     PCWMonitorHide();
-    SSShowLongEditor(image, PCWMonitorScene(), ^(UIImage *edited){
+    SSShowLongEditor(image, PCWMonitorScene(), ^(UIImage *edited, NSInteger action){
+        if(action==2 && edited) {
+            UIPasteboard.generalPasteboard.image=edited;
+            ++gPCWStartGeneration; PCWStopCaptureClock();
+            gPCWRecordingActive=NO;gPCWSaving=NO;gPCWState=PCWCaptureStateIdle;
+            gPCWHasPendingResult=NO;gPCWHasCapturedFrame=NO;gPCWPendingImage=nil;gPCWAccumulator=nil;
+            PCWSetSelectedProgrammatically(NO);
+            PCWShowToast(@"已复制到剪贴板");
+            return;
+        }
         if(edited) gPCWPendingImage=edited;
         gPCWState=PCWCaptureStateReview; gPCWHasPendingResult=YES;
         PCWMonitorUpdate(PCWDownsamplePreview(gPCWPendingImage,CGSizeMake(570,1140)),NO,YES,NO,NO);
