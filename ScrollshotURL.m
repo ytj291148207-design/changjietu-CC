@@ -391,40 +391,64 @@ static BOOL PCWLooksLikeObject(id obj) {
     return v > 0x100000000ULL && (v & 0x7) == 0;
 }
 static BOOL PCWAnyTriggerURL(id obj) {
+    // 只认 NSURL/NSString/容器，绝不对任意对象发 URL 等消息：
+    // 系统截屏 Ditto 预热走 openApplication 路径，参数里混有非对象
+    // 整数/结构体残值，乱发消息会 objc_retain 到 0x2780 之类坏地址崩。
     if (!PCWLooksLikeObject(obj)) return NO;
     if ([obj isKindOfClass:NSURL.class]) return PCWIsTriggerURL(obj);
     if ([obj isKindOfClass:NSString.class]) return PCWIsTriggerURL([NSURL URLWithString:obj]);
     if ([obj isKindOfClass:NSDictionary.class]) {
         for (id v in [(NSDictionary *)obj allValues]) if (PCWAnyTriggerURL(v)) return YES;
     }
-    if ([obj respondsToSelector:@selector(URL)]) {
-        id u = [(id)obj URL];
-        if (u != obj) return PCWAnyTriggerURL(u);
+    if ([obj isKindOfClass:NSArray.class]) {
+        for (id v in (NSArray *)obj) if (PCWAnyTriggerURL(v)) return YES;
     }
     return NO;
 }
+static NSMutableDictionary<NSString *, NSValue *> *gPCWFBOrig = nil;
+static IMP PCWFBOrigFor(id self, SEL _cmd) {
+    NSValue *v = gPCWFBOrig[[NSString stringWithFormat:@"%@|%@", NSStringFromClass([self class]), NSStringFromSelector(_cmd)]];
+    if (!v) v = gPCWFBOrig[NSStringFromSelector(_cmd)];
+    return v ? (IMP)v.pointerValue : NULL;
+}
+static void PCWCallCompletion(id c) {
+    if (PCWLooksLikeObject(c) && [c isKindOfClass:NSClassFromString(@"NSBlock")]) ((void (^)(BOOL))c)(YES);
+}
 static void PCWFBOpenTwoHook(id self, SEL _cmd, id a, id b) {
     if (PCWAnyTriggerURL(a) || PCWAnyTriggerURL(b)) { PCWURLLog(@"FB open matched %@", NSStringFromSelector(_cmd)); PCWTriggerCapture(@"FB open"); return; }
-    if (gOrigFBOpenTwo) gOrigFBOpenTwo(self, _cmd, a, b);
+    IMP orig = PCWFBOrigFor(self, _cmd);
+    if (orig) ((PCWGenericTwoIMP)orig)(self, _cmd, a, b);
+    else if (gOrigFBOpenTwo) gOrigFBOpenTwo(self, _cmd, a, b);
 }
 typedef void (*PCWGenericThreeIMP)(id, SEL, id, id, id);
 static PCWGenericThreeIMP gOrigFBOpenThree = NULL;
 static BOOL PCWIsTriggerApp(id obj) {
     if (!PCWLooksLikeObject(obj)) return NO;
     if ([obj isKindOfClass:NSString.class]) return [obj isEqualToString:@"com.ntonia.scrollshottrigger"];
-    if ([obj respondsToSelector:@selector(bundleIdentifier)]) {
-        id b = [(id)obj bundleIdentifier];
-        if ([b isKindOfClass:NSString.class]) return [b isEqualToString:@"com.ntonia.scrollshottrigger"];
+    // 只对已知 App 对象类取 bundleIdentifier，其余（含截屏 Ditto
+    // 预热传入的对象）直接放行，不发任意消息。
+    NSString *cn = NSStringFromClass([obj class]);
+    if ([cn hasPrefix:@"SBApplication"] || [cn hasPrefix:@"FBApplication"] || [cn hasPrefix:@"LSApplication"]) {
+        if ([obj respondsToSelector:@selector(bundleIdentifier)]) {
+            id b = [(id)obj bundleIdentifier];
+            if (PCWLooksLikeObject(b) && [b isKindOfClass:NSString.class])
+                return [b isEqualToString:@"com.ntonia.scrollshottrigger"];
+        }
+        return NO;
     }
     return PCWAnyTriggerURL(obj);
 }
 static void PCWFBOpenThreeHook(id self, SEL _cmd, id a, id b, id c) {
-    if (PCWIsTriggerApp(a) || PCWAnyTriggerURL(b)) { PCWURLLog(@"FB open3 matched %@", NSStringFromSelector(_cmd)); PCWTriggerCapture(@"FB open"); if (c && [c isKindOfClass:NSClassFromString(@"NSBlock")]) ((void (^)(BOOL))c)(YES); return; }
-    if (gOrigFBOpenThree) gOrigFBOpenThree(self, _cmd, a, b, c);
+    if (PCWIsTriggerApp(a) || PCWAnyTriggerURL(b)) { PCWURLLog(@"FB open3 matched %@", NSStringFromSelector(_cmd)); PCWTriggerCapture(@"FB open"); PCWCallCompletion(c); return; }
+    IMP orig = PCWFBOrigFor(self, _cmd);
+    if (orig) ((PCWGenericThreeIMP)orig)(self, _cmd, a, b, c);
+    else if (gOrigFBOpenThree) gOrigFBOpenThree(self, _cmd, a, b, c);
 }
 static void PCWFBOpenFourHook(id self, SEL _cmd, id a, id b, id c, id d) {
-    if (PCWAnyTriggerURL(a) || PCWAnyTriggerURL(b) || PCWAnyTriggerURL(c)) { PCWURLLog(@"FB open4 matched %@", NSStringFromSelector(_cmd)); PCWTriggerCapture(@"FB open"); if (d && [d isKindOfClass:NSClassFromString(@"NSBlock")]) ((void (^)(BOOL))d)(YES); return; }
-    if (gOrigFBOpenFour) gOrigFBOpenFour(self, _cmd, a, b, c, d);
+    if (PCWAnyTriggerURL(a) || PCWAnyTriggerURL(b) || PCWAnyTriggerURL(c)) { PCWURLLog(@"FB open4 matched %@", NSStringFromSelector(_cmd)); PCWTriggerCapture(@"FB open"); PCWCallCompletion(d); return; }
+    IMP orig = PCWFBOrigFor(self, _cmd);
+    if (orig) ((PCWGenericFourIMP)orig)(self, _cmd, a, b, c, d);
+    else if (gOrigFBOpenFour) gOrigFBOpenFour(self, _cmd, a, b, c, d);
 }
 
 
@@ -434,16 +458,32 @@ static NSMutableDictionary<NSString *, NSValue *> *gPCWGenericOrig = nil;
 static BOOL PCWArgsContainTrigger(id a, id b, id c, id d) {
     return PCWIsTriggerApp(a) || PCWAnyTriggerURL(a) || PCWAnyTriggerURL(b) || PCWAnyTriggerURL(c) || PCWAnyTriggerURL(d);
 }
-static id PCWGenericOpenHook(id self, SEL _cmd, id a, id b, id c, id d) {
-    if (PCWArgsContainTrigger(a, b, c, d)) {
-        PCWURLLog(@"generic open matched %@ %@", NSStringFromClass([self class]), NSStringFromSelector(_cmd));
-        PCWTriggerCapture(@"generic open");
-        return nil;
-    }
+static IMP PCWGenericOrigFor(id self, SEL _cmd) {
     NSValue *v = gPCWGenericOrig[[NSString stringWithFormat:@"%@|%@", NSStringFromClass([self class]), NSStringFromSelector(_cmd)]];
-    if (!v) return nil;
-    IMP orig = (IMP)v.pointerValue;
-    return ((id (*)(id, SEL, id, id, id, id))orig)(self, _cmd, a, b, c, d);
+    if (!v) v = gPCWGenericOrig[NSStringFromSelector(_cmd)];
+    return v ? (IMP)v.pointerValue : NULL;
+}
+// 按真实参数个数分钩子：少参方法绝不读多余寄存器（垃圾值会被
+// 当对象 retain 崩，如截屏 Ditto 预热的 0x2780）。
+static id PCWGenericOpenHook1(id self, SEL _cmd, id a) {
+    if (PCWArgsContainTrigger(a, nil, nil, nil)) { PCWURLLog(@"generic open matched %@ %@", NSStringFromClass([self class]), NSStringFromSelector(_cmd)); PCWTriggerCapture(@"generic open"); return nil; }
+    IMP orig = PCWGenericOrigFor(self, _cmd);
+    return orig ? ((id (*)(id, SEL, id))orig)(self, _cmd, a) : nil;
+}
+static id PCWGenericOpenHook2(id self, SEL _cmd, id a, id b) {
+    if (PCWArgsContainTrigger(a, b, nil, nil)) { PCWURLLog(@"generic open matched %@ %@", NSStringFromClass([self class]), NSStringFromSelector(_cmd)); PCWTriggerCapture(@"generic open"); return nil; }
+    IMP orig = PCWGenericOrigFor(self, _cmd);
+    return orig ? ((id (*)(id, SEL, id, id))orig)(self, _cmd, a, b) : nil;
+}
+static id PCWGenericOpenHook3(id self, SEL _cmd, id a, id b, id c) {
+    if (PCWArgsContainTrigger(a, b, c, nil)) { PCWURLLog(@"generic open matched %@ %@", NSStringFromClass([self class]), NSStringFromSelector(_cmd)); PCWTriggerCapture(@"generic open"); return nil; }
+    IMP orig = PCWGenericOrigFor(self, _cmd);
+    return orig ? ((id (*)(id, SEL, id, id, id))orig)(self, _cmd, a, b, c) : nil;
+}
+static id PCWGenericOpenHook4(id self, SEL _cmd, id a, id b, id c, id d) {
+    if (PCWArgsContainTrigger(a, b, c, d)) { PCWURLLog(@"generic open matched %@ %@", NSStringFromClass([self class]), NSStringFromSelector(_cmd)); PCWTriggerCapture(@"generic open"); return nil; }
+    IMP orig = PCWGenericOrigFor(self, _cmd);
+    return orig ? ((id (*)(id, SEL, id, id, id, id))orig)(self, _cmd, a, b, c, d) : nil;
 }
 static void PCWInstallGenericOpenHooks(void) {
     if (!gPCWGenericOrig) gPCWGenericOrig = [NSMutableDictionary dictionary];
@@ -463,13 +503,25 @@ static void PCWInstallGenericOpenHooks(void) {
             NSString *key = [NSString stringWithFormat:@"%@|%@", cn, sn];
             if (gPCWGenericOrig[key]) continue;
             gPCWGenericOrig[key] = [NSValue valueWithPointer:(void *)method_getImplementation(methods[i])];
-            method_setImplementation(methods[i], (IMP)PCWGenericOpenHook);
+            if (!gPCWGenericOrig[sn]) gPCWGenericOrig[sn] = gPCWGenericOrig[key];
+            IMP hook = args == 1 ? (IMP)PCWGenericOpenHook1 : args == 2 ? (IMP)PCWGenericOpenHook2 : args == 3 ? (IMP)PCWGenericOpenHook3 : (IMP)PCWGenericOpenHook4;
+            method_setImplementation(methods[i], hook);
             PCWURLLog(@"generic hook %@ %@", cn, sn);
         }
         free(methods);
     }
 }
 
+static void PCWHookFB(Class cls, NSString *sn, IMP replacement) {
+    Method method = class_getInstanceMethod(cls, sel_registerName(sn.UTF8String));
+    if (!method) return;
+    if (!gPCWFBOrig) gPCWFBOrig = [NSMutableDictionary dictionary];
+    NSString *key = [NSString stringWithFormat:@"%@|%@", NSStringFromClass(cls), sn];
+    if (gPCWFBOrig[key]) return;
+    gPCWFBOrig[key] = [NSValue valueWithPointer:(void *)method_getImplementation(method)];
+    if (!gPCWFBOrig[sn]) gPCWFBOrig[sn] = gPCWFBOrig[key];
+    method_setImplementation(method, replacement);
+}
 static void PCWHookMethod(Class cls, SEL sel, IMP replacement, IMP *original) {
     if (!cls) return;
     Method method = class_getInstanceMethod(cls, sel);
@@ -701,18 +753,9 @@ static void PCWInstallURLHooks(void) {
         for (NSString *cn in @[@"FBSystemService", @"FBSOpenApplicationService", @"SBApplicationController"]) {
             Class fc = objc_getClass(cn.UTF8String);
             if (!fc) continue;
-            for (NSString *sn in @[@"openURL:options:", @"openURL:withOptions:"]) {
-                if (class_getInstanceMethod(fc, sel_registerName(sn.UTF8String)))
-                    PCWHookMethod(fc, sel_registerName(sn.UTF8String), (IMP)PCWFBOpenTwoHook, (IMP *)&gOrigFBOpenTwo);
-            }
-            for (NSString *sn in @[@"openApplication:options:completion:", @"openURL:options:completion:", @"openURL:withOptions:completion:"]) {
-                if (class_getInstanceMethod(fc, sel_registerName(sn.UTF8String)))
-                    PCWHookMethod(fc, sel_registerName(sn.UTF8String), (IMP)PCWFBOpenThreeHook, (IMP *)&gOrigFBOpenThree);
-            }
-            for (NSString *sn in @[@"openURL:options:originator:completion:", @"openApplication:options:originator:completion:", @"openURL:withOptions:originator:completion:"]) {
-                if (class_getInstanceMethod(fc, sel_registerName(sn.UTF8String)))
-                    PCWHookMethod(fc, sel_registerName(sn.UTF8String), (IMP)PCWFBOpenFourHook, (IMP *)&gOrigFBOpenFour);
-            }
+            for (NSString *sn in @[@"openURL:options:", @"openURL:withOptions:"]) PCWHookFB(fc, sn, (IMP)PCWFBOpenTwoHook);
+            for (NSString *sn in @[@"openApplication:options:completion:", @"openURL:options:completion:", @"openURL:withOptions:completion:"]) PCWHookFB(fc, sn, (IMP)PCWFBOpenThreeHook);
+            for (NSString *sn in @[@"openURL:options:originator:completion:", @"openApplication:options:originator:completion:", @"openURL:withOptions:originator:completion:"]) PCWHookFB(fc, sn, (IMP)PCWFBOpenFourHook);
         }
         PCWInstallGestureHooks();
 
