@@ -436,13 +436,37 @@ static void WCStopDisplayLink(void) {
     if (width <= 0 || height <= 0) return;
     if (!WCEnsureSnapshotContext(width, height)) return;
     gWCLastFrameTime = now;
-    CGContextSaveGState(gWCSnapshotContext);
-    // 位图上下文原点在左下，UIKit 原点在左上：翻转 Y 轴，否则成图上下颠倒。
-    CGContextTranslateCTM(gWCSnapshotContext, 0, height);
-    CGContextScaleCTM(gWCSnapshotContext, scale, -scale);
-    // renderInContext 只画主窗口层级：监控窗/toast/编辑窗都是独立窗口，不入镜。
-    [window.layer renderInContext:gWCSnapshotContext];
-    CGContextRestoreGState(gWCSnapshotContext);
+    // 清晰度根源：renderInContext 按图层 contentsScale 栅格化（多为 1x），
+    // 放大到 3x 位图就糊；越狱版走 CARenderServer 原生像素所以不糊。
+    // 改 drawViewHierarchy + UIGraphicsImageRenderer 原生倍率快照，
+    // 只画宿主主窗口：监控窗/toast/编辑窗都是独立窗口，不入镜。
+    UIGraphicsImageRendererFormat *snapFormat = [UIGraphicsImageRendererFormat defaultFormat];
+    snapFormat.scale = scale;
+    snapFormat.opaque = YES;
+    UIGraphicsImageRenderer *snapRenderer =
+        [[UIGraphicsImageRenderer alloc] initWithSize:window.bounds.size format:snapFormat];
+    __block BOOL snapDrawn = NO;
+    UIImage *snapImage = [snapRenderer imageWithActions:^(__unused UIGraphicsImageRendererContext *ctx) {
+        snapDrawn = [window drawViewHierarchyInRect:window.bounds afterScreenUpdates:NO];
+    }];
+    CGImageRef snapCG = snapImage.CGImage;
+    if (snapDrawn && snapCG &&
+        (int)CGImageGetWidth(snapCG) == width && (int)CGImageGetHeight(snapCG) == height) {
+        CGContextSaveGState(gWCSnapshotContext);
+        CGContextSetInterpolationQuality(gWCSnapshotContext, kCGInterpolationHigh);
+        // CGImage 行序自上而下，位图上下文原点左下：翻转后逐像素落位与旧路径一致。
+        CGContextTranslateCTM(gWCSnapshotContext, 0, height);
+        CGContextScaleCTM(gWCSnapshotContext, 1.0, -1.0);
+        CGContextDrawImage(gWCSnapshotContext, CGRectMake(0, 0, width, height), snapCG);
+        CGContextRestoreGState(gWCSnapshotContext);
+    } else {
+        // 兜底：drawViewHierarchy 失败/尺寸不符时退回旧 renderInContext。
+        CGContextSaveGState(gWCSnapshotContext);
+        CGContextTranslateCTM(gWCSnapshotContext, 0, height);
+        CGContextScaleCTM(gWCSnapshotContext, scale, -scale);
+        [window.layer renderInContext:gWCSnapshotContext];
+        CGContextRestoreGState(gWCSnapshotContext);
+    }
     size_t bytes = gWCSnapshotBytesPerRow * (size_t)height;
     uint8_t *copy = malloc(bytes);
     if (!copy) return;
