@@ -3802,7 +3802,6 @@ static UIImage *STEditorNormalize(UIImage *image) {
         self.canvas.userInteractionEnabled = NO;
         [self refreshToolButtons];
         [self rebuildStylePanel];
-        [self layoutToolButtonsAnimated:YES];
         return;
     }
     if (!STToolIsStyleTool((STTool)tag)) return;
