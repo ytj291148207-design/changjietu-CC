@@ -424,7 +424,9 @@ static void WCStopDisplayLink(void) {
     if (!WCEnsureSnapshotContext(width, height)) return;
     gWCLastFrameTime = now;
     CGContextSaveGState(gWCSnapshotContext);
-    CGContextScaleCTM(gWCSnapshotContext, scale, scale);
+    // 位图上下文原点在左下，UIKit 原点在左上：翻转 Y 轴，否则成图上下颠倒。
+    CGContextTranslateCTM(gWCSnapshotContext, 0, height);
+    CGContextScaleCTM(gWCSnapshotContext, scale, -scale);
     // renderInContext 只画主窗口层级：监控窗/toast/编辑窗都是独立窗口，不入镜。
     [window.layer renderInContext:gWCSnapshotContext];
     CGContextRestoreGState(gWCSnapshotContext);
