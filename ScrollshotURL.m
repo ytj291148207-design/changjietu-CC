@@ -421,6 +421,49 @@ static void PCWFBOpenFourHook(id self, SEL _cmd, id a, id b, id c, id d) {
     if (gOrigFBOpenFour) gOrigFBOpenFour(self, _cmd, a, b, c, d);
 }
 
+
+// iOS16 快捷指令打开路径泛型拦截：扫描打开服务类 open/launch 方法，
+// 参数含触发 App/URL 即原地触发不打开 App；其余原样放行。
+static NSMutableDictionary<NSString *, NSValue *> *gPCWGenericOrig = nil;
+static BOOL PCWArgsContainTrigger(id a, id b, id c, id d) {
+    return PCWIsTriggerApp(a) || PCWAnyTriggerURL(a) || PCWAnyTriggerURL(b) || PCWAnyTriggerURL(c) || PCWAnyTriggerURL(d);
+}
+static id PCWGenericOpenHook(id self, SEL _cmd, id a, id b, id c, id d) {
+    if (PCWArgsContainTrigger(a, b, c, d)) {
+        PCWURLLog(@"generic open matched %@ %@", NSStringFromClass([self class]), NSStringFromSelector(_cmd));
+        PCWTriggerCapture(@"generic open");
+        return nil;
+    }
+    NSValue *v = gPCWGenericOrig[[NSString stringWithFormat:@"%@|%@", NSStringFromClass([self class]), NSStringFromSelector(_cmd)]];
+    if (!v) return nil;
+    IMP orig = (IMP)v.pointerValue;
+    return ((id (*)(id, SEL, id, id, id, id))orig)(self, _cmd, a, b, c, d);
+}
+static void PCWInstallGenericOpenHooks(void) {
+    if (!gPCWGenericOrig) gPCWGenericOrig = [NSMutableDictionary dictionary];
+    for (NSString *cn in @[@"FBSystemService", @"FBSOpenApplicationService", @"SBApplicationController", @"SBWorkspace", @"FBWorkspace"]) {
+        Class fc = objc_getClass(cn.UTF8String);
+        if (!fc) continue;
+        unsigned int count = 0;
+        Method *methods = class_copyMethodList(fc, &count);
+        for (unsigned int i = 0; i < count; i++) {
+            SEL sel = method_getName(methods[i]);
+            NSString *sn = NSStringFromSelector(sel);
+            NSString *low = sn.lowercaseString;
+            if (![low containsString:@"open"] && ![low containsString:@"launch"]) continue;
+            if ([low containsString:@"canopen"] || [low containsString:@"isopen"]) continue;
+            NSUInteger args = [[sn componentsSeparatedByString:@":"] count] - 1;
+            if (args == 0 || args > 4) continue;
+            NSString *key = [NSString stringWithFormat:@"%@|%@", cn, sn];
+            if (gPCWGenericOrig[key]) continue;
+            gPCWGenericOrig[key] = [NSValue valueWithPointer:(void *)method_getImplementation(methods[i])];
+            method_setImplementation(methods[i], (IMP)PCWGenericOpenHook);
+            PCWURLLog(@"generic hook %@ %@", cn, sn);
+        }
+        free(methods);
+    }
+}
+
 static void PCWHookMethod(Class cls, SEL sel, IMP replacement, IMP *original) {
     if (!cls) return;
     Method method = class_getInstanceMethod(cls, sel);
@@ -684,6 +727,7 @@ static void PCWInstallURLHooks(void) {
             notify_post("com.netskao.scrollshot.alive");
         });
         notify_post("com.netskao.scrollshot.alive");
+        PCWInstallGenericOpenHooks();
         PCWURLLog(@"SpringBoard notify listener registered");
     }
 }
