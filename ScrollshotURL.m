@@ -386,7 +386,12 @@ typedef void (*PCWGenericTwoIMP)(id, SEL, id, id);
 typedef void (*PCWGenericFourIMP)(id, SEL, id, id, id, id);
 static PCWGenericTwoIMP gOrigFBOpenTwo = NULL;
 static PCWGenericFourIMP gOrigFBOpenFour = NULL;
+static BOOL PCWLooksLikeObject(id obj) {
+    uintptr_t v = (uintptr_t)obj;
+    return v > 0x100000000ULL && (v & 0x7) == 0;
+}
 static BOOL PCWAnyTriggerURL(id obj) {
+    if (!PCWLooksLikeObject(obj)) return NO;
     if ([obj isKindOfClass:NSURL.class]) return PCWIsTriggerURL(obj);
     if ([obj isKindOfClass:NSString.class]) return PCWIsTriggerURL([NSURL URLWithString:obj]);
     if ([obj isKindOfClass:NSDictionary.class]) {
@@ -405,6 +410,7 @@ static void PCWFBOpenTwoHook(id self, SEL _cmd, id a, id b) {
 typedef void (*PCWGenericThreeIMP)(id, SEL, id, id, id);
 static PCWGenericThreeIMP gOrigFBOpenThree = NULL;
 static BOOL PCWIsTriggerApp(id obj) {
+    if (!PCWLooksLikeObject(obj)) return NO;
     if ([obj isKindOfClass:NSString.class]) return [obj isEqualToString:@"com.ntonia.scrollshottrigger"];
     if ([obj respondsToSelector:@selector(bundleIdentifier)]) {
         id b = [(id)obj bundleIdentifier];
@@ -450,7 +456,7 @@ static void PCWInstallGenericOpenHooks(void) {
             SEL sel = method_getName(methods[i]);
             NSString *sn = NSStringFromSelector(sel);
             NSString *low = sn.lowercaseString;
-            if (![low containsString:@"open"] && ![low containsString:@"launch"] && ![low containsString:@"activateapplication"]) continue;
+            if (![low hasPrefix:@"openapplication"] && ![low hasPrefix:@"openurl"] && ![low hasPrefix:@"activateapplication"] && ![low hasPrefix:@"launchapplication"]) continue;
             if ([low containsString:@"canopen"] || [low containsString:@"isopen"]) continue;
             NSUInteger args = [[sn componentsSeparatedByString:@":"] count] - 1;
             if (args == 0 || args > 4) continue;
