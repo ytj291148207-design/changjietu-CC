@@ -164,3 +164,16 @@ CGFloat WCButtonTextScale(void) {
     double v = WCConfigDouble(@"btnTextScale", 1.0);
     return (CGFloat)fmax(0.5, fmin(2.0, v));
 }
+
+CGFloat WCMockupCornerRadiusPt(void) {
+    // 预览每帧都会读，配置读取要同步 CFPreferences，缓存 0.5 秒防抖；
+    // 滑杆改完最多半秒后新帧生效。
+    static CGFloat cached = 36.0;
+    static CFTimeInterval cachedAt = 0;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - cachedAt >= 0.5) {
+        cachedAt = now;
+        cached = (CGFloat)fmax(0.0, fmin(80.0, WCConfigDouble(@"cornerRadiusPt", 36.0)));
+    }
+    return cached;
+}

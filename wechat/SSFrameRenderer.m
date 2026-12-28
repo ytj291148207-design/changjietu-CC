@@ -112,6 +112,15 @@ static CGImageRef SSCrop(CGImageRef image, CGRect rect) {
 }
 
 static CGFloat SSHoleRadius(NSString *fileName, CGImageRef image, int x0, int y0, int x1, int holeH) {
+    // 套壳圆角 pt 自定义（默认 36pt）覆盖实测；滑杆拉到 0 回到壳图实测。
+    // 返回壳图像素：pt × 屏幕 scale（3x 时 36pt = 108px）。不进实测缓存，
+    // 改滑杆下一帧即生效。
+    CGFloat cornerPt = WCMockupCornerRadiusPt();
+    if (cornerPt > 0) {
+        CGFloat scale = UIScreen.mainScreen.scale;
+        if (scale <= 0) scale = 3.0;
+        return cornerPt * scale;
+    }
     // Find the real inner radius of the transparent display opening. The PNG
     // is transparent both outside the handset silhouette and inside its screen,
     // so the previous "first transparent pixel from x0" test hit the outside

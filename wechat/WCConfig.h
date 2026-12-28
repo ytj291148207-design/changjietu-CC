@@ -25,6 +25,8 @@ UIImage *WCButtonIcon(NSString *kind, CGFloat pointSize);
 UIColor *WCButtonIconColor(NSString *kind);
 CGFloat WCButtonIconScale(void);
 CGFloat WCButtonTextScale(void);
+// 套壳圆角（pt，默认 36，范围 0–80；0 = 按壳图实测）
+CGFloat WCMockupCornerRadiusPt(void);
 UIImage *WCSettingsIcon(NSString *name);
 
 NS_ASSUME_NONNULL_END

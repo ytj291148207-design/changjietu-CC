@@ -31,6 +31,7 @@ static CFTimeInterval gWCLastFrameTime = 0;
 static CFTimeInterval gWCLastPreviewProduceTime = 0;
 static CADisplayLink *gWCDisplayLink = nil;
 static BOOL gWCSampleInFlight = NO;
+static BOOL gWCPreviewInFlight = NO;
 static BOOL gWCOpenEditorWhenReady = NO;
 static BOOL gWCSuppressMonitor = NO;
 static NSInteger gWCFrameTemplate = SSFrameTemplateNone;
@@ -352,11 +353,11 @@ void WCNotifyTouchActivity(void) {
 
 static void WCProducePreviewOnStitchQueue(BOOL force) {
     if (!gWCStitcher) return;
-    // Preview refreshes at the same 60 fps as frame acceptance. The render
+    // Preview refreshes at 120 Hz while capture stays 60 fps. The render
     // size is kept at the monitor's 2x pixel size (396x792) so producing a
     // preview every frame stays cheap enough not to stall the stitch queue.
     CFTimeInterval now = CACurrentMediaTime();
-    if (!force && now - gWCLastPreviewProduceTime < 1.0 / 60.0) return;
+    if (!force && now - gWCLastPreviewProduceTime < 1.0 / 120.0) return;
     gWCLastPreviewProduceTime = now;
     UIImage *preview = [gWCStitcher previewImageWithMaxSize:CGSizeMake(396, 792)];
     if (!preview) return;
@@ -412,9 +413,21 @@ static void WCStopDisplayLink(void) {
 
 @implementation WCDisplayLinkTarget
 - (void)tick:(__unused CADisplayLink *)link {
-    if (gWCState != WCCaptureStateCapturing || gWCSampleInFlight) return;
+    if (gWCState != WCCaptureStateCapturing) return;
     CFTimeInterval now = CACurrentMediaTime();
-    if (now - gWCLastFrameTime < 1.0 / 60.0) return;
+    // 采集仍 60fps 门控；间隔 tick 只补一帧预览（120Hz），不采新帧。
+    // in-flight 门防拼接队列堆积，忙时直接丢补帧。
+    if (now - gWCLastFrameTime < 1.0 / 60.0) {
+        if (gWCHasFrame && gWCStitchQueue && !gWCPreviewInFlight) {
+            gWCPreviewInFlight = YES;
+            dispatch_async(gWCStitchQueue, ^{
+                WCProducePreviewOnStitchQueue(NO);
+                dispatch_async(dispatch_get_main_queue(), ^{ gWCPreviewInFlight = NO; });
+            });
+        }
+        return;
+    }
+    if (gWCSampleInFlight) return;
     UIWindow *window = WCKeyWindow();
     if (!window || window == gWCMonitorWindow) return;
     CGFloat scale = window.screen.scale > 0 ? window.screen.scale : UIScreen.mainScreen.scale;
@@ -459,9 +472,10 @@ static void WCStartSnapshotCapture(void) {
     dispatch_once(&once, ^{ target = [WCDisplayLinkTarget new]; });
     CADisplayLink *link = [CADisplayLink displayLinkWithTarget:target selector:@selector(tick:)];
     if (@available(iOS 15.0, *)) {
-        link.preferredFrameRateRange = CAFrameRateRangeMake(30.0, 60.0, 60.0);
+        // 预览 120Hz：displaylink 上限 120，采集在 tick 内仍 1/60 门控。
+        link.preferredFrameRateRange = CAFrameRateRangeMake(60.0, 120.0, 120.0);
     } else {
-        link.preferredFramesPerSecond = 60;
+        link.preferredFramesPerSecond = 120;
     }
     [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     gWCDisplayLink = link;
@@ -530,6 +544,7 @@ void WCCaptureStart(void) {
     gWCLastPreview = nil;
     gWCLastFrameTime = 0;
     gWCLastPreviewProduceTime = 0;
+    gWCPreviewInFlight = NO;
     gWCSaveWhenReady = NO;
     gWCCopyWhenReady = NO;
     gWCFrameTemplate = WCConfigInteger(@"frameTemplate", SSFrameTemplateNone);
