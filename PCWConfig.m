@@ -173,3 +173,23 @@ CGFloat PCWMockupCornerRadiusPt(void) {
     }
     return cached;
 }
+
+// 安全区（开发者模式）：0上写入 1下写入 2右 3左 4匹配带上 5匹配带下，单位%
+double SSSafeZonePercent(NSInteger which) {
+    static double cached[6] = {25, 25, 3, 0, 14, 86};
+    static CFTimeInterval cachedAt = 0;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - cachedAt >= 0.5) {
+        cachedAt = now;
+        cached[0] = fmax(0, fmin(45, PCWConfigDouble(@"safeTopWrite", 25)));
+        cached[1] = fmax(0, fmin(45, PCWConfigDouble(@"safeBottomWrite", 25)));
+        cached[2] = fmax(0, fmin(15, PCWConfigDouble(@"safeRight", 3)));
+        cached[3] = fmax(0, fmin(15, PCWConfigDouble(@"safeLeft", 0)));
+        cached[4] = fmax(0, fmin(45, PCWConfigDouble(@"safeMatchTop", 14)));
+        cached[5] = fmax(55, fmin(100, PCWConfigDouble(@"safeMatchBottom", 86)));
+        // 安全区不能越过写入区：匹配带至少为 0
+        cached[4] = fmin(cached[4], cached[0]);
+        cached[5] = fmax(cached[5], 100.0 - cached[1]);
+    }
+    return (which >= 0 && which < 6) ? cached[which] : 0;
+}

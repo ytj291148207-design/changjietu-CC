@@ -463,6 +463,9 @@ static NSBundle *PCWPrefsBundle(void) {
 @property (nonatomic, strong) PCWRowControl *urlRow;
 @end
 
+@interface PCWDeveloperController : PCWBaseController
+@end
+
 @interface PCWSettingsController : PCWBaseController
 @property (nonatomic, strong) UISwitch *pasteboardSwitch;
 @property (nonatomic, strong) PCWRowControl *frameRow;
@@ -517,7 +520,15 @@ static NSBundle *PCWPrefsBundle(void) {
     [self.frameRow addTarget:self action:@selector(openFrame) forControlEvents:UIControlEventTouchUpInside];
     [featureCard addArrangedSubview:self.frameRow];
 
-
+    // 最底部单独一项：开发者模式
+    UIStackView *devCard = [self addCard];
+    PCWRowControl *devRow = [self rowWithIcon:@"ps_hud"
+                                         title:@"开发者模式"
+                                      subtitle:@"安全区调节"
+                                     accessory:nil
+                                       chevron:YES];
+    [devRow addTarget:self action:@selector(openDeveloper) forControlEvents:UIControlEventTouchUpInside];
+    [devCard addArrangedSubview:devRow];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -572,6 +583,7 @@ static NSBundle *PCWPrefsBundle(void) {
 - (void)openFrame { [self.navigationController pushViewController:[PCWFrameSettingsController new] animated:YES]; }
 - (void)openGesture { [self.navigationController pushViewController:[PCWGestureSettingsController new] animated:YES]; }
 - (void)openURLPage { [self.navigationController pushViewController:[PCWURLController new] animated:YES]; }
+- (void)openDeveloper { [self.navigationController pushViewController:[PCWDeveloperController new] animated:YES]; }
 - (void)openIcon { [self.navigationController pushViewController:[PCWIconSettingsController new] animated:YES]; }
 
 @end
@@ -1479,4 +1491,493 @@ static NSBundle *PCWPrefsBundle(void) {
     [self presentViewController:done animated:YES completion:nil];
 }
 
+@end
+
+#pragma mark - 开发者模式（安全区）
+static UIImage *PCWDevImageFromBase64(NSString *b64) {
+    NSData *data = [[NSData alloc] initWithBase64EncodedString:b64 options:0];
+    return data ? [UIImage imageWithData:data] : nil;
+}
+static UIColor *PCWDevSilver(void) { return [UIColor colorWithRed:0.88 green:0.91 blue:0.94 alpha:1.0]; }
+static UIColor *PCWDevIce(void) { return [UIColor colorWithRed:0.43 green:0.78 blue:1.00 alpha:1.0]; }
+static UIColor *PCWDevJade(void) { return [UIColor colorWithRed:0.35 green:0.86 blue:0.70 alpha:1.0]; }
+static UIColor *PCWDevRed(void) { return [UIColor colorWithRed:1.00 green:0.24 blue:0.35 alpha:1.0]; }
+
+// 机壳素材（夕熙提供，440x704 JPEG base64 内嵌，屏幕内沿 x322-998 y322-1792 / 1320x2112，圆角88px）
+static UIImage *PCWDevShellImage(void) {
+    static UIImage *image = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        image = PCWDevImageFromBase64(
+        @"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAkGBwgHBgkIBwgKCgkLDRYPDQwMDRsUFRAWIB0iIiAdHx8kKDQsJCYxJx8fLT0tMTU3"
+        @"Ojo6Iys/RD84QzQ5Ojf/2wBDAQoKCg0MDRoPDxo3JR8lNzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3"
+        @"Nzc3Nzc3Nzf/wAARCALAAbgDASIAAhEBAxEB/8QAHAABAAIDAQEBAAAAAAAAAAAAAAEHAgMEBgUI/8QAUhABAAECAgMMBgcECAMF"
+        @"CQAAAAECAwQHBRExBhITFyE2N1F0dbGzQVVxlJXSIjJUYYGR4hU1UqEIFCMzQnKTw0WywhYlQ1NjNGWChaKjpMHR/8QAFgEBAQEA"
+        @"AAAAAAAAAAAAAAAAAAEC/8QAFhEBAQEAAAAAAAAAAAAAAAAAAAER/9oADAMBAAIRAxEAPwC8QAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        @"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQ"
+        @"CRAAAAAAAAAAAAAAAAAAAAlACRACRCQAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAACRACQAAAAAAAA"
+        @"AAAAAAAAAAAAAEAACASIABGs1gkRrNYJEazWCRGs1gkRrNYJEazWCRGs1gkRrNYJEazWCRGs1gkRrNYJSx1p1gkQAkABKAEgAAAA"
+        @"AAAAAAAAACEgAAIAAEAImSZYzIJmUTLCamE3IBu1o3zRN2OtHCx1g6N8b5zcLHWcLHWDp3xvnNwsdZwsdYOnfI3zn4WOs4WOsHRv"
+        @"k75zcLHWcLHWDo3yd85uFjrRwsdYOnfG+c/Cx1o4aOsHTvjfObhY6zho6wdO+N85uGjrOGjrB0743zm4aOs4aOsHTvk75y8NHWcN"
+        @"HWDq3ydbmi7HWypuR1g6IlOtqitnEgzSxiUgkABKAEgAAAAAAAAgAABKAEoAAAEImUywmQKpaa69SblWqHkt1W6Ozo/D4mqrFRhc"
+        @"Nhv/AGrFRGuaZnZbtx6bk/y8A+vjtM2MNe/q9EXMRipjXFixTvq/bPopj75mHkdN7vsFo2uqjHaW0fgq422bMTi70e3e/Rpn2qf0"
+        @"/u20vuiv/svQdq9hMFdr3tGFw8zVdxEz6blUctcz1bHodzWSOl8dbov6dxdvRturl4GmnhLur7+XVH5yD6eLzb0TFUxbv6exP308"
+        @"FYpn8tcuGc3MFr5MDpmY+/Ser/pe0wWSm5PD0xGJqx+Kq9M134pj8qYh9CjKTcTT/wAJrq/zYq78y4K643MH9g0x8U/ScbmD+waY"
+        @"+KfpWRxT7ifU0+83fmOKfcT6mn3m78xgrfjcwf2DTHxT9JxuYP7Bpj4p+lZHFPuJ9TT7zd+Y4p9xPqafebvzGCt+NzB/YNMfFP0n"
+        @"G5g/sGmPin6VkcU+4n1NPvN35jin3E+pp95u/MYK343MH9g0x8U/ScbmD+waY+KfpWNVlVuHo+vomKf82KuR/wBSOK3cJ6ro97uf"
+        @"MYK643MH9g0x8U/ScbeD+waY+KfpWLxW7hPVdHvdz5jit3Ceq6Pe7nzGCuuNzB/YNMfFP0nG5g/sGmPin6Vi8Vu4T1XR75c+Y4rd"
+        @"wnquj3y58xgrrjbwf2DTHxT9Jxt4L7Bpj4p+lY1OVW4ev6miYq/y4q5P/Uy4p9xPqafebvzGCt+NvBfYNMfFP0nG3gvsGmPin6Vk"
+        @"cU+4n1NPvN35jin3E+pp95u/MYK3428F9g0x8U/ScbeC+waY+KfpWRxT7ifU0+83fmOKfcT6mn3m78xgrbjdwsa4p0fpWYnbM6Tn"
+        @"XHs+iyjNvBa+XA6ZiPu0nr/6Vj8U+4n1NPvN35mFeUm4mr/hNdP+XFXfmMHicJm1omaoiu/p3DffVwN+mPz1S9ZoTd9gtI1U0YLS"
+        @"uAxtc7LN3Xhb0+yKvo1T7GnG5Kbk8RTMYarH4Wr0TRfiqPyqiXht0uSOl8Dbrv6CxdvSVunl4Gqng7ur7uXVP5wguzAaYsYm7wFU"
+        @"V2MTEa5sXqd7Xq649Ex98a31bdzW/Lmgd2ul9z1+NGabtXsVg7Ne9qw2Imab2HmPTbqnlomOrYvbcruks6Rw+GqpxMYmxiIn+rYr"
+        @"VqmuY20Vx/huR1enbAPZ01M4lzW69cN9MgzSxhIJAASgBKEgAgBIACAAAAAAAAQlAIlrrlnLTckHy9O4y5hcJqw0ROJvVxasRP8A"
+        @"HV6fZEa5/B+cMxdN3NOadt6G0XVXewWDuTZsU08s4i9M6q7k9c1VbPu9q5swtLVaNwekcbRVqq0fgJm1PVevTvKZ9sRrn8VY5CaB"
+        @"o0nuqvaTxFG+taNt7+nX/wCbVyU/lG+n2xALTyz3AYTcho6i/iKKLumL1H9ve28Hr/wUdUdc+n2PbA0AAAAAACs8593WK3M4TD6L"
+        @"0Rc4LSGMomuu9G2zb16uT75nXy+jVKzFDf0idFYijTejtLRTVOGvYf8Aq81eimumqZ1fjFX8pQVRicXicXdqvYrEXb12qddVdyua"
+        @"pn8Zad9V/FP5oEE76r+KfzN9V/FP5oATvqv4p/M31X8U/mgBvw2LxOEu03sLiLtm7TOumu3XNMx+MP0Jkxu6xW6bCYjRel7nC4/B"
+        @"0RXRenbet69XL98Tq5fTrh+dZW7/AEdtFYivTekdLTTVGGs4fgIq9FVdVUTqj2RT/OFF8gKAAAAAAPE5l7gMJuv0dXfw9FFrTFmj"
+        @"+wvatXCav8FfXE+ifR7FJ5eabu6D07XofSVVdnCYu7Fq9FXJOGvROqi5HVNNXJP3a36ifnbPvQVGjN1VnSeHo3trSVvf1av/ADae"
+        @"Sr84mmfbMpRe2g8bXisJE34inEWqptX6Y9FdPJP4Ttj7pfXolXO4PTn9cw2jMXdq1/tLBUzcn/17U7yqfxjVP4LDtzyIN8MmEM4B"
+        @"IhIAAJQkBAlAAAAAAAAAAAEokRIMami7PI31Oe7sBTmc2Jmjc3pKIn+/0pZs/wDw0Wt94vof0eMLFrcppDFavpX8bvdf3U0U6v51"
+        @"S+JnVzfq77q8p6vIWne7gKJ/ixl2f+WFgsQBQAAAAAAcmltF4HTOAu4DSeGoxGFuxqqt1x+Ux1T98OsBVeLyL3P3b1VeG0lpCxRM"
+        @"8lud5XEfjMa2niH0N66x/wDp0LaEFS8Q+hvXWP8A9Og4h9Deusf/AKdC2gFS8Q+hvXWP/wBOg4h9Deusf/p0LaAVXhMi9z9q9TXi"
+        @"dJaQv0RPLbjeURP4xGtZOidF4HQ2AtYDRmGow+FtRqpt0R+cz1z98usAAUAAAAAAFV/0h8LF3cpo/FavpWMbvdf3VUTr/nTC1Fd5"
+        @"9U77cBXP8OMtT/zQg8Zl1iaqtxmj64n6WF0pdtx7KrcVeK6dC4yMXhaKtf0ojlUZlpzMud8R5S0NzeMmxdiiZ5JQe3pZw1Wqoqpi"
+        @"qNktsAlKEgAAJQkAAECQEAAAAAAAAhEpRIMKmi9slvqc97ZIKSzt3v7Bjea/3xVvtfXwT1uRHR9Z7Ve8YeRzq5vVd91eU9dkR0fW"
+        @"e1XvGFgsIBQAAAAAAAAAAAAAAAAAAAAAAAAV7nv0fXu1WfGVhK9z36Pr3arPjKDwWWHB/wDYzE8Jvtf7Vp3mrZvuDj/9a3u8JXNF"
+        @"VNUeh4LLTmbc74jynu7GyEHudD4uLlqKZl9aHjND4mbdcUzL12GuRcoiQbkoIBIACUAJAAABAAAAAAAAIRKUSDCpz3tjoqc97ZIK"
+        @"Rzp5vVd91eU9dkR0fWe1XvGHkc6eb1XfdXlPXZEdH1ntV7xhYLCAUAAAAAAAAAAAAAAAAAAAAAAAAFe579H17tVnxlYSvc9+j692"
+        @"qz4yg8BlnzNud8R5T3djZDwmWfM253xHlPeWNkIOzD17yuJer0XiNdMcryVD7Wir2rVGsHqqZ1xrS0Ya5vqYbwSAAACQAAAEJQAA"
+        @"AhIAgAESlEgwqc97ZLoqc1+dVMyCks6eb1XfdXlPXZEdH1ntV7xh4vN3ERitylF+mIiLmmapiIq18nBdb2mRHR9Z7Ve8YWCwgFAA"
+        @"AAAAAAAAAAAAAAAAAAAAAABXue/R9e7VZ8ZWEr3Pfo+vdqs+MoPAZZ8zbnfEeU97Y2Q8HlnzNud8R5T3ljZCDppfQwFW9qhwUuzC"
+        @"ckg9Ng7nJD6NM64fGwdXJD6tmrXANwAAAJAAAAABAAAAIAARKUSDCpzX/qz7HTU5r/1Z9gKCzKjVuGw8f++K/Ll77Ijo+s9qveMK"
+        @"8zAvVYjL/C3arVdqatMXNdFerXGq3MehYeRHR9Z7Ve8YWCwgFAAAAAAAAAAAAAAAAAAAAAAAABXue/R9e7VZ8ZWEr3Pfo+vdqs+M"
+        @"oPA5Z8zbnfEeU97Y2Q8FllzNud8R5T3tjZCDqpdmF2uSh14XaD7GFnVqfUsVcj5WH9D6NmQd9M64S10S2AAAJQkAAAAECUAAAgSg"
+        @"BEpRIMKnNe2S6anNe2ApHOjm9Vq9d1+U9fkR0fWe1XvGHkM56oq3OzNMxMftuvlidf8A4T1+RHR9Z7Ve8YWCwgFAAAAAAAAAAAAA"
+        @"AAAAAAAAAAABXue/R9e7VZ8ZWEr3Pfo+vdqs+MoPA5ZczrnfEeU99Y2Q8DllzOud8R5T39jZCDppdmF2uSl2YXaD6uH9D6FlwYf0"
+        @"O60Drty3Q56Jb6ZBkAAlCQAAAAEJQAAAhKAESlEgwqcuI+pV7HVU5r/1Z9gKDzLq324XDTvKKP8Aver6NFMUx/ddUPe5EdH1ntV7"
+        @"xh4HMrk3DYfvmvy5e+yI6PrPar3jCwWEAoAAAAAAAAAAAAAAAAAAAAAAAAK9z36Pr3arPjKwle579H17tVnxlB4HLLmdc74jyXv7"
+        @"GyHgMsuZ1zviPJWBY2Qg6qHXhdrlodeF2g+rh9kO604rHod1sHRQ3UtNDbSDZAiEgJQkAAAABCUAAAISAhEpRIMKnPf+rPsdNTmv"
+        @"/Vn2AoLMvmPh++a/Ll73Ijo+s9qveMK9zCxFrFbgMLesVxXbq0xXqqjZP9nMLCyI6PrPar3jCwWEAoAAAAAAAAAAAAAAAAAAAAAA"
+        @"AAK9z36Pr3arPjKwle579H17tVnxlB4HLHmdX3xHkrBsbIVxl7FE7hMTwtMVU/tWeSevgJ1fz1LHw+yEHVQ7MLtclDswu0H1MP6H"
+        @"dbcVj0O22DoobKWuhspBnDJjDIAAEgAAAAAgAAAEIlKJBjU572yXRU573JEyChc1dH2NFbj7eBwsTFmzpquKNcRG23M+iIj0vc5E"
+        @"dH1ntV7xh4zOC9/Wdy9N7g6re/01VMU1zEzEcFybJmHs8iOj6z2q94wsFhAKAAAAAAAAAAAAAAAAAAAAAAAACvc9+j692qz4ysJX"
+        @"ue/R9e7VZ8ZQV1l/zExHe3+xKycPshXGXnLuGv8Ae3+xKyMPshB1UOvC7XLQ68NtB9Sx6HbbcdjZDttg30tkNdLbAMoZQxhlAAAJ"
+        @"AAAAABAAAAIRKUSDGpovfVq9jfLRe+rPsB+fsyI1bhMNHVpiuP8A7b3+RHR9Z7Ve8YeCzL5j4fvmvy5e9yI6PrPar3jCwWEAoAAA"
+        @"AAAAAAAAAAAAAAAAAAAAAK9z36Pr3arPjKwle579H17tVnxlBXuXXMi/3t/sSsfD7IVxl1zIv97f7ErIw+yEHVQ7MM5KHZhtoPp2"
+        @"PQ7bbjsOy2DfS2w10tkAyhMIhMAkAEgAAAAAgAAAEIlKJBjLRe+rPsb5aLv1Z9gKAzL5j4fvmvy3vciOj6z2q94wrjdzfu4nLnB3"
+        @"r9rgrlWmLmujXr1aqJhY+RHR9Z7Ve8YWCwgFAAAAAAAAAAAAAAAAAAAAAAAABXue/R9e7VZ8ZWEr3Pfo+vdqs+MoK9y65kX+9v8A"
+        @"YlZOH2QrHcJibWE3A4i9fqmmiNMRTMxGvlmzqj+cws/DxyQg6qHXhtrlodeG2g+nY9DttuKx6HbbBvpbIa6WyAZQyhjDKAAASIAS"
+        @"AAACAAAAQhKJBjLTc2N0tNzYCj86oinc/VFMREftuvkiNX/hPW5EdH1ntV7xh5LOz9wVd91eU9bkR0fWe1XvGFgsIBQAAAAAAAAA"
+        @"AAAAAAAAAAAAAAAV7nv0fXu1WfGVhK9z36Pr3arPjKDwOWNMVbj64qiJj9s08kx/6SxsPshXWV/NCvviPJWNh9kIOuh14Zy0OvDA"
+        @"+lY9DstuSw67YN9LZDXS2QDKEwiEwCQABIAAAACAAAAQiUokGMtNzY3S03NgKQzs/cFffdXlPWZEdH1ntV7xh5LOz9wV991eU9bk"
+        @"R0fWe1XvGFgsIBQAAAAAAAAAAAAAAAAAAAAAAAAV7nv0fXu1WfGVhK9z36Pr3arPjKDweV/NCvviPJWNh9kK5yv5oV98R5KxsPsh"
+        @"B2UOrDbXLQ68OD6Vj0Oy247Lstg3UtkNdLZAMoZQxhlAAAAkAAAABAAAAIRKUSDGWm5sbpabmwFIZ2fuCrvurynrMiOj6z2q94w8"
+        @"lnZ+4K++6vKetyI6PrPar3jCwWEAoAAAAAAAAAAAAAAAAAAAAAAAAK9z36Pr3arPjKwle579H17tVnxlB4PK7mjX3zHkrHw2yFcZ"
+        @"Xc0a++Y8lZGG2Qg66HXh3LQ68OD6Nl123LZ2Ou2DdSzhhSzgGUMoYwygAAAAEgAAAgAAAEIlKJBjLTc2N0tNzYCkM7P3BV33V5T1"
+        @"mRHR9Z7Ve8YeTzs/cFXfdXlPWZEdH1ntV7xhYLCAUAAAAAAAAAAAAAAAAAAAAAAAAFe579H17tVnxlYSvc9+j692qz4yg8HldzRr"
+        @"75jyVk4bZCtsreaNXfMeSsrDbIQddDrw7lodeHB9Cy66HLZdVAN1LOGFLOAZQyhjDKAAAAASAAACAAAAQiUokGMtNzY3VNNzYCj8"
+        @"7P3BV33V5T1uRHR9Z7Ve8YeSzs/cFXfdXlPW5EdH1ntV7xhYLCAUAAAAAAAAAAAAAAAAAAAAAAAAFe579H17tVnxlYSvc9+j692q"
+        @"z4yg8HlbzRq75jyVlYbZCtsreaNXfMeSsrDfVhB2UOrDuah1YcH0LLroctl1UA20tkNdLZAMoTCITAAAAAJAAABAAAAIRKUSDGpo"
+        @"ubG+poubAUhnZ+4Ku+6vKetyI6PrPar3jDyWdn7gq77q8p63Ijo+s9qveMLBYQCgAAAAAAAAAAAAAAAAAAAAAAAAr3Pfo+vdqs+M"
+        @"rCV7nv0fXu1WfGUHhMreaVXfMeSsvDbIVplZzSq75jyVmYbZCDsodWHc1DqsA77Lqoc1p00A3Us4YUs4BlCUQmAAAAASAAACAAAA"
+        @"QiUokGFTTc2N1TTd2ApDOv8AcFXfdXlPW5EdH1ntV7xh5LOv9wVd91eU9bkR0fWe1XvGFgsIBQAAAAAAAAAAAAAAAAAAAAAAAAV7"
+        @"nv0fXu1WfGVhK9z36Pr3arPjKDwmVnNKrvmPJWbhtkKyys5pVd8x5KzsNshB2UOqw5qHVYB3WnVQ5rTpoBtpZwwpZwDKEwiEwAAA"
+        @"ACQAAAQAAACESlEgwqabuxuqaLuyQUjnX+4Ku+6vKetyI6PrPar3jDyWdfN+rvurynrciOj6z2q94wsFhAKAAAAAAAAAAAAAAAAA"
+        @"AAAAAAACvc9+j692qz4ysJXue/R9e7VZ8ZQeEyr5p1d8x5Kz8L9WFY5V806u+Y8lZ+F2Qg7KHVYc1DqsA7bTpoc9p00A2Us4YUs4"
+        @"BkmEQmAAAAASAAACAAAAQiUokGFTRd2N9TRd2ApHOvm/V33V5T1uRHR9Z7Ve8YeSzr5v1d91eU9bkR0fWe1XvGFgsIBQAAAAAAAA"
+        @"AAAAAAAAAAAAAAAAV7nv0fXu1WfGVhK9z36Pr3arPjKDwmVfNOrvmPJWhhfqwq/KvmnV3zHkrQwuyEHdQ6rDmtuqwDttOihz2nRQ"
+        @"DbSyhjDKAZQlCQAAAASAAACAAAAQiUokGFTRd2S31NF3YCkc6ub9XfdXlPW5EdH1ntV7xh5HOrm/V33V5T12RHR9Z7Ve8YWCwgFA"
+        @"AAAAAAAAAAAAAAAAAAAAAAABXue/R9e7VZ8ZWEr3Pfo+vdqs+MoPCZV806u+Y8laGF+rCr8q+aVXfMeSs/C/VhB9C26rDltuqwDu"
+        @"tuilz2nRQDZDOGEM4BMJQkAAAAEgAAAgAAAEIlKJBhU57uyXRU57uyQUjnVzfq77q8p67Ijo+s9qveMPI51c36u+6vKeuyI6PrPa"
+        @"r3jCwWEAoAAAAAAAAAAAAAAAAAAAAAAAAK9z36Pr3arPjKwle579H17tVnxlB4TKzmlV3zHkrPwuyFYZWc0qu+Y8lZ2F+rCD6Ft1"
+        @"2HJbddkHbadNDmtOigG2GcMKWcAlKEgAAAAkAAAEAAAAhEpRIMKnPe2Oipz3tgKRzq5v1d91eU9dkR0fWe1XvGHkc6ub9XfdXlPX"
+        @"ZEdH1ntV7xhYLCAUAAAAAAAAAAAAAAAAAAAAAAAAFe579H17tVnxlYSvc9+j692qz4yg8JlZzSq75jyVnYXZCscrOaVXfMeSs7C/"
+        @"VhB9C26rLltuqyDttOihz23RQDdSzhrpZwDJKISAAAACQAAAQAAACESlEgwqc97Y6KnPe2ApHOrm/V33V5T12RHR9Z7Ve8YeRzq5"
+        @"vVd91eU9dkR0fWe1XvGFgsIBQAAAAAAAAAAAAAAAAAAAAAAAAV7nv0fXu1WfGVhK9z36Pr3arPjKDwmVnNKrvmPJWdhdkKxys5pV"
+        @"d8x5Kz8LshB323VZc1vY6rIOu26KHPbdFAN1LOGFLOAZQlEJAAAABIAAAIAAABCJSiQYVOe9sl0VOe9sBSOdXN6rvurynrsiOj6z"
+        @"2q94w8jnVzeq77q8p67Ijo+s9qveMLBYQCgAAAAAAAAAAAAAAAAAAAAAAAAr3Pfo+vdqs+MrCV7nv0fXu1WfGUHhMq+adXfMeStD"
+        @"C7IVhlXzTq75jyVoYT6sIO+3DqtOa3DqtQDqtt9DTbb6AbaWcMKWyASlCQAAAASAAACAAAAQiUokGFTnvbJdFTnvbJBSOdPN6rvu"
+        @"rynrsiOj6z2q94w8jnTzeq77q8p67Ijo+s9qveMLBYQCgAAAAAAAAAAAAAAAAAAAAAAAAr3Pfo+vdqs+MrCV7nv0fXu1WfGUHhcq"
+        @"uadXfMeStHCRyQq7KrmpV3zHkrTwkfRhB324dVqHPbh1WoB0W4b6IarcN1MA2Us4Y0s4AShIAAAAJAAABAAAAIRKUSDCpzXtkump"
+        @"zXtkgpLOnm9V33V5T12RHR9Z7Ve8YeSzs3v/AGfjea/3xVvtfXwT1uRHR9Z7Ve8YWCwgFAAAAAAAAAAAAAAAAAAAAAAAABXue/R9"
+        @"e7VZ8ZWEr3Pfo+vdqs+MoPDZU81J75jyVqYSPowq7KSLc7lb3Cb7X+1o3mrZvuC//mtamDj6MIO61DqtQ02odNqAb6Ib6Ya6IbqQ"
+        @"TDKEQkEgAAAAAkAAAEAAAAhEpRIMKnNe2S6qnNejkkFI5083qu+6vKesyFq324CiP4cZdj/ll53OXDzXub0jqj+40rZuz7K7Ux4v"
+        @"pf0eMVF3cppDC6/pWMbvtX3VUU6v50ysFqAKAAAAAAAAAAAAAAAAAAAAAAAACu8+qt7uArj+LGWo/wCaViKr/pD4qLW5TR+F1/Sv"
+        @"43favupoq1/zqhB5nKfmt/8AOY8lbWDp+jCrsq7E0blcBrj+/wBJ3rseym1FPjK1sJR9GEHZapdVulqtUumiAbaYZwxpZwCUgCQA"
+        @"AAAASAAAAhICAAESlAMKmm7HI3y11wCvMxNFVaQwGk8HRTrqx2BmbUdd6zO/pj2zGuPwVrkHp6jRu6q7oy/XFNrSVveUa55OFp5a"
+        @"fziao/GF6adwdzE4XfYbVGJs1xdsTOzfx6PZMa4/F+bt3+hbmgNP0aT0ZFdnBYu5N/C1U8k2LkTrqtz1VU1fy1A/Uw8Tlnu/wm6/"
+        @"R1FjEV0WtMWaP7ezr1cJq/x0dcT6Y9Hse2aAAAAAAAAAAAAAAAAAAAAAAAAB+ds/NPUaS3VWtGWK4qtaNtbyvVPJwtXLV+URTH4S"
+        @"tPMvd/hNyGjq7GHrou6YvUf2FnXr4PX/AI6+qI9Een2KN3B6Huad09XpTScV3sHhLkX8TVVyzfuTOum3981Vfy1pRbW4vRlWAwGi"
+        @"8DVTqqwWCjhY6rt2eEqj2xGqHu8Nb1RD5OhMHct2puYjVOIu1zduzH8U7fwjZ+D0FmjVCDZRTqbqIY0w20wDKGcMYZQCUoSAAAAA"
+        @"ACQAAAAAQAAhIDGWNUM0TAOa5RreM3ZbmsPpDB4mLuGnEYW/9LEWKOSuKo2Xbc+iuP8A6o/n7mqGm5biYmJgH5T05uU0tubvU6T0"
+        @"ZeuYnA2699ax+F1xVanqriOWiqPv/N6zc1ndpfA26LGncJb0lbp5OGpq4O7q+/k1T+ULL05oecHjasVhK67FVe2u3OrX91UbKo9r"
+        @"x+lNy2itIVTXj9C4au5O2/ga5w1c/fNPLRM/gD7uCzr3J4imJxNOPwtXpiuxFUfnTMvoUZt7iav+LV0/5sLd+VWWJy40NVM8Di9M"
+        @"Yb7rmHovRH401Q45y1wWvk05i9X36Kr+ZdFucbG4n1z/APjXflONjcT65n3a78qp68sMHRaor/b96d9/hp0bXMx7Y3zXxa4P15iv"
+        @"hVfzGi3ONjcT65n3a78pxsbifXM+7XflVHxa4P15ivhVfzHFrg/XmK+FV/MaLc42NxPrmfdrvynGxuJ9cz7td+VUfFpg/XeK+FV/"
+        @"McWmE9d4r4VX8xotzjY3E+uZ92u/KcbG4n1zPu135VScWmE9d4r4VX8xxZ4T13ivhVfzGi2+NjcT65n3a78pxsbifXM+7XflVJxZ"
+        @"4T13ivhVfzHFnhPXWL+FV/MaLb42NxPrmfdrvynGxuJ9cz7td+VUnFlhfXWL+FV/MniywvrrF/Cq/mNFtcbG4n1zPu135TjY3E+u"
+        @"Z92u/KqXiywvrrF/Cq/mOLHDeusX8Kr+Y0W1xsbifXM+7XflONjcT65n3a78qpeLHDeucX8Kr+ZPFhhvXOL+FV/MaLZ42NxPrmfd"
+        @"rvynGxuJ9cz7td+VU3Fhh/XOL+FV/McV+H9c4z4VX8xotnjY3E+uZ92u/Kwrzb3E0/8AFq6v8uFu/KqriuseuMZ8Kr+ZMZXWNfLp"
+        @"fGzH3aKr+Y0WJjc69yeHpmcNTj8VV6IosRTH51TDw26XO7S+Ot12NBYS3o23VycNVVwl3V93Jqj8pZYXK3RuuOFvaZxH3UYe3Yif"
+        @"xqqnweo0NuC0dga6a8LonC2q42XsZVOKuR7KZ1URP4SgqrQe5TS26W/OktJXbtjB3a9dzG4nXVVdnqojbcqn7vzXbuX3O2cDhsPa"
+        @"s4ecPhrGubNiqddW+nbcuT6a5/KI5IfZwOhrdu7F+7VXfv6tXC3Z1zEdUeimPuiIfZs2IpjYCMPZ3sRyOyinUiijU3U0gUwziCIZ"
+        @"RAEMiEgAAAAAkAAAAAAAABCQEAAgSgGMwxmGxEwDhx+FpxNiqiqOX0PH4jCzZuTRVGx72YfG0zgorjhKY5QeVmzHUx4COp2zRqnV"
+        @"MI3gOPgI6jgI6nZvE7wHHFiOplFiOp1xQyigHHFiOpMWI6nZFDKKAccYeOpMYeOp2RQyigHFGHjqZRh46nbFDKLYOKMPHUmMNHU7"
+        @"otsotg4Yw0dTKMNHU7ots4tg4Iw0dTKMLHU74t/czi2DgjCx1MowsdT6EW2cWvuB8+MLHU2U4SOp302m2m0DgowsdTot4eI9Drpt"
+        @"tkUA0UWoj0N1NDZFLKKQYxSziExCdQEQnUAJAAAASAAAAAAAAAAAAAIEoAABAkBjqYXbcV0TTLYiQeY0hhZt1zMQ4t69RjrEXKJn"
+        @"U+BfszbrnkBzb1O9bNSYgGEUpilnEMopBhFLKKWcUsopBhFKYpbIpZRSDXFLOKWcUsopBhFLKKWyKWUUgwihlFDZFLOKQa4oZxQ2"
+        @"RS2RSDXTQzpobKaGymgGumhspobIpTqBjFKdTLUagRqTqEgAkAAAAAEgAAAAAAAAAAAAAAAAgSgAABCQGFUa41S+XjsNr1zqfWar"
+        @"1EVQDzNVuaZ1SRD6eIw/LPI5JtagaIhlFLZwbKKAa4pZRS2RQyigGuKWUUtkUMooBhFLKKWyKGUUAwilnFLOKGcUAwilnTSzihnF"
+        @"IMKaWymllFLOKQRTSziNSYgAAAAAEgAAAAAJAAAAAAAAAAAAAAAAAAAABAlAAAIJhIDmvW9bjuWuV9OqNcNNdsHzuDItuubaN4Dn"
+        @"i2yi237xMUg0xQyihtillFINUUMoobIpTFIMIpZRSzillEAwillFLKIZRAIiEpAAAAAAAAAAABIAAAAAAAAAAAAAAAAAAAAAAAAC"
+        @"BKAAAGNUa2QDTVSw3rfMMZgGrep1M9SdQMN6nUy1J1Ax1JiGWpOoGOplEGpIAAAAAAAAAAAACQAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        @"AAAQkBAkBCJhIDHUakgI1J1JANQAAAAAAAAAAAAAAJAAAAAAAAAAAAAAB//Z"
+        );
+    });
+    return image;
+}
+
+// 示意图：色带/边框全部裁剪在屏幕内沿圆角矩形内，绝不遮机框黑边。
+// values: [上安全区, 下安全区, 右安全区, 左安全区, 写入区上, 写入区下] %
+@interface PCWDevDiagramView : UIView
+@property (nonatomic, copy) NSArray<NSNumber *> *values;
+@end
+@implementation PCWDevDiagramView
+- (void)setValues:(NSArray<NSNumber *> *)values { _values = [values copy]; [self setNeedsDisplay]; }
+- (UIBezierPath *)bandPath:(CGRect)r topRadius:(CGFloat)tr bottomRadius:(CGFloat)br {
+    UIBezierPath *path = [UIBezierPath bezierPath];
+    CGFloat x = CGRectGetMinX(r), y = CGRectGetMinY(r), w = CGRectGetWidth(r), h = CGRectGetHeight(r);
+    tr = MIN(tr, MIN(w, h) / 2.0); br = MIN(br, MIN(w, h) / 2.0);
+    [path moveToPoint:CGPointMake(x + tr, y)];
+    [path addLineToPoint:CGPointMake(x + w - tr, y)];
+    if (tr > 0) [path addArcWithCenter:CGPointMake(x + w - tr, y + tr) radius:tr startAngle:-M_PI_2 endAngle:0 clockwise:YES];
+    [path addLineToPoint:CGPointMake(x + w, y + h - br)];
+    if (br > 0) [path addArcWithCenter:CGPointMake(x + w - br, y + h - br) radius:br startAngle:0 endAngle:M_PI_2 clockwise:YES];
+    [path addLineToPoint:CGPointMake(x + br, y + h)];
+    if (br > 0) [path addArcWithCenter:CGPointMake(x + br, y + h - br) radius:br startAngle:M_PI_2 endAngle:M_PI clockwise:YES];
+    [path addLineToPoint:CGPointMake(x, y + tr)];
+    if (tr > 0) [path addArcWithCenter:CGPointMake(x + tr, y + tr) radius:tr startAngle:M_PI endAngle:M_PI * 1.5 clockwise:YES];
+    [path closePath];
+    return path;
+}
+// 流体炫光边框：发光阴影 + 沿对角渐变描边（本色->近白->本色）
+- (void)strokeFluid:(UIBezierPath *)path color:(UIColor *)color ctx:(CGContextRef)ctx {
+    CGContextSaveGState(ctx);
+    CGContextSetShadowWithColor(ctx, CGSizeZero, 7.0, [color colorWithAlphaComponent:0.9].CGColor);
+    CGContextAddPath(ctx, path.CGPath);
+    CGContextSetLineWidth(ctx, 2.0);
+    CGContextReplacePathWithStrokedPath(ctx);
+    CGContextClip(ctx);
+    CGFloat r, g, bl, a;
+    [color getRed:&r green:&g blue:&bl alpha:&a];
+    (void)a;
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGFloat comps[12] = {r, g, bl, 1.0,
+                         MIN(1.0, r + 0.45), MIN(1.0, g + 0.45), MIN(1.0, bl + 0.45), 1.0,
+                         r, g, bl, 1.0};
+    CGFloat locs[3] = {0.0, 0.5, 1.0};
+    CGGradientRef grad = CGGradientCreateWithColorComponents(space, comps, locs, 3);
+    CGRect bb = CGPathGetBoundingBox(path.CGPath);
+    CGContextDrawLinearGradient(ctx, grad, bb.origin, CGPointMake(CGRectGetMaxX(bb), CGRectGetMaxY(bb)), 0);
+    CGGradientRelease(grad);
+    CGColorSpaceRelease(space);
+    CGContextRestoreGState(ctx);
+}
+- (void)drawRect:(CGRect)rect {
+    [super drawRect:rect];
+    if (self.values.count < 6) return;
+    CGFloat topSafe = [self.values[0] doubleValue];
+    CGFloat bottomSafe = [self.values[1] doubleValue];
+    CGFloat rightSafe = [self.values[2] doubleValue];
+    CGFloat leftSafe = [self.values[3] doubleValue];
+    CGFloat writeTop = [self.values[4] doubleValue];
+    CGFloat writeBottom = [self.values[5] doubleValue];
+    // 机壳图等比居中，左右留 58pt 给左右安全区文字
+    CGFloat availW = MAX(80.0, CGRectGetWidth(rect) - 116.0);
+    CGFloat availH = CGRectGetHeight(rect) - 12.0;
+    CGFloat shellW = MIN(availW, availH * 1320.0 / 2112.0);
+    CGFloat shellH = shellW * 2112.0 / 1320.0;
+    CGRect shell = CGRectMake((CGRectGetWidth(rect) - shellW) / 2.0, (CGRectGetHeight(rect) - shellH) / 2.0, shellW, shellH);
+    [PCWDevShellImage() drawInRect:shell];
+    // 屏幕内沿（素材坐标换算）
+    CGRect screen = CGRectMake(CGRectGetMinX(shell) + shellW * 322.0 / 1320.0,
+                               CGRectGetMinY(shell) + shellH * 322.0 / 2112.0,
+                               shellW * (998.0 - 322.0) / 1320.0,
+                               shellH * (1792.0 - 322.0) / 2112.0);
+    CGFloat radius = shellW * 88.0 / 1320.0;
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    CGFloat boundsPct[6] = {0, topSafe, writeTop, 100.0 - writeBottom, 100.0 - bottomSafe, 100.0};
+    NSArray<UIColor *> *colors = @[PCWDevSilver(), PCWDevIce(), PCWDevJade(), PCWDevIce(), PCWDevSilver()];
+    NSArray<NSString *> *names = @[@"安全区", @"匹配带", @"写入区", @"匹配带", @"安全区"];
+    NSArray<NSString *> *notes = @[@"不匹配", @"只匹配", @"写入长图", @"只匹配", @"不匹配"];
+    CGContextSaveGState(ctx);
+    // 关键：一切色带/边框裁剪在屏幕内沿圆角内，不碰黑边
+    CGContextAddPath(ctx, [UIBezierPath bezierPathWithRoundedRect:screen cornerRadius:radius].CGPath);
+    CGContextClip(ctx);
+    for (NSInteger i = 0; i < 5; i++) {
+        CGFloat y0 = CGRectGetMinY(screen) + CGRectGetHeight(screen) * boundsPct[i] / 100.0;
+        CGFloat y1 = CGRectGetMinY(screen) + CGRectGetHeight(screen) * boundsPct[i + 1] / 100.0;
+        if (y1 - y0 < 0.5) continue;
+        CGRect band = CGRectInset(CGRectMake(CGRectGetMinX(screen), y0, CGRectGetWidth(screen), y1 - y0), 1.5, 1.0);
+        CGFloat tr = (i == 0) ? radius : 0;
+        CGFloat br = (i == 4) ? radius : 0;
+        UIBezierPath *path = [self bandPath:band topRadius:tr bottomRadius:br];
+        [[colors[i] colorWithAlphaComponent:0.26] setFill];
+        [path fill];
+        [self strokeFluid:path color:colors[i] ctx:ctx];
+    }
+    // 左右安全区红色：0% 只是一条线
+    if (leftSafe > 0) {
+        CGRect r = CGRectMake(CGRectGetMinX(screen) + 1.0, CGRectGetMinY(screen) + 1.0,
+                              CGRectGetWidth(screen) * leftSafe / 100.0, CGRectGetHeight(screen) - 2.0);
+        [[PCWDevRed() colorWithAlphaComponent:0.35] setFill];
+        UIRectFill(r);
+        [self strokeFluid:[UIBezierPath bezierPathWithRect:r] color:PCWDevRed() ctx:ctx];
+    } else {
+        CGContextSetStrokeColorWithColor(ctx, PCWDevRed().CGColor);
+        CGContextSetLineWidth(ctx, 2.0);
+        CGContextMoveToPoint(ctx, CGRectGetMinX(screen) + 1.5, CGRectGetMinY(screen));
+        CGContextAddLineToPoint(ctx, CGRectGetMinX(screen) + 1.5, CGRectGetMaxY(screen));
+        CGContextStrokePath(ctx);
+    }
+    if (rightSafe > 0) {
+        CGFloat w = CGRectGetWidth(screen) * rightSafe / 100.0;
+        CGRect r = CGRectMake(CGRectGetMaxX(screen) - w - 1.0, CGRectGetMinY(screen) + 1.0, w, CGRectGetHeight(screen) - 2.0);
+        [[PCWDevRed() colorWithAlphaComponent:0.35] setFill];
+        UIRectFill(r);
+        [self strokeFluid:[UIBezierPath bezierPathWithRect:r] color:PCWDevRed() ctx:ctx];
+    } else {
+        CGContextSetStrokeColorWithColor(ctx, PCWDevRed().CGColor);
+        CGContextSetLineWidth(ctx, 2.0);
+        CGContextMoveToPoint(ctx, CGRectGetMaxX(screen) - 1.5, CGRectGetMinY(screen));
+        CGContextAddLineToPoint(ctx, CGRectGetMaxX(screen) - 1.5, CGRectGetMaxY(screen));
+        CGContextStrokePath(ctx);
+    }
+    CGContextRestoreGState(ctx);
+    // 居中一行式文字
+    CGFloat fontSize = MIN(12.0, MAX(9.0, CGRectGetWidth(screen) / 15.0));
+    NSDictionary *attrs = @{NSFontAttributeName: [UIFont systemFontOfSize:fontSize weight:UIFontWeightBold],
+                            NSForegroundColorAttributeName: UIColor.whiteColor};
+    for (NSInteger i = 0; i < 5; i++) {
+        CGFloat y0 = CGRectGetMinY(screen) + CGRectGetHeight(screen) * boundsPct[i] / 100.0;
+        CGFloat y1 = CGRectGetMinY(screen) + CGRectGetHeight(screen) * boundsPct[i + 1] / 100.0;
+        if (y1 - y0 < fontSize + 3.0) continue;
+        NSString *text = [NSString stringWithFormat:@"%@%.0f-%.0f%%（%@）", names[i], boundsPct[i], boundsPct[i + 1], notes[i]];
+        CGSize ts = [text sizeWithAttributes:attrs];
+        CGContextSaveGState(ctx);
+        CGContextSetShadowWithColor(ctx, CGSizeMake(0, 1.0), 3.0, [UIColor colorWithWhite:0 alpha:0.75].CGColor);
+        [text drawAtPoint:CGPointMake(CGRectGetMidX(screen) - ts.width / 2.0, (y0 + y1) / 2.0 - ts.height / 2.0) withAttributes:attrs];
+        CGContextRestoreGState(ctx);
+    }
+    // 左右安全区文字在机壳外侧
+    NSMutableParagraphStyle *center = [NSMutableParagraphStyle new];
+    center.alignment = NSTextAlignmentCenter;
+    NSDictionary *sideCenter = @{NSFontAttributeName: [UIFont systemFontOfSize:11.0 weight:UIFontWeightBold],
+                                 NSForegroundColorAttributeName: PCWDevRed(),
+                                 NSParagraphStyleAttributeName: center};
+    NSString *leftText = [NSString stringWithFormat:@"左安全区\n%.0f%%", leftSafe];
+    NSString *rightText = [NSString stringWithFormat:@"右安全区\n%.0f%%", rightSafe];
+    [leftText drawInRect:CGRectMake(0, CGRectGetMidY(screen) - 16.0, CGRectGetMinX(shell) - 2.0, 32.0) withAttributes:sideCenter];
+    [rightText drawInRect:CGRectMake(CGRectGetMaxX(shell) + 2.0, CGRectGetMidY(screen) - 16.0,
+                                      CGRectGetWidth(rect) - CGRectGetMaxX(shell) - 2.0, 32.0) withAttributes:sideCenter];
+}
+@end
+
+@implementation PCWDeveloperController {
+    NSMutableArray<UISlider *> *_sliders;
+    NSMutableArray<PCWPillLabel *> *_pills;
+    PCWDevDiagramView *_diagram;
+    CAGradientLayer *_glowA;
+    CAGradientLayer *_glowB;
+}
+// UI 顺序：上安全区/下安全区/右/左/写入区上/写入区下
+// 映射：上安全区=safeMatchTop，下安全区=100-safeMatchBottom，写入区上=safeTopWrite，写入区下=safeBottomWrite
+- (NSArray<NSDictionary *> *)specs {
+    return @[
+        @{@"title": @"上安全区", @"key": @"safeMatchTop", @"def": @(14), @"min": @(0), @"max": @(40), @"invert": @NO},
+        @{@"title": @"下安全区", @"key": @"safeMatchBottom", @"def": @(14), @"min": @(0), @"max": @(40), @"invert": @YES},
+        @{@"title": @"右安全区", @"key": @"safeRight", @"def": @(3), @"min": @(0), @"max": @(15), @"invert": @NO},
+        @{@"title": @"左安全区", @"key": @"safeLeft", @"def": @(0), @"min": @(0), @"max": @(15), @"invert": @NO},
+        @{@"title": @"写入区上", @"key": @"safeTopWrite", @"def": @(25), @"min": @(0), @"max": @(45), @"invert": @NO},
+        @{@"title": @"写入区下", @"key": @"safeBottomWrite", @"def": @(25), @"min": @(0), @"max": @(45), @"invert": @NO}
+    ];
+}
+- (NSArray<UIColor *> *)specColors {
+    return @[PCWDevSilver(), PCWDevSilver(), PCWDevRed(), PCWDevRed(), PCWDevJade(), PCWDevJade()];
+}
+- (NSArray<NSString *> *)specIcons {
+    return @[
+        @"iVBORw0KGgoAAAANSUhEUgAAAEgAAABICAYAAABV7bNHAAAABmJLR0QA/wD/AP+gvaeTAAABbElEQVR4nO3ZsUrDUBjF8fNpfQG7OjiV6urbilAoOPkmFVetm+Csiw9wXAyWCj019yb3Jjm/8YNcvvxJsgQwMzMzM6sdyQXJRek9qkNyRnLFXyuSs9J7VYHkKcl7/vVA8qz0fkUdiONIR8SZbqR/xJlepBZxphMpIc74I2WIM95IGeOML1IHccYTqcM4w4/UQ5zhRuoxzvAiFYgznEgF49QfqYI4jfoisZ44jXoisb44jToikVyXLnHAOvX+IjHOFYDn1CU6toyI17YXn+TcZIySAkXEC4C7TLt04Tbl6QESX7EGySWAi4QjzgHc7M2eAHwmnPmeGgcAsvxaiYgtgG3b60leArjeG28i4i1hrSz8DRIcSHAgwYEEBxIcSHAgwYEEBxIcSHAgwYEEBxIcSHAgwYEEBxIcSHAgwYEEBxIcSHAgwYEEBxIcSKgl0NeRs95VESgiPgA87ow2PzPbRXJOcl56DzMzMzMz6RspVQiUOPQQLAAAAABJRU5ErkJggg==",
+        @"iVBORw0KGgoAAAANSUhEUgAAAEgAAABICAYAAABV7bNHAAAABmJLR0QA/wD/AP+gvaeTAAABdklEQVR4nO3aMU7DQBCF4RlIQ0FDSloocoBwCW6IUAqgo+YU9IDouQYvRTIiQhEvZNbetf2+LpZ2Nfm1sQvHTERERESkdQDmAOa159jltQcIAG7NbLn9+OruLzXnCSe1BzDbnBz7iWNmtmzlJDURyMzOD7zWu1YCNUuBCAUiFIhQIEKBCAUiFIhQIEKBCAUiFIhQIEKBCAUiFIhQIEKBCAUiFIhQIEKBCAUiFIhQIEKBiFmJTQAszOwyscWFmZ39unYD4Cqx55e7vyfWlwHgHu26y36/1N9fsDk5b9khOrZw949jF0/hHvSdWZwKtP2NP2b26NiDu39WnQDAKYCnyveafZ4BFHkIpaG9SO3ECWgnUntxAupHajdOqBip/TihQqThxAk9RhpenNBDpOHGCR1GGn6c0EGk8cQJBSONL04oEGm8cUIi0vjjhCMiTSdO+Eek6cUJB0SabpzwRyTFCQBmAFY7cVaKsweAa+Re9YiIiIiI9GMNNj8KgegxzJMAAAAASUVORK5CYII=",
+        @"iVBORw0KGgoAAAANSUhEUgAAAEgAAABICAYAAABV7bNHAAAABmJLR0QA/wD/AP+gvaeTAAABmUlEQVR4nO3aPU7DMByG8ccIJDaGnoEvMTGws7N2ARa4FmIABiRob8IVuAIbG0gvSyUqqConsd3EeZ/Z+df6KfXgFpxzzjnnnHPOOedc6SSdSDrc9D56maR7/fYkaXvTe+pNko71vxcjLZJ0vgJIkmaSdkrsYavEh2RoCjyXQBoqEBRCGjIQFEAaOhBkRqoBCDIi1QIEmZBqAoIMSLUBQWKkGoEgIVKtQJAIqWYgSIBUOxB0RBoDEHRAGgsQtERqdK8iaQLsNXmmY5PE86YAkq5CCF8xD0QDSboAzlpurG27GWZOgU/gNmZx1Fds8eaUxsnZjaT9mIVjOoP+pphFUUAhhA/grdN2+tVDCOE9ZmFoMnUDh/QpME888xW4DiF8J55bvjWX9m2bNf1FZExn0By4bPrmjAWoFQ6MA6g1DtQP1AkH6gbqjAP1AiXBgTqBkuFAfUBJcaAuoOQ4UA9QFhyoAygbDgwfKCsODBsoOw4MF6gITu+TdLTiysJ/4lxO0t0SzqNxViTpIPaS3TnnnHPOOeecc86t7QcRDEo2vtPxGAAAAABJRU5ErkJggg==",
+        @"iVBORw0KGgoAAAANSUhEUgAAAEgAAABICAYAAABV7bNHAAAABmJLR0QA/wD/AP+gvaeTAAABrUlEQVR4nO3aPU7DQBRF4TP8rIAdIEEQEiV91gEFFGwKQYEQFCyATZCCnj1QsAB0KUCiCAljex5jxverLfvpKBl7nICZmZmZmZmZmQ0laSbpsPYcoyNpS9Ktvl3Vnmk0vuI8aNlB7dmqk7Qp6f6HOJI0rz3fOhvRF5C0CdwCJ9HXihAa6L/HgcBALcSBoECtxIGAQC3FgcKBWosDBQO1GAcKBWo1DhQI1HIcGBio9TgwINAU4kDPQFOJAz0CTSkOdAw0tTgAW7kHBsbZkbRb+JzrvKWUXnMPzg4EXBPzyTkGjgLOu5KkRUrpMefYrK+YpH3gfMhQI3MsaSfnwPAXZv9dVqCU0gtwEzvKn3rKXYe6rEEXwDZw2muk1RbAc+FzrtNpke7k6+X73YqX733NQ4YtpNMalFJ6B86A+5hxxqfzIj21SL3uYlOK1Ps2P5VIg56DphBp8INi65GKPEm3HKnYVqPVSEX3Yi1GKr5ZbS1SyG6+pUhhrztaihQqY4M7rz1jdb9EmteebxS0+k+cs9qzjYaW/wZ8WXumUZK0p88fAszMzMzMzMzM7G99AA63hMU8j+EdAAAAAElFTkSuQmCC",
+        @"iVBORw0KGgoAAAANSUhEUgAAAEgAAABICAYAAABV7bNHAAAABmJLR0QA/wD/AP+gvaeTAAADXklEQVR4nO3Zz4uVVRzH8ffXH5gDReBlEpSIRFxIkAvBhYsZnZWoE4SStepmgi2C/oL0T1BEXbgdXVhjA4EtWlmb8Qe6kYKUghIUEmOIYDT8tJhnaLie89x7zvPc+9wr3xcMDPfMec73fO9zzvc5z4BzzjnnnHPOOeecc86NJEnbJG1rOo6hI2m9pBn9b0bS+qbjGgqSWpJ+0IvmJb3RdHyNkrRd0q+B5Cz7XdK7TcfZCEl7JT0pSc6yBUn7mo53oCQdlfS0h+QseyrpaNNx950kk3QikoRnko5Lapck75SkVU3Poy8krZN0sZdlpPLl97WksSbnUjvFK5UU2YhVvoG/PBWuykQlbUhN7EipY6koYWmOFNW42ar75v5ZP+dSqx4mc7ykb0tSq6R9tCtc7nKQtFbS+0ViTxS/r4387UArnNV1oeKbvwLsDjT/ARwwszuBfmPAB8CbHU0PgEtm9negz3bgW+CtwFjXgYNm9ihpAhG1JKhLwPPAdChgSePAh8DrkUsvABfN7GGg7wbgGxK/kFSV16ykvcCPhJMzC+yJJOdtoE08OQCvAR9L2trZYGaPgSngUqDfZuBabEmnqJQgSW3gKuFJngYOmdk/gX47gI+AV3oYZh1wRNLOzgYzWyyuczLQ71VgrmqFy1pikgz4svjp9C/wuZmdi/SdACZyxmVpuX5nZgpctw2cB0Kb+2ngCzN7njpgboIuAJ8Emv5i6a75PtBnDTANvJMz5go/AbNm9iwwxhRwmfAdfcHMPk0dLDlBWnpn/HOg6Tdgv5ndDfSJVapcuRVuq5ndSxkoZw8K3abzwK5IcsaBY9SXHIBNwDFJGzsbihh2FTG9EE7qQMkJMrNfgLMrPpoBJitUqlxlFe4RMFnEtuyMmd1PHST7OUjSliKY4KBFpdoPrM4do0fPgatmdiMSR2mc3dT2JL1SxUqVK1rhqqg1QTVWqlzRCperzrNY3ZUqV7TC5ajrLNbtTDVo0TNcqsoJKirVYXo7NgzSIvBVUXWzVUrQACtVrtIK14sqZX6CwVeqXNkVLvcs9h4wav9RuG1mc6mdkp+kizeHo5YcgB1l77tjhvsl9xDIOYv9CdzqQyz9drOIPUmVTbrF0oFxFCzkJMc555xzzjnnnHPOOefS/Ac+PN9fsNlXVwAAAABJRU5ErkJggg==",
+        @"iVBORw0KGgoAAAANSUhEUgAAAEgAAABICAYAAABV7bNHAAAABmJLR0QA/wD/AP+gvaeTAAADiUlEQVR4nO2Zy4tcRRSHvxMNSVyIMAPuRISO4CD4WGTjIpBslJgsAr7AzRBEXQj+BeqfoOADNIjiRJEkKj7GpWAWM4qMIJg4igHNRlQCo4h5MJ+LucLQqWr7Vt+eSY/1QW+67u+cqtN163fPbahUKpVKpVKpVCqVSqVSqVQqlWGJUqE6DVzf4VzGyUpE/FYiLCqQehC4q0S7iXwVER+2FW1rK2h2zqQVB+DuZu6taF2gCce2gtYFau7lpba6q4CliPi9rWiUQ3ovsLdUv8EsAp9GROsdVFwgAPVO4ABwzShxxsgqMB8RX5YGGKlAAOotwAPAzlFjdcwF4HhEfD9KkJELBKBOAY8AU13E64DzwLGI+HXUQJ0UCEC9DngIuKmrmIWcA96JiD+7CNZZgQDUa4FDwO1dxm3BaeBkRFzqKmCnBfqXTXK4YqcaxCg2fyuwmjsEN9DhBjqV2gO2RcR3JcGLnqTVl4AzwLL6lrqr/5qIWALmgL9LcgzJBeDtVHHUXeocsAycUV8sSdB6B6m7gf5fYxE4FBG/JK4fl8NlnUq9EfgA2NM31IuIH9ok6aoX2wMsqDP9A83j/VHgp45ywZpTHc0UZwZY4MriFFHSiy0DryWGbgZOqfsTmr+AN4Fv2uZLcBp4I2XjTe5TzVz6ebXt7oHyHfQY8Fzi+xuAefXJ/oGIuBwRJ4DPCnPC2q38bsrG1Vngk2YO/bwAPF6ScNRebBZ4BdiemdTTEbGa0LV1uKxTqQE803z6uQw8FREvD5nnCrroxfYBx0n/cieBR5tbrF83bA+X7anUHcDrwMMJ3R/AgxEx/x/xB9JVL9YDPgZ6ieEvgIOFDjfIqaaB94B7ErqzwIGI+Ha4FeTpshebAt4nPeFzwP0R8XVCl+vhsj1V41QfkT6Ms48cm466Q50zzYp6X0a3XT2sPtt8Dqupcw11v3o+k+NEU/CrFzWaRaa4lHK4ddqpZifmxmfVi5nYz6uT8469y8UMUfQnxrmWsaHuG/V2UHeqxzIxVtR7N2ItY0PtqcuZBS661jfltNPq5xntj+ptG7mWseHa2ZJb6M/qHQnNjHo2o1kYVNiJxBYO56Q7VSkO4XBuJacqRT0yoAgpLqpHNnveG4qDHW49k+9UpTjY4XQrOVUp5h1u6zlVKTYv2NcVZ87EHwH/e9Tdrr06qVQqlUqlUqlUKpVKpVKpVCqVCeQf0AzqcdhuTqQAAAAASUVORK5CYII="
+    ];
+}
+- (void)styleDarkCard:(UIStackView *)inner {
+    UIView *card = inner.superview;
+    card.backgroundColor = [UIColor colorWithRed:0.086 green:0.102 blue:0.157 alpha:0.92];
+    card.layer.borderWidth = 1.0;
+    card.layer.borderColor = [UIColor colorWithRed:0.24 green:0.27 blue:0.39 alpha:1.0].CGColor;
+}
+- (UIView *)devSliderRow:(NSInteger)index slider:(UISlider *)slider pill:(PCWPillLabel *)pill {
+    NSDictionary *s = [self specs][(NSUInteger)index];
+    UIColor *color = [self specColors][(NSUInteger)index];
+    UIView *tile = [UIView new];
+    tile.translatesAutoresizingMaskIntoConstraints = NO;
+    tile.backgroundColor = color;
+    tile.layer.cornerRadius = 9.0;
+    tile.layer.cornerCurve = kCACornerCurveContinuous;
+    [tile.widthAnchor constraintEqualToConstant:30.0].active = YES;
+    [tile.heightAnchor constraintEqualToConstant:30.0].active = YES;
+    UIImageView *icon = [[UIImageView alloc] initWithImage:PCWDevImageFromBase64([self specIcons][(NSUInteger)index])];
+    icon.translatesAutoresizingMaskIntoConstraints = NO;
+    icon.contentMode = UIViewContentModeScaleAspectFit;
+    [tile addSubview:icon];
+    [NSLayoutConstraint activateConstraints:@[
+        [icon.centerXAnchor constraintEqualToAnchor:tile.centerXAnchor],
+        [icon.centerYAnchor constraintEqualToAnchor:tile.centerYAnchor],
+        [icon.widthAnchor constraintEqualToConstant:20.0],
+        [icon.heightAnchor constraintEqualToConstant:20.0]
+    ]];
+    UILabel *label = [UILabel new];
+    label.translatesAutoresizingMaskIntoConstraints = NO;
+    label.text = s[@"title"];
+    label.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightMedium];
+    label.textColor = UIColor.whiteColor;
+    [label.widthAnchor constraintEqualToConstant:72.0].active = YES;
+    slider.translatesAutoresizingMaskIntoConstraints = NO;
+    slider.minimumTrackTintColor = color;
+    slider.maximumTrackTintColor = [UIColor colorWithRed:0.24 green:0.27 blue:0.39 alpha:1.0];
+    pill.textColor = color;
+    pill.backgroundColor = [color colorWithAlphaComponent:0.16];
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[tile, label, slider, pill]];
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    row.axis = UILayoutConstraintAxisHorizontal;
+    row.alignment = UIStackViewAlignmentCenter;
+    row.spacing = 10.0;
+    [row.heightAnchor constraintEqualToConstant:48.0].active = YES;
+    return [self insetView:row horizontal:kPCWRowPadX vertical:0];
+}
+- (CAGradientLayer *)glowLayer:(UIColor *)color {
+    CAGradientLayer *layer = [CAGradientLayer layer];
+    if (@available(iOS 13.0, *)) layer.type = kCAGradientLayerRadial;
+    layer.colors = @[(id)[color colorWithAlphaComponent:0.32].CGColor, (id)[color colorWithAlphaComponent:0.0].CGColor];
+    layer.locations = @[@0.0, @1.0];
+    layer.startPoint = CGPointMake(0.5, 0.5);
+    layer.endPoint = CGPointMake(1.0, 1.0);
+    return layer;
+}
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"开发者模式";
+    // 深色高级感：深蓝黑底 + 环境光晕（只影响本页）
+    self.view.backgroundColor = [UIColor colorWithRed:0.039 green:0.047 blue:0.078 alpha:1.0];
+    self.backgroundGradient.colors = @[
+        (id)[UIColor colorWithRed:0.039 green:0.047 blue:0.078 alpha:1.0].CGColor,
+        (id)[UIColor colorWithRed:0.055 green:0.070 blue:0.125 alpha:1.0].CGColor
+    ];
+    _glowA = [self glowLayer:PCWDevIce()];
+    _glowB = [self glowLayer:PCWDevJade()];
+    [self.view.layer insertSublayer:_glowA above:self.backgroundGradient];
+    [self.view.layer insertSublayer:_glowB above:self.backgroundGradient];
+    _sliders = [NSMutableArray array];
+    _pills = [NSMutableArray array];
+    // 示意图卡
+    UIStackView *diagramCard = [self addCard];
+    [self styleDarkCard:diagramCard];
+    UILabel *caption = [UILabel new];
+    caption.text = @"安全区 · 实时预览";
+    caption.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
+    caption.textColor = [UIColor colorWithRed:0.71 green:0.78 blue:0.86 alpha:1.0];
+    [diagramCard addArrangedSubview:[self insetView:caption horizontal:kPCWRowPadX vertical:8.0]];
+    _diagram = [PCWDevDiagramView new];
+    _diagram.translatesAutoresizingMaskIntoConstraints = NO;
+    _diagram.backgroundColor = UIColor.clearColor;
+    [_diagram.heightAnchor constraintEqualToConstant:440.0].active = YES;
+    [diagramCard addArrangedSubview:_diagram];
+    // 滑杆卡
+    UIStackView *card = [self addCard];
+    [self styleDarkCard:card];
+    NSArray<NSDictionary *> *specs = [self specs];
+    for (NSUInteger i = 0; i < specs.count; i++) {
+        NSDictionary *s = specs[i];
+        PCWPillLabel *pill = [self valuePillWithText:@"0%"];
+        UISlider *slider = [UISlider new];
+        slider.minimumValue = [s[@"min"] floatValue];
+        slider.maximumValue = [s[@"max"] floatValue];
+        slider.continuous = YES;
+        slider.tag = (NSInteger)i;
+        [slider addTarget:self action:@selector(safeChanged:) forControlEvents:UIControlEventValueChanged];
+        [_sliders addObject:slider];
+        [_pills addObject:pill];
+        [card addArrangedSubview:[self devSliderRow:(NSInteger)i slider:slider pill:pill]];
+    }
+    UILabel *hint = [UILabel new];
+    hint.text = @"匹配带是安全区与写入区中间剩余段（冰蓝），无独立滑杆。拉动立即生效，下一次长截图拼接即按新安全区。";
+    hint.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+    hint.textColor = [UIColor colorWithRed:0.60 green:0.66 blue:0.76 alpha:1.0];
+    hint.numberOfLines = 0;
+    [card addArrangedSubview:[self insetView:hint horizontal:kPCWRowPadX vertical:8.0]];
+    UIStackView *resetCard = [self addCard];
+    [self styleDarkCard:resetCard];
+    UIButton *reset = [UIButton buttonWithType:UIButtonTypeSystem];
+    [reset setTitle:@"恢复安全区默认" forState:UIControlStateNormal];
+    [reset setTitleColor:PCWDevRed() forState:UIControlStateNormal];
+    reset.titleLabel.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightMedium];
+    [reset addTarget:self action:@selector(resetSafe) forControlEvents:UIControlEventTouchUpInside];
+    [resetCard addArrangedSubview:[self insetView:reset horizontal:kPCWRowPadX vertical:8.0]];
+    [self reloadSafe];
+}
+- (void)updateBackgroundGradient {
+    // 开发者模式恒深色，不跟随系统外观切换
+    self.backgroundGradient.colors = @[
+        (id)[UIColor colorWithRed:0.039 green:0.047 blue:0.078 alpha:1.0].CGColor,
+        (id)[UIColor colorWithRed:0.055 green:0.070 blue:0.125 alpha:1.0].CGColor
+    ];
+}
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGFloat w = CGRectGetWidth(self.view.bounds), h = CGRectGetHeight(self.view.bounds);
+    _glowA.frame = CGRectMake(-w * 0.4, -h * 0.25, w * 1.1, w * 1.1);
+    _glowB.frame = CGRectMake(w * 0.35, h * 0.55, w * 1.1, w * 1.1);
+}
+- (double)uiValueForSpec:(NSDictionary *)s {
+    double stored = PCWConfigDouble(s[@"key"], [s[@"invert"] boolValue] ? 100.0 - [s[@"def"] doubleValue] : [s[@"def"] doubleValue]);
+    return [s[@"invert"] boolValue] ? 100.0 - stored : stored;
+}
+- (void)storeValue:(double)v forSpec:(NSDictionary *)s {
+    PCWConfigSetObject(s[@"key"], @([s[@"invert"] boolValue] ? 100.0 - v : v));
+}
+- (void)refreshDiagram {
+    NSMutableArray<NSNumber *> *values = [NSMutableArray array];
+    for (UISlider *slider in _sliders) [values addObject:@(roundf(slider.value))];
+    _diagram.values = values;
+    for (NSUInteger i = 0; i < _pills.count; i++)
+        _pills[i].text = [NSString stringWithFormat:@"%.0f%%", roundf(_sliders[i].value)];
+}
+- (void)reloadSafe {
+    NSArray<NSDictionary *> *specs = [self specs];
+    for (NSUInteger i = 0; i < specs.count; i++)
+        _sliders[i].value = (float)[self uiValueForSpec:specs[i]];
+    [self refreshDiagram];
+}
+- (void)safeChanged:(UISlider *)slider {
+    float v = roundf(slider.value);
+    // 边界钳制：安全区不能越过写入区（匹配带至少为 0，不崩）
+    if (slider.tag == 0) v = MIN(v, roundf(_sliders[4].value));
+    if (slider.tag == 4) v = MAX(v, roundf(_sliders[0].value));
+    if (slider.tag == 1) v = MIN(v, roundf(_sliders[5].value));
+    if (slider.tag == 5) v = MAX(v, roundf(_sliders[1].value));
+    slider.value = v;
+    [self storeValue:v forSpec:[self specs][(NSUInteger)slider.tag]];
+    [self refreshDiagram];
+}
+- (void)resetSafe {
+    for (NSDictionary *s in [self specs]) [self storeValue:[s[@"def"] doubleValue] forSpec:s];
+    [self reloadSafe];
+}
 @end

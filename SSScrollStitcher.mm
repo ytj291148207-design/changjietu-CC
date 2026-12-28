@@ -15,6 +15,10 @@ static void SSProviderRelease(void *info, const void *data, size_t size) {
 
 static const int kMatchW = 192;
 
+// 安全区（开发者模式可调，配置层实现，带缓存防抖）：
+// 0 上写入% 1 下写入% 2 右% 3 左% 4 匹配带上% 5 匹配带下%
+extern "C" double SSSafeZonePercent(NSInteger which);
+
 struct Gray {
     std::vector<uint8_t> px;
     int w = 0, h = 0;
@@ -39,7 +43,8 @@ static Gray SSGray(const uint8_t *src, int w, int h) {
 
 // ZNCC of b shifted by dy rows against a, content band only.
 static double SSZNCC(const Gray &a, const Gray &b, int dy) {
-    int top = a.h * 14 / 100, bottom = a.h * 86 / 100;
+    int top = (int)(a.h * SSSafeZonePercent(4) / 100.0);
+    int bottom = (int)(a.h * SSSafeZonePercent(5) / 100.0);
     int lo = std::max(top, top - dy), hi = std::min(bottom, bottom - dy);
     if (hi - lo < 24) return -2.0;
     double sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0;
@@ -47,7 +52,9 @@ static double SSZNCC(const Gray &a, const Gray &b, int dy) {
     for (int y = lo; y < hi; y += 2) {
         const uint8_t *ra = &a.px[(size_t)y * a.w];
         const uint8_t *rb = &b.px[(size_t)(y + dy) * b.w];
-        for (int x = 8; x < a.w - 8; x += 2) {
+        int x0 = std::max(8, (int)(a.w * SSSafeZonePercent(3) / 100.0));
+        int x1 = std::min(a.w - 8, a.w - (int)(a.w * SSSafeZonePercent(2) / 100.0));
+        for (int x = x0; x < x1; x += 2) {
             double va = ra[x], vb = rb[x];
             sa += va; sb += vb; saa += va * va; sbb += vb * vb; sab += va * vb; n++;
         }
@@ -99,6 +106,16 @@ static double SSZNCC(const Gray &a, const Gray &b, int dy) {
     if (!self.started) {
         self.width = w; self.height = h;
         self.canvas = [frame mutableCopy];
+        {   // 首帧左右安全区用相邻列填充，去掉滚动条
+            uint8_t *cb = (uint8_t *)self.canvas.mutableBytes;
+            int lx = (int)(w * SSSafeZonePercent(3) / 100.0);
+            int rx = w - (int)(w * SSSafeZonePercent(2) / 100.0);
+            for (int y = 0; y < h; y++) {
+                uint8_t *row = cb + (size_t)y * w * 4;
+                for (int x = 0; x < lx && lx < w; x++) memcpy(row + (size_t)x * 4, row + (size_t)lx * 4, 4);
+                for (int x = rx; x < w && rx > 0; x++) memcpy(row + (size_t)x * 4, row + (size_t)(rx - 1) * 4, 4);
+            }
+        }
         self.lastFrame = frame;
         self.lastGray = SSGray((const uint8_t *)frame.bytes, w, h);
         self.distance = 0; self.totalRows = h; self.count = 1;
@@ -146,7 +163,9 @@ static double SSZNCC(const Gray &a, const Gray &b, int dy) {
                 if (by < 0 || by >= h) continue;
                 const uint8_t *ra = fa + (size_t)y * w * 4;
                 const uint8_t *rb = fb + (size_t)by * w * 4;
-                for (int x = 40; x < w - 40; x += 24) {
+                int rx0 = std::max(40, (int)(w * SSSafeZonePercent(3) / 100.0));
+                int rx1 = std::min(w - 40, w - (int)(w * SSSafeZonePercent(2) / 100.0));
+                for (int x = rx0; x < rx1; x += 24) {
                     err += std::abs((int)ra[x * 4 + 1] - (int)rb[x * 4 + 1]);
                     n++;
                 }
@@ -182,13 +201,24 @@ static double SSZNCC(const Gray &a, const Gray &b, int dy) {
         self.totalRows = next + h;
     }
     // Write content band only; fixed top/bottom chrome comes from edges.
-    NSInteger top = h * 25 / 100, bottom = h * 75 / 100;
+    NSInteger top = (NSInteger)(h * SSSafeZonePercent(0) / 100.0);
+    NSInteger bottom = h - (NSInteger)(h * SSSafeZonePercent(1) / 100.0);
     uint8_t *dst = (uint8_t *)self.canvas.mutableBytes;
     const uint8_t *src = (const uint8_t *)frame.bytes;
     if (next == 0) top = 0;
     if (next + h >= self.totalRows) bottom = h;
-    memcpy(dst + (size_t)(next + top) * rowBytes, src + (size_t)top * rowBytes,
-           (size_t)(bottom - top) * rowBytes);
+    if (bottom > top) {
+        int lx = (int)(w * SSSafeZonePercent(3) / 100.0);
+        int rx = w - (int)(w * SSSafeZonePercent(2) / 100.0);
+        if (lx < 0) lx = 0; if (rx > w) rx = w; if (rx <= lx) { lx = 0; rx = w; }
+        for (NSInteger y = top; y < bottom; y++) {
+            uint8_t *drow = dst + (size_t)(next + y) * rowBytes;
+            const uint8_t *srow = src + (size_t)y * rowBytes;
+            memcpy(drow + (size_t)lx * 4, srow + (size_t)lx * 4, (size_t)(rx - lx) * 4);
+            for (int x = 0; x < lx; x++) memcpy(drow + (size_t)x * 4, drow + (size_t)lx * 4, 4);
+            for (int x = rx; x < w; x++) memcpy(drow + (size_t)x * 4, drow + (size_t)(rx - 1) * 4, 4);
+        }
+    }
     self.distance = next;
     self.lastFrame = frame;
     self.lastGray = gray;
