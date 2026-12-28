@@ -332,6 +332,10 @@ static void WCRestoreSystemVolume(float volume) {
     float _restoreTarget;
     NSInteger _lastChangeDirection;
     CFTimeInterval _lastEdgePressTime;
+    CFTimeInterval _sliderCooldownUntil;
+    NSInteger _confirmDirection;
+    float _confirmRestore;
+    NSUInteger _confirmGeneration;
 }
 
 + (instancetype)shared {
@@ -362,6 +366,8 @@ static void WCRestoreSystemVolume(float volume) {
 
 - (void)deactivateSessionIfNeeded {
     _pendingDirection = 0;
+    _confirmDirection = 0;
+    _confirmGeneration++;
     if (!_sessionActivatedByUs) return;
     _sessionActivatedByUs = NO;
     AVAudioSession *session = [AVAudioSession sharedInstance];
@@ -477,16 +483,39 @@ static void WCRestoreSystemVolume(float volume) {
     [self handleVolumeChange];
 }
 
+// 滑杆嫌疑（连续小步/高频/非整格/第三步）：整串作废并冷却，
+// 冷却期内任何变化都不计次，拖动持续则顺延冷却。
+- (void)noteSliderSuspectAt:(CFTimeInterval)now {
+    _pendingDirection = 0;
+    _confirmDirection = 0;
+    _confirmGeneration++;
+    _sliderCooldownUntil = now + 0.8;
+}
+
 - (void)registerPressDirection:(NSInteger)direction previousVolume:(float)previous now:(CFTimeInterval)now {
     NSString *key = (direction == 1) ? @"gestureVolumeUp" : @"gestureVolumeDown";
     if (!WCConfigInteger(key, 0)) { _pendingDirection = 0; return; }
+    if (now < _sliderCooldownUntil) { _pendingDirection = 0; return; }
     if (_pendingDirection == direction && now - _pendingTime < 0.8) {
-        float restore = _volumeBeforePending;
+        // 双击不立即触发：延迟 0.4s 确认其后无第三次变化。
+        // 实体双击是恰好两整格后安静；滑杆拖动/长按连发会有第三步，
+        // 第三步到达即取消确认并进冷却（见 handleVolumeChange）。
         _pendingDirection = 0;
-        _restoreTarget = restore;
-        _restoreWindow = now + 1.0;
-        WCRestoreSystemVolume(restore);
-        WCTriggerFired(direction == 1 ? @"volume+ double" : @"volume- double");
+        _confirmDirection = direction;
+        _confirmRestore = _volumeBeforePending;
+        NSUInteger generation = ++_confirmGeneration;
+        __weak typeof(self) weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            typeof(self) strongSelf = weakSelf;
+            if (!strongSelf || generation != strongSelf->_confirmGeneration ||
+                strongSelf->_confirmDirection != direction) return;
+            strongSelf->_confirmDirection = 0;
+            strongSelf->_restoreTarget = strongSelf->_confirmRestore;
+            strongSelf->_restoreWindow = CACurrentMediaTime() + 1.0;
+            WCRestoreSystemVolume(strongSelf->_confirmRestore);
+            WCTriggerFired(direction == 1 ? @"volume+ double" : @"volume- double");
+        });
     } else {
         // 反向键打断时保留最初音量作回弹基准，避免净偏移一格。
         if (!(_pendingDirection != 0 && _pendingDirection != direction && now - _pendingTime < 0.8)) {
@@ -519,45 +548,69 @@ static void WCRestoreSystemVolume(float volume) {
     }
     NSInteger direction = volume > previous ? 1 : 2;
     // 只认实体键：滑杆拖动是连续小增量高频事件，实体键是固定步进
-    // （约 1/16=0.0625，系统音量格）且事件稀疏。过滤规则：
-    // 1) 步进须接近整格（0.04~0.09）或贴边到 0/1 的整格残差，
+    // （1/16=0.0625，系统音量格）且事件稀疏。过滤规则：
+    // 1) 步进须贴近整格（0.055~0.070）或贴边到 0/1 的整格残差，
     //    系统确认也不能绕过步进检查（reason 可能误报）；
-    // 2) 120ms 内连续同向变化视为滑杆拖动，整串作废，
-    //    但系统已确认实体键时放行快速双击；
-    // 3) AVSystemController 钩子若已确认实体键来源则放行（见下）。
+    // 2) 非整格步/高频步（<120ms，系统确认实体键除外）判滑杆嫌疑：
+    //    整串作废 + 0.8s 冷却，冷却内变化顺延冷却、不计次——
+    //    拖动尾部凑出的整格步也落在冷却里，凑不成双击；
+    // 3) 双击后的第三步（拖动未停/长按连发）取消延迟确认并进冷却。
     float step = fabsf(volume - previous);
-    BOOL edgeStep = (volume <= 0.001f || volume >= 0.999f) && step > 0.01f && step < 0.09f;
-    BOOL gridStep = (step > 0.04f && step < 0.09f) || edgeStep;
+    BOOL edgeStep = (volume <= 0.001f || volume >= 0.999f) && step > 0.005f && step <= 0.070f;
+    BOOL gridStep = (step >= 0.055f && step <= 0.070f) || edgeStep;
     BOOL systemConfirmed = _systemHookArmed &&
         _lastSystemDirection == direction && (now - _lastSystemKeyTime) < 0.25;
-    if (now - _lastChangeTime < 0.12) {
+    CFTimeInterval sinceLastChange = _lastChangeTime > 0 ? now - _lastChangeTime : 999;
+    if (sinceLastChange < 0.12) {
         _burstCount++;
     } else {
         _burstCount = 0;
     }
     _lastChangeTime = now;
     _lastChangeDirection = direction;
-    if (!gridStep || (!systemConfirmed && _burstCount >= 2)) {
+    if (now < _sliderCooldownUntil) {
+        // 冷却内仍在变 = 还在拖，顺延；不计次。
+        if (sinceLastChange < 0.35) _sliderCooldownUntil = now + 0.8;
         _pendingDirection = 0;
+        return;
+    }
+    if (_confirmDirection != 0) {
+        // 双击确认窗内又来一步：不是干净双击，整串作废。
+        [self noteSliderSuspectAt:now];
+        return;
+    }
+    if (!gridStep || (!systemConfirmed && (sinceLastChange < 0.12 || _burstCount >= 2))) {
+        [self noteSliderSuspectAt:now];
         return;
     }
     [self registerPressDirection:direction previousVolume:previous now:now];
 }
 
-// AVSystemController 系统音量变化通知带 change reason：实体键与滑杆
-// reason 不同（硬件键为 "VolumeChange"/"HardwareButton" 类，滑杆/程序
-// 设置为 "ExplicitVolumeChange" 等）。能区分时以此为准确认实体键来源，
-// 区分不了时回落到上面的步进特征过滤。
+// AVSystemController 系统音量变化通知带 change reason：只有明确含
+// hardware/button 的才算实体确认；其余（含 ExplicitVolumeChange）
+// 含糊来源不计次、非整格步直接判滑杆嫌疑进冷却。
 - (void)systemVolumeChanged:(NSNotification *)note {
     NSDictionary *info = note.userInfo;
     NSString *reason = info[@"AVSystemController_AudioVolumeChangeReasonNotificationParameter"];
     NSNumber *volumeNum = info[@"AVSystemController_AudioVolumeNotificationParameter"];
     if (![reason isKindOfClass:NSString.class]) return;
     NSString *lower = reason.lowercaseString;
-    BOOL hardware = [lower containsString:@"hardware"] || [lower containsString:@"button"] ||
-                    [lower isEqualToString:@"volumechange"];
+    // 只认明确的硬件 reason；"VolumeChange"/"ExplicitVolumeChange" 滑杆与
+    // 实体键都可能出现，属含糊来源，不作实体确认、也不单独计次，
+    // 靠步进特征+冷却+延迟确认区分。非硬件 reason 永不计次。
+    BOOL hardware = [lower containsString:@"hardware"] || [lower containsString:@"button"];
     float volume = volumeNum ? volumeNum.floatValue : [AVAudioSession sharedInstance].outputVolume;
     if (!hardware) {
+        // 非硬件来源的非整格步 = 滑杆/程序设置，提前进冷却，
+        // 不等 KVO 那步来判，拖动尾巴更难凑双击。
+        if (_hasSystemVolume) {
+            float step = fabsf(volume - _lastSystemVolume);
+            BOOL edgeStep = (volume <= 0.001f || volume >= 0.999f) && step > 0.005f && step <= 0.070f;
+            if (step >= 0.0001f && !edgeStep && !(step >= 0.055f && step <= 0.070f) &&
+                !(CACurrentMediaTime() < _restoreWindow && fabsf(volume - _restoreTarget) < 0.001f)) {
+                [self noteSliderSuspectAt:CACurrentMediaTime()];
+            }
+        }
         _lastSystemVolume = volume;
         _hasSystemVolume = YES;
         return;
