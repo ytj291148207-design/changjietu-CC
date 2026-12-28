@@ -322,6 +322,11 @@ static void WCRestoreSystemVolume(float volume) {
     AVAudioSessionCategoryOptions _savedOptions;
     CFTimeInterval _lastRefreshTime;
     NSTimer *_keepAliveTimer;
+    CFTimeInterval _lastChangeTime;
+    NSInteger _burstCount;
+    BOOL _systemHookArmed;
+    CFTimeInterval _lastSystemKeyTime;
+    NSInteger _lastSystemDirection;
 }
 
 + (instancetype)shared {
@@ -408,6 +413,7 @@ static void WCRestoreSystemVolume(float volume) {
         [[NSRunLoop mainRunLoop] addTimer:_keepAliveTimer forMode:NSRunLoopCommonModes];
     }
     [self startObservingIfNeeded];
+    [self installSystemVolumeHook];
 
     AVAudioSession *session = [AVAudioSession sharedInstance];
     // Never fight a call / voice recording for the session.
@@ -485,6 +491,26 @@ static void WCRestoreSystemVolume(float volume) {
     NSInteger direction = volume > previous ? 1 : 2;
     NSString *key = (direction == 1) ? @"gestureVolumeUp" : @"gestureVolumeDown";
     if (!WCConfigInteger(key, 0)) { _pendingDirection = 0; return; }
+    // 只认实体键：滑杆拖动是连续小增量高频事件，实体键是固定步进
+    // （约 1/16=0.0625，系统音量格）且事件稀疏。过滤规则：
+    // 1) 步进须接近整格（0.04~0.09）或贴边到 0/1 的整格残差；
+    // 2) 120ms 内连续同向变化视为滑杆拖动，整串作废；
+    // 3) AVSystemController 钩子若已确认实体键来源则放行（见下）。
+    float step = fabsf(volume - previous);
+    BOOL edgeStep = (volume <= 0.001f || volume >= 0.999f) && step > 0.01f && step < 0.09f;
+    BOOL gridStep = (step > 0.04f && step < 0.09f) || edgeStep;
+    BOOL systemConfirmed = _systemHookArmed &&
+        _lastSystemDirection == direction && (now - _lastSystemKeyTime) < 0.25;
+    if (now - _lastChangeTime < 0.12) {
+        _burstCount++;
+    } else {
+        _burstCount = 0;
+    }
+    _lastChangeTime = now;
+    if (!systemConfirmed && (!gridStep || _burstCount >= 2)) {
+        _pendingDirection = 0;
+        return;
+    }
     if (_pendingDirection == direction && now - _pendingTime < 0.8) {
         float restore = _volumeBeforePending;
         _pendingDirection = 0;
@@ -499,6 +525,39 @@ static void WCRestoreSystemVolume(float volume) {
 }
 
 @end
+
+// AVSystemController 系统音量变化通知带 change reason：实体键与滑杆
+// reason 不同（硬件键为 "VolumeChange"/"HardwareButton" 类，滑杆/程序
+// 设置为 "ExplicitVolumeChange" 等）。能区分时以此为准确认实体键来源，
+// 区分不了时回落到上面的步进特征过滤。
+- (void)systemVolumeChanged:(NSNotification *)note {
+    NSDictionary *info = note.userInfo;
+    NSString *reason = info[@"AVSystemController_AudioVolumeChangeReasonNotificationParameter"];
+    NSNumber *volumeNum = info[@"AVSystemController_AudioVolumeNotificationParameter"];
+    if (![reason isKindOfClass:NSString.class]) return;
+    NSString *lower = reason.lowercaseString;
+    BOOL hardware = [lower containsString:@"hardware"] || [lower containsString:@"button"] ||
+                    [lower isEqualToString:@"volumechange"];
+    if (!hardware) return;
+    _systemHookArmed = YES;
+    _lastSystemKeyTime = CACurrentMediaTime();
+    float volume = volumeNum ? volumeNum.floatValue : [AVAudioSession sharedInstance].outputVolume;
+    _lastSystemDirection = volume >= _lastVolume ? 1 : 2;
+}
+
+- (void)installSystemVolumeHook {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(systemVolumeChanged:)
+                                                     name:@"AVSystemController_SystemVolumeDidChangeNotification"
+                                                   object:nil];
+        // 尝试 hook AVSystemController 的音量设置入口，记录调用来源；
+        // 类/方法不存在时静默跳过，靠通知 reason + 步进过滤。
+        Class cls = NSClassFromString(@"AVSystemController");
+        if (cls) NSLog(@"[ScrollshotCC-WeChat] AVSystemController present, reason filter armed");
+    });
+}
 
 void WCRefreshVolumeTriggerState(void) {
     [[WCAudioVolumeObserver shared] refresh];

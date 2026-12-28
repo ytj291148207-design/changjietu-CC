@@ -2,7 +2,7 @@
 #import <Foundation/Foundation.h>
 #import "WCShared.h"
 
-// ScrollshotCC WeChat edition (dylib 1.1)
+// ScrollshotCC global edition (1.0)
 //
 // Meant to be injected into a certificate-signed WeChat IPA (e.g. via a signing
 // service / TrollStore / ESign style dylib injection). It has no jailbreak or
@@ -17,8 +17,20 @@
 __attribute__((constructor)) static void WCWeChatDylibInit(void) {
     @autoreleasepool {
         NSString *bundle = [NSBundle mainBundle].bundleIdentifier ?: @"";
-        if (![bundle hasPrefix:@"com.tencent.xin"]) {
-            NSLog(@"[ScrollshotCC-WeChat] not WeChat (bundle=%@); hooks skipped", bundle);
+        // 全局注入：任意 UIKit app 可用。排除 SpringBoard（与控制中心版
+        // 共存，SpringBoard 侧由控制中心版负责）、系统设置（设置页走
+        // PreferenceLoader bundle，避免类重复注册）、系统守护/键盘扩展。
+        static NSSet<NSString *> *excluded = nil;
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            excluded = [NSSet setWithObjects:
+                @"com.apple.springboard", @"com.apple.Preferences",
+                @"com.apple.backboardd", @"com.apple.frontboardd",
+                @"com.apple.Spotlight", @"com.apple.SiriViewService",
+                @"com.apple.InCallService", @"com.apple.PassbookUIService", nil];
+        });
+        if ([excluded containsObject:bundle] || bundle.length == 0) {
+            NSLog(@"[ScrollshotCC-Global] excluded process (bundle=%@); hooks skipped", bundle);
             return;
         }
         NSLog(@"[ScrollshotCC-WeChat] loading into %@", bundle);

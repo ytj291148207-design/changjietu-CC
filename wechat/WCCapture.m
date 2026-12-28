@@ -1,18 +1,16 @@
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
-#import <ReplayKit/ReplayKit.h>
 #import <Photos/Photos.h>
 #import <QuartzCore/QuartzCore.h>
-#import <CoreVideo/CoreVideo.h>
-#import <CoreImage/CoreImage.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <objc/message.h>
 #import "WCShared.h"
 #import "WCConfig.h"
 #import "SSScrollStitcher.h"
 #import "SSFrameRenderer.h"
+#import "SSLongEditor.h"
 
-NSString * const WCWeChatDisplayName = @"滚动长截图(微信版)";
+NSString * const WCWeChatDisplayName = @"滚动长截图";
 NSString * const WCWeChatVersionString = @"1.0";
 NSString * const WCWeChatTriggerURLString = @"weixin://scrollshot";
 
@@ -31,9 +29,10 @@ static dispatch_queue_t gWCStitchQueue = NULL;
 static BOOL gWCHasFrame = NO;
 static CFTimeInterval gWCLastFrameTime = 0;
 static CFTimeInterval gWCLastPreviewProduceTime = 0;
-static BOOL gWCUsingReplayKit = NO;
-static RPScreenRecorder *gWCRecorder = nil;
-static NSTimer *gWCFallbackTimer = nil;
+static CADisplayLink *gWCDisplayLink = nil;
+static BOOL gWCSampleInFlight = NO;
+static BOOL gWCOpenEditorWhenReady = NO;
+static BOOL gWCSuppressMonitor = NO;
 static NSInteger gWCFrameTemplate = SSFrameTemplateNone;
 static NSString *gWCFrameMockup = nil;
 static BOOL gWCCopyToPasteboard = NO;
@@ -48,6 +47,7 @@ static id gWCBackgroundObserver = nil;
 void WCMonitorSaveTapped(void);
 void WCMonitorCopyTapped(void);
 void WCMonitorDeleteTapped(void);
+void WCMonitorPreviewTapped(void);
 
 #pragma mark - Floating monitor UI
 
@@ -71,7 +71,8 @@ void WCMonitorDeleteTapped(void);
     if (!hit || ![controller isKindOfClass:WCMonitorController.class]) return nil;
     if ([hit isDescendantOfView:controller.duplicateButton] ||
         [hit isDescendantOfView:controller.saveButton] ||
-        [hit isDescendantOfView:controller.deleteButton]) return hit;
+        [hit isDescendantOfView:controller.deleteButton] ||
+        [hit isDescendantOfView:controller.previewView]) return hit;
     return nil;
 }
 @end
@@ -94,7 +95,8 @@ static WCMonitorController *gWCMonitorController = nil;
     // Display only: touches starting on the preview (e.g. a bottom-to-top
     // swipe from the lower-left corner) must fall through to WeChat's
     // scroll view instead of being swallowed by the monitor window.
-    self.previewView.userInteractionEnabled = NO;
+    self.previewView.userInteractionEnabled = YES;
+    [self.previewView addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(previewTapped)]];
     [self.view addSubview:self.previewView];
 
     self.loadingLabel = [UILabel new];
@@ -106,32 +108,51 @@ static WCMonitorController *gWCMonitorController = nil;
     self.loadingLabel.userInteractionEnabled = NO;
     [self.view addSubview:self.loadingLabel];
 
-    self.duplicateButton = [self button:@"复制" tint:[UIColor colorWithRed:0.07 green:0.58 blue:0.65 alpha:1.0] action:@selector(copyTapped)];
-    self.saveButton = [self button:@"保存" tint:UIColor.systemBlueColor action:@selector(saveTapped)];
-    self.deleteButton = [self button:@"删除" tint:UIColor.systemRedColor action:@selector(deleteTapped)];
+    self.duplicateButton = [self button:@"复制" kind:@"copy" action:@selector(copyTapped)];
+    self.saveButton = [self button:@"保存" kind:@"save" action:@selector(saveTapped)];
+    self.deleteButton = [self button:@"删除" kind:@"delete" action:@selector(deleteTapped)];
     [self.view addSubview:self.duplicateButton];
     [self.view addSubview:self.saveButton];
     [self.view addSubview:self.deleteButton];
 }
 
-- (UIButton *)button:(NSString *)title tint:(UIColor *)tint action:(SEL)action {
-    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
-    UIButtonConfiguration *config = [UIButtonConfiguration grayButtonConfiguration];
-    config.title = title; // text only, no icon UI
-    config.image = nil;
+- (UIButton *)button:(NSString *)title kind:(NSString *)kind action:(SEL)action {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+    button.accessibilityIdentifier = kind;
+    [self restyleButton:button title:title kind:kind];
+    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    return button;
+}
+
+- (void)restyleButton:(UIButton *)button title:(NSString *)title kind:(NSString *)kind {
+    NSInteger mode = WCConfigInteger(@"btnDisplayMode", 0);
+    BOOL busyTitle = [title containsString:@"…"] || [title isEqualToString:@"重试"];
+    UIButtonConfiguration *config = [UIButtonConfiguration filledButtonConfiguration];
+    config.title = (mode == 1 && !busyTitle) ? nil : title;
+    config.image = (mode == 2) ? nil : WCButtonIcon(kind, (mode == 1 ? 24.0 : 18.0) * WCButtonIconScale());
+    config.imagePlacement = NSDirectionalRectEdgeLeading;
+    config.imagePadding = 4.0;
     config.contentInsets = NSDirectionalEdgeInsetsMake(4.0, 2.0, 4.0, 2.0);
     config.cornerStyle = UIButtonConfigurationCornerStyleFixed;
-    config.background.cornerRadius = 16.0;
-    config.baseForegroundColor = tint;
+    config.background.cornerRadius = MAX(16.0, WCButtonCornerRadius(kind));
+    config.baseBackgroundColor = [WCButtonBackgroundColor(kind) colorWithAlphaComponent:WCButtonBackgroundAlpha(kind)];
+    config.baseForegroundColor = WCButtonTextColor(kind);
+    UIColor *iconColor = WCButtonIconColor(kind);
+    config.imageColorTransformer = ^UIColor *(__unused UIColor *incoming) { return iconColor; };
     config.titleLineBreakMode = NSLineBreakByClipping;
+    CGFloat fontSize = 15.0 * WCButtonTextScale();
     config.titleTextAttributesTransformer = ^NSDictionary<NSAttributedStringKey, id> *(NSDictionary<NSAttributedStringKey, id> *incoming) {
         NSMutableDictionary<NSAttributedStringKey, id> *out = [incoming mutableCopy];
-        out[NSFontAttributeName] = [UIFont systemFontOfSize:15.0 weight:UIFontWeightBold];
+        out[NSFontAttributeName] = [UIFont systemFontOfSize:fontSize weight:UIFontWeightBold];
         return out;
     };
     button.configuration = config;
-    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
-    return button;
+    button.enabled = YES;
+    button.alpha = 1.0;
+    button.layer.shadowColor = UIColor.blackColor.CGColor;
+    button.layer.shadowOpacity = 0.18;
+    button.layer.shadowRadius = 6.0;
+    button.layer.shadowOffset = CGSizeMake(0, 2);
 }
 
 - (void)updatePreview:(UIImage *)preview busy:(BOOL)busy canSave:(BOOL)canSave retry:(BOOL)retry saving:(BOOL)saving {
@@ -142,16 +163,14 @@ static WCMonitorController *gWCMonitorController = nil;
     } else if (!busy && !saving && !self.previewView.image) {
         self.loadingLabel.hidden = NO;
     }
-    UIButtonConfiguration *saveConfig = self.saveButton.configuration;
-    saveConfig.title = busy ? @"整理中…" : (saving ? @"保存中…" : (retry ? @"重试" : @"保存"));
-    saveConfig.image = nil;
-    self.saveButton.configuration = saveConfig;
-    self.saveButton.enabled = canSave && !busy && !saving;
-    self.duplicateButton.enabled = canSave && !busy && !saving;
-    self.deleteButton.enabled = !saving;
-    self.saveButton.alpha = self.saveButton.enabled ? 1.0 : 0.48;
-    self.duplicateButton.alpha = self.duplicateButton.enabled ? 1.0 : 0.48;
-    self.deleteButton.alpha = self.deleteButton.enabled ? 1.0 : 0.48;
+    NSString *saveTitle = busy ? @"整理中…" : (saving ? @"保存中…" : (retry ? @"重试" : @"保存"));
+    [self restyleButton:self.duplicateButton title:@"复制" kind:@"copy"];
+    [self restyleButton:self.saveButton title:saveTitle kind:@"save"];
+    [self restyleButton:self.deleteButton title:@"删除" kind:@"delete"];
+    // 三按键同步实体出现：永不 disabled/半透，点按由状态机守卫。
+    self.saveButton.enabled = YES; self.duplicateButton.enabled = YES; self.deleteButton.enabled = YES;
+    self.saveButton.alpha = 1.0; self.duplicateButton.alpha = 1.0; self.deleteButton.alpha = 1.0;
+    (void)canSave;
 }
 
 
@@ -176,6 +195,7 @@ static WCMonitorController *gWCMonitorController = nil;
     self.saveButton.frame = CGRectMake(bx, by + (buttonH + buttonGap) * 2.0, buttonW, buttonH);
 }
 
+- (void)previewTapped { WCMonitorPreviewTapped(); }
 - (void)copyTapped { WCMonitorCopyTapped(); }
 - (void)saveTapped { WCMonitorSaveTapped(); }
 - (void)deleteTapped { WCMonitorDeleteTapped(); }
@@ -209,7 +229,12 @@ static UIWindowScene *WCAppScene(void) {
 }
 
 static void WCVibrate(void) {
-    AudioServicesPlaySystemSound(4095);
+    NSInteger level = WCConfigInteger(@"hapticLevel", 1);
+    if (level <= 0) return;
+    if (level >= 4) { AudioServicesPlaySystemSound(4095); return; }
+    UIImpactFeedbackStyle style = level == 1 ? UIImpactFeedbackStyleLight :
+                                  level == 2 ? UIImpactFeedbackStyleMedium : UIImpactFeedbackStyleHeavy;
+    [[[UIImpactFeedbackGenerator alloc] initWithStyle:style] impactOccurred];
 }
 
 static UIImage *WCDownsamplePreview(UIImage *image, CGSize maximum) {
@@ -265,8 +290,8 @@ static void WCProducePreviewOnStitchQueue(BOOL force);
 
 #pragma mark - Monitor show / hide
 
-// The monitor lives in its own window at UIWindowLevelAlert + 50. ReplayKit
-// in-app capture records WeChat's main window, not this higher-level floating
+// The monitor lives in its own window at UIWindowLevelAlert + 50. Snapshot
+// capture renders only WeChat's main window, not this higher-level floating
 // window (and the fallback path snapshots only the key window), so the panel
 // can stay visible for the whole capture. The old build hid it while
 // scrolling and discarded every frame taken while it was shown, which made
@@ -275,6 +300,7 @@ static void WCProducePreviewOnStitchQueue(BOOL force);
 // frames keep appending while it is visible.
 
 static void WCApplyMonitorUpdate(void) {
+    if (gWCSuppressMonitor) return;
     if (!gWCMonitorController) return;
     BOOL capturing = (gWCState == WCCaptureStateCapturing);
     BOOL saving = (gWCState == WCCaptureStateSaving);
@@ -327,126 +353,118 @@ void WCNotifyTouchActivity(void) {
 static void WCProducePreviewOnStitchQueue(BOOL force) {
     if (!gWCStitcher) return;
     // Preview refreshes at the same 60 fps as frame acceptance. The render
-    // size is kept at the monitor's 2x pixel size (264x528) so producing a
+    // size is kept at the monitor's 2x pixel size (396x792) so producing a
     // preview every frame stays cheap enough not to stall the stitch queue.
     CFTimeInterval now = CACurrentMediaTime();
     if (!force && now - gWCLastPreviewProduceTime < 1.0 / 60.0) return;
     gWCLastPreviewProduceTime = now;
-    UIImage *preview = [gWCStitcher previewImageWithMaxSize:CGSizeMake(264, 528)];
+    UIImage *preview = [gWCStitcher previewImageWithMaxSize:CGSizeMake(396, 792)];
     if (!preview) return;
-    if (gWCFrameMockup.length) preview = SSMockupPreviewImage(preview, gWCFrameMockup, CGSizeMake(264, 528)) ?: preview;
+    if (gWCFrameMockup.length) preview = SSMockupPreviewImage(preview, gWCFrameMockup, CGSizeMake(396, 792)) ?: preview;
     else if (gWCFrameTemplate != SSFrameTemplateNone) preview = SSApplyFrameTemplate(preview, gWCFrameTemplate) ?: preview;
-    preview = WCDownsamplePreview(preview, CGSizeMake(264, 528));
+    preview = WCDownsamplePreview(preview, CGSizeMake(396, 792));
     gWCLastPreview = preview;
     dispatch_async(dispatch_get_main_queue(), ^{
         if (gWCState == WCCaptureStateCapturing) WCApplyMonitorUpdate();
     });
 }
 
-static void WCStitchSampleBufferOnQueue(CMSampleBufferRef sampleBuffer) {
-    SSScrollStitcher *stitcher = gWCStitcher;
-    NSUInteger generation = gWCSessionGeneration;
-    if (gWCState != WCCaptureStateCapturing || !stitcher) return;
+#pragma mark - Window snapshot capture (no ReplayKit, no recording prompt)
+//
+// 只快照微信主窗口（监控窗是独立高层级窗口，不入镜），不走 ReplayKit，
+// 因此不会弹「是否允许录制」。CADisplayLink 60fps 驱动，主线程把主窗口
+// layer 渲染进复用的 BGRA 位图上下文，像素拷贝后送拼接队列 appendPixels。
+// 拼接忙时丢帧（in-flight 门），不阻塞主线程滚动。
+
+static CGContextRef gWCSnapshotContext = NULL;
+static uint8_t *gWCSnapshotBuffer = NULL;
+static size_t gWCSnapshotBytesPerRow = 0;
+static int gWCSnapshotWidth = 0;
+static int gWCSnapshotHeight = 0;
+
+static BOOL WCEnsureSnapshotContext(int width, int height) {
+    if (gWCSnapshotContext && gWCSnapshotWidth == width && gWCSnapshotHeight == height) return YES;
+    if (gWCSnapshotContext) { CGContextRelease(gWCSnapshotContext); gWCSnapshotContext = NULL; }
+    free(gWCSnapshotBuffer); gWCSnapshotBuffer = NULL;
+    gWCSnapshotBytesPerRow = (size_t)width * 4;
+    gWCSnapshotBuffer = malloc(gWCSnapshotBytesPerRow * (size_t)height);
+    if (!gWCSnapshotBuffer) return NO;
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    gWCSnapshotContext = CGBitmapContextCreate(gWCSnapshotBuffer, (size_t)width, (size_t)height,
+                                               8, gWCSnapshotBytesPerRow, space,
+                                               kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+    CGColorSpaceRelease(space);
+    if (!gWCSnapshotContext) { free(gWCSnapshotBuffer); gWCSnapshotBuffer = NULL; return NO; }
+    gWCSnapshotWidth = width;
+    gWCSnapshotHeight = height;
+    return YES;
+}
+
+@interface WCDisplayLinkTarget : NSObject
+- (void)tick:(CADisplayLink *)link;
+@end
+
+static void WCStopDisplayLink(void) {
+    [gWCDisplayLink invalidate];
+    gWCDisplayLink = nil;
+    gWCSampleInFlight = NO;
+}
+
+@implementation WCDisplayLinkTarget
+- (void)tick:(__unused CADisplayLink *)link {
+    if (gWCState != WCCaptureStateCapturing || gWCSampleInFlight) return;
     CFTimeInterval now = CACurrentMediaTime();
     if (now - gWCLastFrameTime < 1.0 / 60.0) return;
+    UIWindow *window = WCKeyWindow();
+    if (!window || window == gWCMonitorWindow) return;
+    CGFloat scale = window.screen.scale > 0 ? window.screen.scale : UIScreen.mainScreen.scale;
+    int width = (int)lround(window.bounds.size.width * scale);
+    int height = (int)lround(window.bounds.size.height * scale);
+    if (width <= 0 || height <= 0) return;
+    if (!WCEnsureSnapshotContext(width, height)) return;
     gWCLastFrameTime = now;
-    CVImageBufferRef imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer);
-    if (!imageBuffer) return;
-    BOOL appended = NO;
-    OSType format = CVPixelBufferGetPixelFormatType(imageBuffer);
-    if (format == kCVPixelFormatType_32BGRA) {
-        CVPixelBufferLockBaseAddress(imageBuffer, kCVPixelBufferLock_ReadOnly);
-        uint8_t *base = (uint8_t *)CVPixelBufferGetBaseAddress(imageBuffer);
-        size_t bytesPerRow = CVPixelBufferGetBytesPerRow(imageBuffer);
-        int w = (int)CVPixelBufferGetWidth(imageBuffer);
-        int h = (int)CVPixelBufferGetHeight(imageBuffer);
-        if (base) appended = [stitcher appendPixels:base bytesPerRow:bytesPerRow width:w height:h];
-        CVPixelBufferUnlockBaseAddress(imageBuffer, kCVPixelBufferLock_ReadOnly);
-    } else {
-        static CIContext *ciContext = nil;
-        static dispatch_once_t once;
-        dispatch_once(&once, ^{ ciContext = [CIContext contextWithOptions:nil]; });
-        CIImage *ci = [CIImage imageWithCVPixelBuffer:imageBuffer];
-        if (ci) {
-            CGImageRef cg = [ciContext createCGImage:ci fromRect:ci.extent];
-            if (cg) {
-                UIImage *image = [UIImage imageWithCGImage:cg];
-                CGImageRelease(cg);
-                if (image) appended = [stitcher appendImage:image];
+    CGContextSaveGState(gWCSnapshotContext);
+    CGContextScaleCTM(gWCSnapshotContext, scale, scale);
+    // renderInContext 只画主窗口层级：监控窗/toast/编辑窗都是独立窗口，不入镜。
+    [window.layer renderInContext:gWCSnapshotContext];
+    CGContextRestoreGState(gWCSnapshotContext);
+    size_t bytes = gWCSnapshotBytesPerRow * (size_t)height;
+    uint8_t *copy = malloc(bytes);
+    if (!copy) return;
+    memcpy(copy, gWCSnapshotBuffer, bytes);
+    size_t bytesPerRow = gWCSnapshotBytesPerRow;
+    NSUInteger generation = gWCSessionGeneration;
+    gWCSampleInFlight = YES;
+    dispatch_async(gWCStitchQueue, ^{
+        BOOL appended = NO;
+        if (generation == gWCSessionGeneration && gWCState == WCCaptureStateCapturing && gWCStitcher) {
+            appended = [gWCStitcher appendPixels:copy bytesPerRow:bytesPerRow width:width height:height];
+            if (appended) {
+                gWCHasFrame = YES;
+                WCProducePreviewOnStitchQueue(NO);
             }
         }
-    }
-    if (appended && generation == gWCSessionGeneration && gWCState == WCCaptureStateCapturing) {
-        gWCHasFrame = YES;
-        WCProducePreviewOnStitchQueue(NO);
-    }
-}
-
-#pragma mark - ReplayKit / fallback capture
-
-static UIImage *WCSnapshotKeyWindow(void) {
-    UIWindow *window = WCKeyWindow();
-    if (!window) return nil;
-    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
-    format.scale = UIScreen.mainScreen.scale;
-    format.opaque = NO;
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:window.bounds.size format:format];
-    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
-        [window drawViewHierarchyInRect:window.bounds afterScreenUpdates:NO];
-    }];
-}
-
-static void WCStartFallbackTimer(NSUInteger generation) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [gWCFallbackTimer invalidate];
-        gWCFallbackTimer = [NSTimer scheduledTimerWithTimeInterval:0.35 repeats:YES block:^(NSTimer *timer) {
-            if (generation != gWCSessionGeneration || gWCState != WCCaptureStateCapturing) {
-                [timer invalidate];
-                return;
-            }
-            UIImage *snapshot = WCSnapshotKeyWindow();
-            if (!snapshot) return;
-            dispatch_async(gWCStitchQueue, ^{
-                SSScrollStitcher *stitcher = gWCStitcher;
-                if (generation != gWCSessionGeneration || gWCState != WCCaptureStateCapturing || !stitcher) return;
-                if ([stitcher appendImage:snapshot]) {
-                    gWCHasFrame = YES;
-                    WCProducePreviewOnStitchQueue(NO);
-                }
-            });
-        }];
-        [[NSRunLoop mainRunLoop] addTimer:gWCFallbackTimer forMode:NSRunLoopCommonModes];
+        free(copy);
+        dispatch_async(dispatch_get_main_queue(), ^{ gWCSampleInFlight = NO; });
     });
 }
+@end
 
-static void WCStartReplayKit(NSUInteger generation) {
-    RPScreenRecorder *recorder = [RPScreenRecorder sharedRecorder];
-    gWCRecorder = recorder;
-    recorder.microphoneEnabled = NO;
-    [recorder startCaptureWithHandler:^(CMSampleBufferRef sampleBuffer, RPSampleBufferType bufferType, NSError *error) {
-        if (bufferType != RPSampleBufferTypeVideo) return;
-        if (!CMSampleBufferIsValid(sampleBuffer)) return;
-        dispatch_sync(gWCStitchQueue, ^{
-            if (generation != gWCSessionGeneration) return;
-            WCStitchSampleBufferOnQueue(sampleBuffer);
-        });
-    } completionHandler:^(NSError *error) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (generation != gWCSessionGeneration || gWCState != WCCaptureStateCapturing) {
-                if (!error) [recorder stopCaptureWithHandler:nil];
-                return;
-            }
-            if (error) {
-                NSLog(@"[ScrollshotCC-WeChat] ReplayKit start failed: %@; falling back to window snapshot", error);
-                gWCUsingReplayKit = NO;
-                WCStartFallbackTimer(generation);
-            } else {
-                gWCUsingReplayKit = YES;
-                NSLog(@"[ScrollshotCC-WeChat] ReplayKit capture started");
-            }
-        });
-    }];
+static void WCStartSnapshotCapture(void) {
+    WCStopDisplayLink();
+    static WCDisplayLinkTarget *target = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ target = [WCDisplayLinkTarget new]; });
+    CADisplayLink *link = [CADisplayLink displayLinkWithTarget:target selector:@selector(tick:)];
+    if (@available(iOS 15.0, *)) {
+        link.preferredFrameRateRange = CAFrameRateRangeMake(30.0, 60.0, 60.0);
+    } else {
+        link.preferredFramesPerSecond = 60;
+    }
+    [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    gWCDisplayLink = link;
 }
+
 
 #pragma mark - Session lifecycle
 
@@ -454,12 +472,7 @@ static void WCEndSession(void) {
     if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ^{ WCEndSession(); }); return; }
     gWCSessionGeneration++;
     gWCState = WCCaptureStateIdle;
-    [gWCFallbackTimer invalidate]; gWCFallbackTimer = nil;
-    if (gWCUsingReplayKit && gWCRecorder.isRecording) {
-        [gWCRecorder stopCaptureWithHandler:nil];
-    }
-    gWCUsingReplayKit = NO;
-    gWCRecorder = nil;
+    WCStopDisplayLink();
     // Defer monitor teardown to the next runloop turn: ending the session
     // from the delete button's own handler must not deallocate the window /
     // controller while UIKit is still dispatching that touch.
@@ -477,6 +490,8 @@ static void WCEndSession(void) {
     gWCHasFrame = NO;
     gWCSaveWhenReady = NO;
     gWCCopyWhenReady = NO;
+    gWCOpenEditorWhenReady = NO;
+    gWCSuppressMonitor = NO;
     // The stitch queue may still be appending a frame; release the stitcher
     // on that queue, and only if a new session has not replaced it.
     SSScrollStitcher *oldStitcher = gWCStitcher;
@@ -508,7 +523,6 @@ void WCCaptureStart(void) {
     gWCState = WCCaptureStateCapturing;
     gWCSessionGeneration++;
     NSUInteger generation = gWCSessionGeneration;
-    gWCUsingReplayKit = NO;
     gWCHasFrame = NO;
     gWCPendingImage = nil;
     gWCLastPreview = nil;
@@ -528,7 +542,7 @@ void WCCaptureStart(void) {
     WCVibrate();
     WCSetMonitorVisible(YES);
 
-    WCStartReplayKit(generation);
+    WCStartSnapshotCapture();
     NSLog(@"[ScrollshotCC-WeChat] capture session started gen=%lu", (unsigned long)generation);
 }
 
@@ -588,6 +602,8 @@ static void WCBeginSavePendingImage(void) {
         if (status != PHAuthorizationStatusAuthorized && status != PHAuthorizationStatusLimited) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 gWCState = WCCaptureStateReview;
+                gWCSuppressMonitor = NO;
+                WCSetMonitorVisible(YES);
                 WCApplyMonitorUpdate();
                 WCShowToast(@"没有照片添加权限");
             });
@@ -609,6 +625,8 @@ static void WCBeginSavePendingImage(void) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (!success) {
                     gWCState = WCCaptureStateReview;
+                    gWCSuppressMonitor = NO;
+                    WCSetMonitorVisible(YES);
                     WCApplyMonitorUpdate();
                     WCShowToast(@"保存失败");
                     NSLog(@"[ScrollshotCC-WeChat] Photos save failed: %@", error);
@@ -637,13 +655,47 @@ void WCMonitorDeleteTapped(void) {
     NSLog(@"[ScrollshotCC-WeChat] capture deleted; nothing saved");
 }
 
+static void WCRequestFinish(void);
+static void WCOpenEditor(void) {
+    if (!gWCPendingImage || gWCState != WCCaptureStateReview) return;
+    UIImage *image = gWCPendingImage;
+    WCSetMonitorVisible(NO);
+    SSShowLongEditor(image, WCAppScene(), ^(UIImage *edited, NSInteger action) {
+        if (action == 2 && edited) {
+            UIPasteboard.generalPasteboard.image = edited;
+            WCEndSession();
+            WCShowToast(@"已复制到剪贴板");
+            return;
+        }
+        if (action == 1 && edited) {
+            gWCPendingImage = edited;
+            gWCSuppressMonitor = YES;
+            WCBeginSavePendingImage();
+            return;
+        }
+        if (edited) {
+            gWCPendingImage = edited;
+            gWCLastPreview = WCDownsamplePreview(edited, CGSizeMake(700, 1450));
+        }
+        WCSetMonitorVisible(YES);
+        WCApplyMonitorUpdate();
+    });
+}
+
+void WCMonitorPreviewTapped(void) {
+    if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ^{ WCMonitorPreviewTapped(); }); return; }
+    if (gWCState == WCCaptureStateCapturing && gWCHasFrame) {
+        gWCSaveWhenReady = NO; gWCCopyWhenReady = NO; gWCOpenEditorWhenReady = YES;
+        WCRequestFinish(); return;
+    }
+    if (gWCState == WCCaptureStateReview && gWCPendingImage) WCOpenEditor();
+}
+
 static void WCRequestFinish(void) {
     if (gWCState != WCCaptureStateCapturing) return;
     gWCState = WCCaptureStateProcessing;
     NSUInteger generation = gWCSessionGeneration;
-    [gWCFallbackTimer invalidate]; gWCFallbackTimer = nil;
-    if (gWCUsingReplayKit && gWCRecorder.isRecording) [gWCRecorder stopCaptureWithHandler:nil];
-    gWCUsingReplayKit = NO;
+    WCStopDisplayLink();
     WCApplyMonitorUpdate();
     SSScrollStitcher *stitcher = gWCStitcher;
     dispatch_async(gWCStitchQueue, ^{
@@ -667,9 +719,12 @@ static void WCRequestFinish(void) {
             WCApplyMonitorUpdate();
             BOOL saveNow = gWCSaveWhenReady;
             BOOL copyNow = gWCCopyWhenReady;
+            BOOL editorNow = gWCOpenEditorWhenReady;
             gWCSaveWhenReady = NO;
             gWCCopyWhenReady = NO;
-            if (saveNow) WCBeginSavePendingImage();
+            gWCOpenEditorWhenReady = NO;
+            if (editorNow) WCOpenEditor();
+            else if (saveNow) WCBeginSavePendingImage();
             else if (copyNow) WCCopyPendingImage();
         });
     });
