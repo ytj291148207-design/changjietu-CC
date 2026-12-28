@@ -11,7 +11,7 @@ include $(THEOS)/makefiles/common.mk
 
 BUNDLE_NAME = PicsewCC ScrollshotCCPrefs
 PicsewCC_BUNDLE_EXTENSION = bundle
-PicsewCC_FILES = PicsewCC.m SSScrollStitcher.mm SSFrameRenderer.m PCWConfig.m SSLongEditor.m
+PicsewCC_FILES = PicsewCC.m SSScrollStitcher.mm SSFrameRenderer.m PCWConfig.m SSLongEditor.m SSLongEditorIcons.m
 PicsewCC_RESOURCE_DIRS = Resources
 PicsewCC_CFLAGS = -fobjc-arc -O2 -Wno-deprecated-declarations
 PicsewCC_FRAMEWORKS = UIKit CoreGraphics QuartzCore Photos AudioToolbox AVFoundation
