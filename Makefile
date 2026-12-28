@@ -32,5 +32,15 @@ ScrollshotURL_CFLAGS = -fobjc-arc -O2 -Wno-deprecated-declarations
 ScrollshotURL_FRAMEWORKS = UIKit Foundation QuartzCore
 ScrollshotURL_LDFLAGS = -Wl,-fixup_chains -Wl,-undefined,dynamic_lookup
 
+
+APPLICATION_NAME = ScrollshotTrigger
+ScrollshotTrigger_FILES = ScrollshotTriggerApp.m
+ScrollshotTrigger_RESOURCE_DIRS = TriggerResources
+ScrollshotTrigger_CFLAGS = -fobjc-arc -Wno-deprecated-declarations
+ScrollshotTrigger_FRAMEWORKS = UIKit Foundation
+ScrollshotTrigger_INSTALL_PATH = /Applications
+ScrollshotTrigger_LDFLAGS = -Wl,-fixup_chains
+
+include $(THEOS_MAKE_PATH)/application.mk
 include $(THEOS_MAKE_PATH)/bundle.mk
 include $(THEOS_MAKE_PATH)/tweak.mk
