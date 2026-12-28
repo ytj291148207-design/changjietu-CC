@@ -125,19 +125,24 @@ static NSInteger gSSEAction; // 0 取消 1 完成 2 复制
 // Editor-only preview cap. The source and final save remain full resolution; only the
 // in-memory canvas/undo working copy is reduced to keep SpringBoard memory bounded.
 static const size_t kSTEditorPreviewMaxSide = 8192; // 不降采样：编辑呈现与复制/保存同清晰度
-// 工具选中态（故意效果）：选中图标 26→34pt 并上移站起，选中槽位加宽挤开左右邻居；
-// 加宽量全部由其余槽位让出（左右邻居各让 4pt，其余均摊），工具栏总宽/contentSize 不变。
-// 选中背景块跟随加高：槽位 51→61pt（工具栏 86→96pt，多出的 10pt 全给选中槽位，
-// 未选中槽位仍 51pt 底对齐），背景块 45→59pt、上沿随图标一起抬，图标上下各留 6pt
-// 边距（背景块内：上边距 6 + 图标 34 + 间距 2 + 标题 11 + 下边距 6 = 59），不撑满。
-static const CGFloat kSTToolIconSize = 26.0;
-static const CGFloat kSTToolSelectedIconSize = 34.0;
-static const CGFloat kSTToolSelectedExtraWidth = 12.0;
-static const CGFloat kSTToolNeighborSqueeze = 4.0;
-static const CGFloat kSTToolSlotHeight = 51.0;
-static const CGFloat kSTToolSelectedSlotHeight = 61.0;
-static const CGFloat kSTToolSelectedBackgroundVerticalInset = 1.0; // 选中背景块距槽位上下沿
-static const CGFloat kSTToolSelectedIconTopPadding = 6.0;          // 选中背景块上沿到图标
+// 工具布局：背景块严格正方形带圆弧，图标在块内水平垂直居中，文字在块正下方居中。
+// 未选底砖 32×32、图标 22pt；选中底砖 42×42、图标 29pt，底边与未选齐平、向上
+// 长高站起（故意效果），选中槽位同步加宽挤开左右邻居、间隙不变。
+// 文字行选中前后位置不动，整排基线对齐。
+// 工具行高 61pt：选中底砖 y=5..47、未选 y=15..47，文字 y=50..60（块下间距 3pt）。
+// 相邻底砖间隙严格等距固定 6pt，不许贴合连体、不许有的宽有的窄：槽位宽=
+// 该工具底砖边长+6，选中底砖 32→42 放大 10pt 时其槽位同步加宽 10pt，左右
+// 邻居被挤开恰好放大增量，间隙全程（弹簧过冲含）恒为 6pt。总宽随选中增长
+// 10pt（12 个工具未选 456/选中 466pt），超出工具栏内宽（≤384pt）由横向滚动容纳，
+// 保底砖尺寸与等距间隙优先于一屏放全。按钮不裁切。
+static const CGFloat kSTToolIconSize = 22.0;
+static const CGFloat kSTToolSelectedIconSize = 29.0;
+static const CGFloat kSTToolTileSize = 32.0;
+static const CGFloat kSTToolSelectedTileSize = 42.0;
+static const CGFloat kSTToolTileGap = 6.0; // 相邻底砖固定等距间隙
+static const CGFloat kSTToolSlotHeight = 61.0;
+static const CGFloat kSTToolCaptionHeight = 10.0;
+static const CGFloat kSTToolCaptionGap = 3.0; // 背景块下沿到文字
 // 透明底必须保留：带 alpha 的图一律 opaque=NO 且不垫黑，否则区域套壳的透明
 // 空白在编辑呈现/复制/保存里会变黑，与套壳直出不一致。无 alpha 才走 opaque 快路径。
 static BOOL STEditorImageHasAlpha(UIImage *image) {
@@ -363,12 +368,12 @@ void STEditorPrewarm(void) {
     [lock unlock];
     // 图标缓存非线程安全，主线程异步预渲染编辑器工具图标（不阻塞调用方）。
     dispatch_async(dispatch_get_main_queue(), ^{
-        for (NSString *name in @[@"mkDoodle", @"mkArrow", @"mkMosaic", @"mkRect",
+        for (NSString *name in @[@"mkMove", @"mkDoodle", @"mkArrow", @"mkMosaic", @"mkRect",
                                  @"mkHighlight", @"mkText", @"mkMagnifier", @"mkEditCrop",
                                  @"mkUndo", @"mkRedo", @"mkCopy"])
             (void)STIconNamedSized(name, kSTToolIconSize); // 与 refreshToolButtons 实际图标尺寸一致，预热才命中缓存
-        // 选中态放大到 34pt 的样式工具图标一并预热，选中瞬间不现渲染大图。
-        for (NSString *name in @[@"mkDoodle", @"mkArrow", @"mkMosaic", @"mkRect",
+        // 选中态放大到 29pt 的样式工具图标一并预热，选中瞬间不现渲染大图。
+        for (NSString *name in @[@"mkMove", @"mkDoodle", @"mkArrow", @"mkMosaic", @"mkRect",
                                  @"mkHighlight", @"mkText", @"mkMagnifier"])
             (void)STIconNamedSized(name, kSTToolSelectedIconSize);
         (void)STIconNamedSized(@"editorFrame", 15.0);
@@ -442,6 +447,55 @@ typedef NS_ENUM(NSInteger, STTool) {
 
 static inline BOOL STToolIsStyleTool(STTool tool) {
     return tool >= STToolArrow && tool <= STToolMagnifier;
+}
+
+typedef NS_ENUM(NSInteger, STAnnotationKind) {
+    STAnnotationKindArrow = 0,
+    STAnnotationKindBrush = 1,
+    STAnnotationKindShape = 2,
+    STAnnotationKindMosaic = 3,
+    STAnnotationKindRectangle = 4,
+    STAnnotationKindHighlight = 5,
+    STAnnotationKindText = 6,
+    STAnnotationKindMagnifier = 7
+};
+
+typedef NS_ENUM(NSInteger, STShapeKind) {
+    STShapeKindLine = 0,
+    STShapeKindRectangle = 1,
+    STShapeKindEllipse = 2
+};
+
+static UIColor *STEditorColorHex(uint32_t hex, CGFloat alpha) {
+    return [UIColor colorWithRed:((hex >> 16) & 0xFF) / 255.0
+                           green:((hex >> 8) & 0xFF) / 255.0
+                            blue:(hex & 0xFF) / 255.0 alpha:alpha];
+}
+
+// 可选中站起的工具：样式工具 + 移动（移动无样式面板，但选中态/底砖/让位
+// 与样式工具完全一致）。
+static inline BOOL STToolIsSelectableTool(STTool tool) {
+    return STToolIsStyleTool(tool) || tool == STToolMove;
+}
+
+// 每工具专属主色：底砖=主色 16% 半透明、字形=主色双调（与设置页同风格），
+// 不再统一灰底灰图。选中底砖加深到 34% 并描主色边，图标颜色不变。
+static UIColor *STToolAccentColor(NSInteger code) {
+    switch (code) {
+        case STToolArrow:     return [UIColor colorWithRed:0.77 green:0.0 blue:0.0 alpha:1.0]; // 深红 #C40000，底砖16%半透明呈浅红
+        case STToolDoodle:    return UIColor.systemOrangeColor;
+        case STToolMosaic:    return UIColor.systemPurpleColor;
+        case STToolRectangle: return UIColor.systemBlueColor;
+        case STToolHighlight: return [UIColor colorWithRed:0.92 green:0.65 blue:0.0 alpha:1.0];
+        case STToolText:      return [UIColor colorWithRed:0.0 green:0.62 blue:0.62 alpha:1.0];
+        case STToolMagnifier: return UIColor.systemIndigoColor;
+        case STToolCrop:      return UIColor.systemGreenColor;
+        case STToolMove:      return [UIColor colorWithRed:0.90 green:0.30 blue:0.55 alpha:1.0]; // 粉色，与其他工具区分
+        case STToolCopy:      return [UIColor colorWithRed:0.15 green:0.62 blue:0.95 alpha:1.0];
+        case STToolUndo:
+        case STToolRedo:      return [UIColor colorWithRed:0.42 green:0.50 blue:0.62 alpha:1.0];
+        default:              return UIColor.systemBlueColor;
+    }
 }
 
 typedef NS_ENUM(NSInteger, STAnnotationKind) {
@@ -1127,7 +1181,7 @@ static void STDrawAnnotation(CGContextRef ctx, STEditorAnnotation *annotation, C
         _annotations = [NSMutableArray array];
         _selectedIndex = -1;
         _displayZoomScale = 1.0;
-        _tool = STToolMove; // 默认移动：进编辑先能拖图
+        _tool = STToolArrow;
         _strokeColor = STEditorAccentColor();
         _thicknessScale = 1.0;
         _highlightAlpha = 0.55;
@@ -2169,48 +2223,36 @@ static UIImage *STEditorNormalize(UIImage *image) {
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
-    CGFloat labelHeight = 11.0;
-    CGFloat iconSize, iconTop, captionTop;
-    if (self.toolSelected) {
-        // 选中：槽位加高到 61pt，背景块跟随加高到 59pt（上下内缩各 1pt）、
-        // 上沿随图标一起抬；图标 34pt 距背景块上沿 6pt，标题距图标 2pt、
-        // 距背景块下沿 6pt，图标不撑满背景块。槽位坐标：背景 y=1..60、
-        // 图标 y=7..41、标题 y=43..54。标题与未选中同高（工具行 y=43），
-        // 切换时标题不跳，站起感全在背景块上沿与图标上。
-        CGFloat bgInset = kSTToolSelectedBackgroundVerticalInset;
-        self.selectionBackground.frame = CGRectMake(2.0, bgInset, MAX(0.0, w - 4.0),
-                                                    MAX(0.0, h - bgInset * 2.0));
-        iconSize = kSTToolSelectedIconSize;
-        iconTop = bgInset + kSTToolSelectedIconTopPadding;
-        captionTop = MIN(iconTop + iconSize + 2.0, MAX(iconTop, h - labelHeight - bgInset));
-    } else {
-        // 未选中：背景块内缩 (2,3) 随槽位让位变窄，图标 26pt 与标题居中。
-        // h=51 时背景 y=3..48、图标 y=6、标题 y=33（槽位在工具行内底对齐，
-        // 换算到工具行即背景 y=13..58、图标 y=16、标题 y=43）。
-        self.selectionBackground.frame = CGRectInset(self.bounds, 2.0, 3.0);
-        CGFloat baseTop = floor((h - (kSTToolIconSize + 1.0 + labelHeight)) / 2.0);
-        iconSize = kSTToolIconSize;
-        iconTop = baseTop;
-        captionTop = baseTop + kSTToolIconSize + 1.0;
-    }
-    self.iconView.frame = CGRectMake(floor((w - iconSize) / 2.0), iconTop, iconSize, iconSize);
-    self.captionLabel.frame = CGRectMake(0, captionTop, w, labelHeight);
+    // 背景块严格正方形：未选 32×32、选中 42×42，底边齐平（距槽位下沿
+    // 文字高+间距+1），选中向上长高站起；图标在块内水平垂直居中；
+    // 文字在块正下方居中，选中前后位置不动，整排基线对齐。
+    // h=61 时：未选块 y=15..47、选中块 y=5..47、文字 y=50..60。
+    CGFloat tileSize = self.toolSelected ? kSTToolSelectedTileSize : kSTToolTileSize;
+    CGFloat iconSize = self.toolSelected ? kSTToolSelectedIconSize : kSTToolIconSize;
+    CGFloat captionTop = h - 1.0 - kSTToolCaptionHeight;
+    CGFloat tileBottom = captionTop - kSTToolCaptionGap;
+    CGFloat tileTop = tileBottom - tileSize;
+    CGFloat tileX = (w - tileSize) / 2.0;
+    self.selectionBackground.frame = CGRectMake(tileX, tileTop, tileSize, tileSize);
+    self.selectionBackground.layer.cornerRadius = tileSize * 0.30;
+    self.iconView.frame = CGRectMake(tileX + (tileSize - iconSize) / 2.0,
+                                     tileTop + (tileSize - iconSize) / 2.0,
+                                     iconSize, iconSize);
+    self.captionLabel.frame = CGRectMake(0, captionTop, w, kSTToolCaptionHeight);
 }
-- (void)setIcon:(UIImage *)icon title:(NSString *)title selected:(BOOL)selected enabled:(BOOL)enabled {
-    // 选中加深并加高背景块 + 图标放大上移站起；图标/文字颜色选中前后不变。
+- (void)setIcon:(UIImage *)icon title:(NSString *)title color:(UIColor *)color selected:(BOOL)selected enabled:(BOOL)enabled {
+    // 选中加深背景块 + 背景块与图标一起放大站起；图标/文字颜色选中前后不变。
     // 槽位加宽/邻居让位由工具栏布局在同一弹簧动画里改 frame，本方法只记状态。
     _toolSelected = selected;
     self.selected = selected;
     UIColor *fg = self.lightForeground ? UIColor.whiteColor : [UIColor colorWithRed:0.27 green:0.27 blue:0.27 alpha:1.0];
-    self.selectionBackground.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *trait) {
-        if (trait.userInterfaceStyle == UIUserInterfaceStyleDark)
-            return selected ? [UIColor colorWithRed:0.34 green:0.34 blue:0.37 alpha:1.0]
-                            : [UIColor colorWithRed:0.17 green:0.17 blue:0.19 alpha:1.0];
-        return selected ? [UIColor colorWithRed:0.80 green:0.80 blue:0.83 alpha:1.0]
-                        : [UIColor colorWithRed:0.91 green:0.91 blue:0.925 alpha:1.0];
-    }];
+    // 底砖=工具主色半透明（未选 16%、选中 34%+主色描边），字形主色双调；
+    // 深浅模式同一套半透明主色都搭。标题保持中性色可读。
+    self.selectionBackground.backgroundColor = [color colorWithAlphaComponent:selected ? 0.34 : 0.16];
+    self.selectionBackground.layer.borderWidth = selected ? 1.5 : 0.0;
+    self.selectionBackground.layer.borderColor = [color colorWithAlphaComponent:0.65].CGColor;
     self.iconView.image = icon;
-    self.iconView.tintColor = fg;
+    self.iconView.tintColor = color;
     self.captionLabel.text = title;
     self.captionLabel.textColor = fg;
     self.backgroundColor = UIColor.clearColor;
@@ -3250,65 +3292,35 @@ static UIImage *STEditorNormalize(UIImage *image) {
 #pragma mark toolbar UI
 
 // 工具槽位 frame：基准等宽 itemW（窄屏保底 33pt、超出可滚动，宽屏封顶 54pt），
-// 选中槽位加宽 kSTToolSelectedExtraWidth，左右邻居各让 kSTToolNeighborSqueeze、
-// 其余槽位均摊剩余（选中在首位时只有右邻居，剩余由其余槽位均摊）。
-// 各槽位首尾相接平铺、总宽恒为 itemW*count：邻居是真实让位不是被覆盖，
-// 工具栏总宽与 contentSize 选中前后不变、不溢出。
-// 纵向：工具行高 61pt，选中槽位占满整行（y=0、h=61，背景块随之加高站起），
-// 未选中槽位 h=51 底对齐（y=10）；无选中时全部底对齐，顶部留 10pt 空档。
+// 工具槽位 frame：槽位宽 = 该工具底砖边长 + 固定间隙 kSTToolTileGap，
+// 底砖在槽位内水平居中，故任意相邻底砖间隙恒为 kSTToolTileGap（等距固定）。
+// 选中底砖 32→42 放大 10pt、槽位同步加宽 10pt，左右邻居被挤开恰好放大
+// 增量、间隙不变；总宽随选中增长 10pt，超出内宽由横向滚动容纳，内容放得
+// 下时整排居中。槽位首尾相接平铺，邻居是真实让位不是被覆盖。
+// 纵向：全部槽位占满工具行高 61pt，站起感只在按钮内的正方形背景块上
+// （选中块底边齐平、向上长高），文字行整排对齐不动。
 - (NSArray<NSValue *> *)toolButtonFrames {
     NSUInteger count = self.toolButtons.count;
     CGFloat innerW = self.toolScroll.bounds.size.width;
     CGFloat toolsH = self.toolScroll.bounds.size.height;
     if (!count || innerW <= 0.0 || toolsH <= 0.0) return @[];
-    CGFloat minItemW = count > 9 ? 33.0 : (count > 7 ? 36.0 : 44.0);
-    CGFloat itemW = MIN(MAX(minItemW, innerW / (CGFloat)count), 54.0);
-    NSInteger selectedIndex = -1;
+    NSMutableArray<NSNumber *> *widths = [NSMutableArray arrayWithCapacity:count];
+    CGFloat totalW = 0.0;
     for (NSUInteger i = 0; i < count; i++) {
         NSInteger code = self.toolButtons[i].tag;
-        if ((STToolIsStyleTool((STTool)code) || code == STToolMove) && code == (NSInteger)self.currentTool) {
-            selectedIndex = (NSInteger)i;
-            break;
-        }
-    }
-    NSMutableArray<NSNumber *> *widths = [NSMutableArray arrayWithCapacity:count];
-    for (NSUInteger i = 0; i < count; i++) [widths addObject:@(itemW)];
-    if (selectedIndex >= 0 && count > 1) {
-        widths[(NSUInteger)selectedIndex] = @(itemW + kSTToolSelectedExtraWidth);
-        NSMutableArray<NSNumber *> *neighbors = [NSMutableArray array];
-        NSMutableArray<NSNumber *> *others = [NSMutableArray array];
-        for (NSUInteger i = 0; i < count; i++) {
-            if ((NSInteger)i == selectedIndex) continue;
-            if (labs((NSInteger)i - selectedIndex) == 1) [neighbors addObject:@(i)];
-            else [others addObject:@(i)];
-        }
-        CGFloat remaining = kSTToolSelectedExtraWidth;
-        if (neighbors.count) {
-            CGFloat take = MIN(kSTToolNeighborSqueeze, remaining / (CGFloat)neighbors.count);
-            for (NSNumber *index in neighbors)
-                widths[index.unsignedIntegerValue] = @(itemW - take);
-            remaining -= take * (CGFloat)neighbors.count;
-        }
-        if (remaining > 0.0) {
-            // 其余槽位均摊；没有其余槽位时（槽位极少）改由邻居继续让出，总宽仍不变。
-            NSArray<NSNumber *> *funders = others.count ? others : neighbors;
-            if (funders.count) {
-                CGFloat share = remaining / (CGFloat)funders.count;
-                for (NSNumber *index in funders) {
-                    NSUInteger i = index.unsignedIntegerValue;
-                    widths[i] = @(widths[i].doubleValue - share);
-                }
-            }
-        }
+        BOOL selected = STToolIsSelectableTool((STTool)code) &&
+                        code == (NSInteger)self.currentTool;
+        CGFloat tile = selected ? kSTToolSelectedTileSize : kSTToolTileSize;
+        CGFloat width = tile + kSTToolTileGap;
+        [widths addObject:@(width)];
+        totalW += width;
     }
     NSMutableArray<NSValue *> *frames = [NSMutableArray arrayWithCapacity:count];
-    CGFloat x = 0.0;
+    CGFloat x = MAX(0.0, (innerW - totalW) / 2.0); // 放得下整排居中，放不下靠左滚动
     for (NSUInteger i = 0; i < count; i++) {
         CGFloat width = widths[i].doubleValue;
-        // 选中槽位加高占满工具行、其余底对齐；toolsH 异常偏小时钳制不越界，
-        // 选中高度取 min(61, toolsH)，未选中取 min(51, toolsH)。
-        BOOL isSelected = ((NSInteger)i == selectedIndex);
-        CGFloat slotH = MIN(isSelected ? kSTToolSelectedSlotHeight : kSTToolSlotHeight, toolsH);
+        // 全部槽位同高占满工具行；toolsH 异常偏小时钳制不越界。
+        CGFloat slotH = MIN(kSTToolSlotHeight, toolsH);
         [frames addObject:[NSValue valueWithCGRect:CGRectMake(x, toolsH - slotH, width, slotH)]];
         x += width;
     }
@@ -3398,28 +3410,26 @@ static UIImage *STEditorNormalize(UIImage *image) {
         UIButton *button = self.toolButtons[i];
         STToolButton *toolButton = [button isKindOfClass:STToolButton.class] ? (STToolButton *)button : nil;
         NSInteger code = button.tag;
-        BOOL drawing = STToolIsStyleTool((STTool)code);
-        BOOL selected = (drawing || code == STToolMove) && (code == (NSInteger)self.currentTool);
+        BOOL selectable = STToolIsSelectableTool((STTool)code);
+        BOOL selected = selectable && (code == (NSInteger)self.currentTool);
         BOOL enabled = ![self editorBusy];
         if (code == STToolUndo) enabled = enabled && self.undoStack.count > 0;
         else if (code == STToolRedo) enabled = enabled && self.redoStack.count > 0;
-        // 选中图标按 34pt 渲染保证放大后清晰，未选中 26pt；切换时 frame 同步弹簧过渡。
+        // 选中图标按 29pt 渲染保证放大后清晰，未选中 22pt；切换时 frame 同步弹簧过渡。
         UIImage *icon = STIconNamedSized(items[i][1],
                                          selected ? kSTToolSelectedIconSize : kSTToolIconSize)
-                        ?: [UIImage systemImageNamed:(code == STToolMove ? @"arrow.up.and.down.and.arrow.left.and.right" : @"circle")];
+                        ?: [UIImage systemImageNamed:@"circle"];
         if (toolButton) {
             toolButton.lightForeground = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
-            [toolButton setIcon:icon title:items[i][0] selected:selected enabled:enabled];
+            [toolButton setIcon:icon title:items[i][0] color:STToolAccentColor(code) selected:selected enabled:enabled];
         } else {
             UIButtonConfiguration *style = [UIButtonConfiguration plainButtonConfiguration];
             style.image = icon;
             style.title = items[i][0];
             style.imagePlacement = NSDirectionalRectEdgeTop;
-            style.baseForegroundColor = UIColor.labelColor;
+            style.baseForegroundColor = STToolAccentColor(code);
             button.configuration = style;
-            button.backgroundColor = selected ? [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *trait) {
-                return trait.userInterfaceStyle == UIUserInterfaceStyleDark ? [UIColor colorWithRed:0.34 green:0.34 blue:0.37 alpha:1.0] : [UIColor colorWithRed:0.80 green:0.80 blue:0.83 alpha:1.0];
-            }] : UIColor.clearColor;
+            button.backgroundColor = [STToolAccentColor(code) colorWithAlphaComponent:selected ? 0.34 : 0.16];
             button.enabled = enabled;
             button.alpha = enabled ? 1.0 : 0.32;
         }
