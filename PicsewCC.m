@@ -755,6 +755,13 @@ static void PCWOpenEditor(void) {
             PCWShowToast(@"已复制到剪贴板");
             return;
         }
+        if(action==1 && edited) {
+            // 编辑保存：存相册后预览消失、会话结束，不再回监控窗
+            gPCWPendingImage=edited; gPCWHasPendingResult=YES; gPCWSaving=NO;
+            gPCWState=PCWCaptureStateReview;
+            PCWBeginSavePendingImage();
+            return;
+        }
         if(edited) gPCWPendingImage=edited;
         gPCWState=PCWCaptureStateReview; gPCWHasPendingResult=YES;
         PCWMonitorUpdate(PCWDownsamplePreview(gPCWPendingImage,CGSizeMake(570,1140)),NO,YES,NO,NO);
