@@ -67,6 +67,8 @@ static UIColor *WCDynamicColor(UIColor *light, UIColor *dark) {
 @property (nonatomic, strong) CAGradientLayer *backgroundGradient;
 @property (nonatomic, strong) UIScrollView *scrollView;
 @property (nonatomic, strong) UIStackView *stack;
+@property (nonatomic, strong) NSMutableArray<UIView *> *cards;
+- (void)applyCardAppearance;
 @end
 
 @implementation WCBaseController
@@ -120,6 +122,7 @@ static UIColor *WCDynamicColor(UIColor *light, UIColor *dark) {
         if (![self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection]) return;
     }
     [self updateBackgroundGradient];
+    [self applyCardAppearance];
 }
 
 - (void)updateBackgroundGradient {
@@ -134,6 +137,17 @@ static UIColor *WCDynamicColor(UIColor *light, UIColor *dark) {
             (id)[UIColor colorWithRed:0.945 green:0.955 blue:0.978 alpha:1.0].CGColor,
             (id)[UIColor colorWithRed:0.885 green:0.905 blue:0.940 alpha:1.0].CGColor
         ];
+    }
+}
+
+// 深色模式卡片不要边框（边框宽 0、阴影关）；浅色保留阴影轮廓。
+// 开发者模式卡片在此之后由 styleDevCard/applyDevAppearance 覆盖：浅色加 1pt 边框、深色 0。
+- (void)applyCardAppearance {
+    BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    for (UIView *card in self.cards) {
+        card.layer.borderWidth = 0.0;
+        card.layer.borderColor = UIColor.clearColor.CGColor;
+        card.layer.shadowOpacity = dark ? 0.0 : 0.10;
     }
 }
 
@@ -159,7 +173,8 @@ static UIColor *WCDynamicColor(UIColor *light, UIColor *dark) {
     card.layer.cornerRadius = kWCWRadiusCard;
     card.layer.cornerCurve = kCACornerCurveContinuous;
     card.layer.shadowColor = UIColor.blackColor.CGColor;
-    card.layer.shadowOpacity = 0.10;
+    card.layer.borderWidth = 0.0;
+    card.layer.shadowOpacity = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark) ? 0.0 : 0.10;
     card.layer.shadowRadius = 10.0;
     card.layer.shadowOffset = CGSizeMake(0, 3.0);
     card.backgroundColor = WCDynamicColor([UIColor colorWithWhite:1.0 alpha:1.0],
@@ -176,6 +191,8 @@ static UIColor *WCDynamicColor(UIColor *light, UIColor *dark) {
         [inner.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:kWCWCardPad],
         [inner.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-kWCWCardPad]
     ]];
+    if (!self.cards) self.cards = [NSMutableArray array];
+    [self.cards addObject:card];
     [self.stack addArrangedSubview:card];
     return inner;
 }
@@ -1541,7 +1558,8 @@ static UIImage *WCDevShellImage(void) {
     // 浅色：浅色玻璃卡；深色：保持原高级深色
     card.backgroundColor = WCDynamicColor([UIColor colorWithWhite:1.0 alpha:0.97],
                                           [UIColor colorWithRed:0.086 green:0.102 blue:0.157 alpha:0.92]);
-    card.layer.borderWidth = 1.0;
+    // 深色不要边框，浅色保留 1pt 边框轮廓（updateDevAppearance 里随 trait 同步）
+    card.layer.borderWidth = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark) ? 0.0 : 1.0;
     if (!_devCards) _devCards = [NSMutableArray array];
     [_devCards addObject:card];
     [self updateDevAppearance];
@@ -1551,7 +1569,11 @@ static UIImage *WCDevShellImage(void) {
     BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
     UIColor *border = dark ? [UIColor colorWithRed:0.24 green:0.27 blue:0.39 alpha:1.0]
                            : [UIColor colorWithRed:0.62 green:0.72 blue:0.86 alpha:1.0];
-    for (UIView *card in _devCards) card.layer.borderColor = border.CGColor;
+    for (UIView *card in _devCards) {
+        card.layer.borderWidth = dark ? 0.0 : 1.0;
+        card.layer.borderColor = dark ? UIColor.clearColor.CGColor : border.CGColor;
+        card.layer.shadowOpacity = dark ? 0.0 : 0.10;
+    }
     CGFloat glowAlpha = dark ? 0.32 : 0.16;
     _glowA.colors = @[(id)[WCDevIce() colorWithAlphaComponent:glowAlpha].CGColor,
                       (id)[WCDevIce() colorWithAlphaComponent:0.0].CGColor];
