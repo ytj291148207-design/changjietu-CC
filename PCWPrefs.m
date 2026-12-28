@@ -214,7 +214,7 @@ static NSBundle *PCWPrefsBundle(void) {
 }
 
 // 深浅模式卡片都不要边框线条（边框宽 0、边框透明）；浅色保留阴影轮廓，深色阴影关。
-// 开发者模式卡同样无边框，applyDevAppearance 只同步阴影/光晕。
+// 开发者模式卡同样无边框，applyDevAppearance 只同步阴影。
 - (void)applyCardAppearance {
     BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
     for (UIView *card in self.cards) {
@@ -1908,29 +1908,7 @@ static UIImage *PCWDevShellImage(void) {
 @property (nonatomic, copy) NSArray<NSNumber *> *values;
 @end
 @implementation PCWDevDiagramView {
-    CADisplayLink *_flowLink;
-    CGFloat _flowPhase;
 }
-// 流体炫光流动动画：页面可见时 30fps 重绘相位，消失即停
-- (void)didMoveToWindow {
-    [super didMoveToWindow];
-    if (self.window) {
-        if (!_flowLink) {
-            _flowLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(flowTick:)];
-            _flowLink.preferredFramesPerSecond = 30;
-            [_flowLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
-        }
-    } else {
-        [_flowLink invalidate];
-        _flowLink = nil;
-    }
-}
-- (void)flowTick:(CADisplayLink *)link {
-    // 连续时间取模：相位只由时钟决定，帧率波动/暂停恢复都不跳变，2.5 秒一周期无缝循环
-    _flowPhase = fmod(link.timestamp / 2.5, 1.0);
-    [self setNeedsDisplay];
-}
-- (void)dealloc { [_flowLink invalidate]; }
 - (void)setValues:(NSArray<NSNumber *> *)values { _values = [values copy]; [self setNeedsDisplay]; }
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
     [super traitCollectionDidChange:previousTraitCollection];
@@ -1952,49 +1930,16 @@ static UIImage *PCWDevShellImage(void) {
     [path closePath];
     return path;
 }
-// 直线炫光边框：只沿直边线条流动高光，不绕圆角
+// 直线炫光边框：实色常显 + 静态发光阴影，无动画，不绕圆角
 - (void)strokeStraightLineFrom:(CGPoint)from to:(CGPoint)to color:(UIColor *)color ctx:(CGContextRef)ctx {
     CGContextSaveGState(ctx);
     CGContextSetShadowWithColor(ctx, CGSizeZero, 12.0, [color colorWithAlphaComponent:1.0].CGColor);
     CGContextSetLineWidth(ctx, 1.2);
     CGContextSetLineCap(ctx, kCGLineCapRound);
-    CGMutablePathRef line = CGPathCreateMutable();
-    CGPathMoveToPoint(line, NULL, from.x, from.y);
-    CGPathAddLineToPoint(line, NULL, to.x, to.y);
-    CGContextAddPath(ctx, line);
-    CGContextReplacePathWithStrokedPath(ctx);
-    CGContextClip(ctx);
-    CGPathRelease(line);
-    CGFloat r, g, bl, a;
-    [color getRed:&r green:&g blue:&bl alpha:&a];
-    (void)a;
-    CGFloat br = MIN(1.0, r + 0.45), bg = MIN(1.0, g + 0.45), bb2 = MIN(1.0, bl + 0.45);
-    CGFloat wr = MIN(1.0, r + 0.85), wg = MIN(1.0, g + 0.85), wb = MIN(1.0, bl + 0.85);
-    CGFloat comps[68];
-    CGFloat locs[17];
-    for (NSInteger i = 0; i < 17; i++) {
-        locs[i] = i / 16.0;
-        CGFloat cr, cg, cb;
-        switch (i % 4) {
-            case 0: cr = r; cg = g; cb = bl; break;
-            case 2: cr = wr; cg = wg; cb = wb; break;
-            default: cr = br; cg = bg; cb = bb2; break;
-        }
-        comps[i * 4] = cr; comps[i * 4 + 1] = cg; comps[i * 4 + 2] = cb; comps[i * 4 + 3] = 1.0;
-    }
-    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGGradientRef grad = CGGradientCreateWithColorComponents(space, comps, locs, 17);
-    CGFloat len = hypot(to.x - from.x, to.y - from.y);
-    CGFloat cycle = MAX(len, 1.0);
-    CGFloat ux = len > 0 ? (to.x - from.x) / len : 1.0;
-    CGFloat uy = len > 0 ? (to.y - from.y) / len : 0.0;
-    CGFloat off = -cycle - _flowPhase * cycle;
-    CGPoint start = CGPointMake(from.x + ux * off, from.y + uy * off);
-    CGPoint end = CGPointMake(start.x + ux * cycle * 2.0, start.y + uy * cycle * 2.0);
-    CGContextDrawLinearGradient(ctx, grad, start, end,
-        kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
-    CGGradientRelease(grad);
-    CGColorSpaceRelease(space);
+    CGContextSetStrokeColorWithColor(ctx, [color colorWithAlphaComponent:1.0].CGColor);
+    CGContextMoveToPoint(ctx, from.x, from.y);
+    CGContextAddLineToPoint(ctx, to.x, to.y);
+    CGContextStrokePath(ctx);
     CGContextRestoreGState(ctx);
 }
 - (void)strokeStraight:(CGRect)r color:(UIColor *)color ctx:(CGContextRef)ctx {
@@ -2128,8 +2073,6 @@ static UIImage *PCWDevShellImage(void) {
     NSMutableArray<UISlider *> *_sliders;
     NSMutableArray<PCWPillLabel *> *_pills;
     PCWDevDiagramView *_diagram;
-    CAGradientLayer *_glowA;
-    CAGradientLayer *_glowB;
     NSMutableArray<UIView *> *_devCards;
 }
 // UI 顺序：上安全区/下安全区/右/左/写入区上/写入区下
@@ -2170,8 +2113,7 @@ static UIImage *PCWDevShellImage(void) {
     if (!_devCards) _devCards = [NSMutableArray array];
     [_devCards addObject:card];
 }
-// CGColor 类属性（光晕、背景渐变）+ 示意图在深浅切换时手动刷新；卡片无边框只同步阴影；
-// 其余 UIColor 属性已是 dynamic color，系统自动切换。
+// 深浅切换时手动刷新卡片阴影与示意图；其余 UIColor 已是 dynamic color，系统自动切换。
 - (void)applyDevAppearance {
     BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
     for (UIView *card in _devCards) {
@@ -2179,15 +2121,10 @@ static UIImage *PCWDevShellImage(void) {
         card.layer.borderColor = UIColor.clearColor.CGColor;
         card.layer.shadowOpacity = dark ? 0.0 : 0.10;
     }
-    CGFloat glowAlpha = dark ? 0.32 : 0.20;
-    _glowA.colors = @[(id)[PCWDevIce() colorWithAlphaComponent:glowAlpha].CGColor,
-                      (id)[PCWDevIce() colorWithAlphaComponent:0.0].CGColor];
-    _glowB.colors = @[(id)[PCWDevJade() colorWithAlphaComponent:glowAlpha].CGColor,
-                      (id)[PCWDevJade() colorWithAlphaComponent:0.0].CGColor];
     [_diagram setNeedsDisplay];
 }
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
-    [super traitCollectionDidChange:previousTraitCollection]; // 基类刷新背景渐变（走下方 override）
+    [super traitCollectionDidChange:previousTraitCollection]; // 基类刷新外观（开发者页走下方 override）
     [self applyDevAppearance];
 }
 - (UIView *)devSliderRow:(NSInteger)index slider:(UISlider *)slider pill:(PCWPillLabel *)pill {
@@ -2219,27 +2156,12 @@ static UIImage *PCWDevShellImage(void) {
     [row.heightAnchor constraintEqualToConstant:48.0].active = YES;
     return [self insetView:row horizontal:kPCWRowPadX vertical:0];
 }
-- (CAGradientLayer *)glowLayer:(UIColor *)color {
-    CAGradientLayer *layer = [CAGradientLayer layer];
-    if (@available(iOS 13.0, *)) layer.type = kCAGradientLayerRadial;
-    CGFloat glowAlpha = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark ? 0.32 : 0.20;
-    layer.colors = @[(id)[color colorWithAlphaComponent:glowAlpha].CGColor, (id)[color colorWithAlphaComponent:0.0].CGColor];
-    layer.locations = @[@0.0, @1.0];
-    layer.startPoint = CGPointMake(0.5, 0.5);
-    layer.endPoint = CGPointMake(1.0, 1.0);
-    return layer;
-}
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"开发者模式";
-    // 跟随系统深浅：深色深蓝黑高级感，浅色浅冰蓝底 + 浅玻璃卡（只影响本页）
-    self.view.backgroundColor = PCWDevDynamic([UIColor colorWithRed:0.965 green:0.975 blue:0.990 alpha:1.0],
-                                              [UIColor colorWithRed:0.039 green:0.047 blue:0.078 alpha:1.0]);
+    // 默认原生背景：浅色原生白、深色原生黑（systemBackgroundColor），无渐变背景
+    self.view.backgroundColor = UIColor.systemBackgroundColor;
     [self updateBackgroundGradient];
-    _glowA = [self glowLayer:PCWDevIce()];
-    _glowB = [self glowLayer:PCWDevJade()];
-    [self.view.layer insertSublayer:_glowA above:self.backgroundGradient];
-    [self.view.layer insertSublayer:_glowB above:self.backgroundGradient];
     _sliders = [NSMutableArray array];
     _pills = [NSMutableArray array];
     // 示意图卡
@@ -2290,25 +2212,9 @@ static UIImage *PCWDevShellImage(void) {
     [self reloadSafe];
 }
 - (void)updateBackgroundGradient {
-    // 开发者模式跟随系统外观：深色原深蓝黑，浅色浅冰蓝
-    BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
-    if (dark) {
-        self.backgroundGradient.colors = @[
-            (id)[UIColor colorWithRed:0.039 green:0.047 blue:0.078 alpha:1.0].CGColor,
-            (id)[UIColor colorWithRed:0.055 green:0.070 blue:0.125 alpha:1.0].CGColor
-        ];
-    } else {
-        self.backgroundGradient.colors = @[
-            (id)[UIColor colorWithRed:0.965 green:0.975 blue:0.990 alpha:1.0].CGColor,
-            (id)[UIColor colorWithRed:0.920 green:0.945 blue:0.970 alpha:1.0].CGColor
-        ];
-    }
-}
-- (void)viewDidLayoutSubviews {
-    [super viewDidLayoutSubviews];
-    CGFloat w = CGRectGetWidth(self.view.bounds), h = CGRectGetHeight(self.view.bounds);
-    _glowA.frame = CGRectMake(-w * 0.4, -h * 0.25, w * 1.1, w * 1.1);
-    _glowB.frame = CGRectMake(w * 0.35, h * 0.55, w * 1.1, w * 1.1);
+    // 开发者模式不用基类渐变：隐藏渐变层，背景用默认原生白/黑
+    self.backgroundGradient.hidden = YES;
+    self.view.backgroundColor = UIColor.systemBackgroundColor;
 }
 - (double)uiValueForSpec:(NSDictionary *)s {
     double stored = PCWConfigDouble(s[@"key"], [s[@"invert"] boolValue] ? 100.0 - [s[@"def"] doubleValue] : [s[@"def"] doubleValue]);
