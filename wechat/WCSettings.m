@@ -445,7 +445,7 @@ static const CGFloat kWCWRadiusPill  = 12.0;
 
 - (void)openTrigger { [self.navigationController pushViewController:[WCTriggerSettingsController new] animated:YES]; }
 - (void)openFrame { [self.navigationController pushViewController:[WCFrameSettingsController new] animated:YES]; }
-- (void)openTaste { [self.navigationController pushViewController:(UIViewController *)[WCTasteSettingsController new] animated:YES]; }
+- (void)openTaste { [self.navigationController pushViewController:[NSClassFromString(@"WCTasteSettingsController") new] animated:YES]; }
 @end
 
 UIViewController *WCSettingsViewControllerCreate(void) {
