@@ -402,6 +402,20 @@ static void PCWFBOpenTwoHook(id self, SEL _cmd, id a, id b) {
     if (PCWAnyTriggerURL(a) || PCWAnyTriggerURL(b)) { PCWURLLog(@"FB open matched %@", NSStringFromSelector(_cmd)); PCWTriggerCapture(@"FB open"); return; }
     if (gOrigFBOpenTwo) gOrigFBOpenTwo(self, _cmd, a, b);
 }
+typedef void (*PCWGenericThreeIMP)(id, SEL, id, id, id);
+static PCWGenericThreeIMP gOrigFBOpenThree = NULL;
+static BOOL PCWIsTriggerApp(id obj) {
+    if ([obj isKindOfClass:NSString.class]) return [obj isEqualToString:@"com.ntonia.scrollshottrigger"];
+    if ([obj respondsToSelector:@selector(bundleIdentifier)]) {
+        id b = [(id)obj bundleIdentifier];
+        if ([b isKindOfClass:NSString.class]) return [b isEqualToString:@"com.ntonia.scrollshottrigger"];
+    }
+    return PCWAnyTriggerURL(obj);
+}
+static void PCWFBOpenThreeHook(id self, SEL _cmd, id a, id b, id c) {
+    if (PCWIsTriggerApp(a) || PCWAnyTriggerURL(b)) { PCWURLLog(@"FB open3 matched %@", NSStringFromSelector(_cmd)); PCWTriggerCapture(@"FB open"); if (c && [c isKindOfClass:NSClassFromString(@"NSBlock")]) ((void (^)(BOOL))c)(YES); return; }
+    if (gOrigFBOpenThree) gOrigFBOpenThree(self, _cmd, a, b, c);
+}
 static void PCWFBOpenFourHook(id self, SEL _cmd, id a, id b, id c, id d) {
     if (PCWAnyTriggerURL(a) || PCWAnyTriggerURL(b) || PCWAnyTriggerURL(c)) { PCWURLLog(@"FB open4 matched %@", NSStringFromSelector(_cmd)); PCWTriggerCapture(@"FB open"); if (d && [d isKindOfClass:NSClassFromString(@"NSBlock")]) ((void (^)(BOOL))d)(YES); return; }
     if (gOrigFBOpenFour) gOrigFBOpenFour(self, _cmd, a, b, c, d);
@@ -641,6 +655,10 @@ static void PCWInstallURLHooks(void) {
             for (NSString *sn in @[@"openURL:options:", @"openURL:withOptions:"]) {
                 if (class_getInstanceMethod(fc, sel_registerName(sn.UTF8String)))
                     PCWHookMethod(fc, sel_registerName(sn.UTF8String), (IMP)PCWFBOpenTwoHook, (IMP *)&gOrigFBOpenTwo);
+            }
+            for (NSString *sn in @[@"openApplication:options:completion:", @"openURL:options:completion:", @"openURL:withOptions:completion:"]) {
+                if (class_getInstanceMethod(fc, sel_registerName(sn.UTF8String)))
+                    PCWHookMethod(fc, sel_registerName(sn.UTF8String), (IMP)PCWFBOpenThreeHook, (IMP *)&gOrigFBOpenThree);
             }
             for (NSString *sn in @[@"openURL:options:originator:completion:", @"openApplication:options:originator:completion:", @"openURL:withOptions:originator:completion:"]) {
                 if (class_getInstanceMethod(fc, sel_registerName(sn.UTF8String)))

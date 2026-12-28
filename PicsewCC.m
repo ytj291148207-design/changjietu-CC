@@ -71,6 +71,7 @@ static CFTimeInterval gPCWLastCaptureTime = 0;
 static BOOL gPCWCopyToPasteboard = NO;
 static BOOL gPCWCopyWhenReady = NO;
 static BOOL gPCWOpenEditorWhenReady = NO;
+static BOOL gPCWSuppressMonitor = NO;
 static NSHashTable *gPCWModuleInstances = nil;
 
 #pragma mark - Settings and glyph
@@ -458,6 +459,7 @@ static void PCWMonitorHide(void) {
     PCWPrewarmFastSource();
 }
 static void PCWMonitorUpdate(UIImage *preview, BOOL busy, BOOL canSave, BOOL retry, BOOL saving) {
+    if(gPCWSuppressMonitor) return;
     if(![NSThread isMainThread]){dispatch_async(dispatch_get_main_queue(),^{PCWMonitorUpdate(preview,busy,canSave,retry,saving);});return;}
     if(!gPCWMonitorWindow)PCWMonitorShow();
     [gPCWMonitorController updatePreview:preview busy:busy canSave:canSave retry:retry saving:saving];
@@ -759,6 +761,7 @@ static void PCWOpenEditor(void) {
             // 编辑保存：存相册后预览消失、会话结束，不再回监控窗
             gPCWPendingImage=edited; gPCWHasPendingResult=YES; gPCWSaving=NO;
             gPCWState=PCWCaptureStateReview;
+            gPCWSuppressMonitor=YES; PCWMonitorHide();
             PCWBeginSavePendingImage();
             return;
         }
@@ -812,7 +815,7 @@ static void PCWPhotoSaveCompleted(UIImage *image,NSError *error,BOOL saved) {
     if(![NSThread isMainThread]){dispatch_async(dispatch_get_main_queue(),^{PCWPhotoSaveCompleted(image,error,saved);});return;}
     if(!saved) {
         NSLog(@"[ScrollshotCC] Photos save failed: %@",error);
-        gPCWSaving=NO;gPCWState=PCWCaptureStateReview;
+        gPCWSaving=NO;gPCWState=PCWCaptureStateReview;gPCWSuppressMonitor=NO;
         PCWMonitorUpdate(nil,NO,YES,YES,NO);
         return;
     }
@@ -822,7 +825,9 @@ static void PCWPhotoSaveCompleted(UIImage *image,NSError *error,BOOL saved) {
     }
     gPCWSaving=NO;gPCWState=PCWCaptureStateIdle;gPCWHasPendingResult=NO;gPCWHasCapturedFrame=NO;
     gPCWPendingImage=nil;gPCWAccumulator=nil;gPCWSaveWhenReady=NO;gPCWCopyWhenReady=NO;
+    gPCWSuppressMonitor=NO;
     PCWMonitorHide();PCWSetSelectedProgrammatically(NO);
+    PCWShowToast(@"已保存到相册");
 }
 
 static void PCWCopyPendingImage(void) {

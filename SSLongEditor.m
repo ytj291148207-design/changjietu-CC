@@ -2469,6 +2469,8 @@ static UIImage *STEditorNormalize(UIImage *image) {
 @property(nonatomic,strong) UIView *stageView;
 @property(nonatomic,strong) UILabel *zoomBadge;
 @property(nonatomic) CGFloat zoomScale;
+@property(nonatomic) CGPoint moveVelocity;
+@property(nonatomic,strong) CADisplayLink *moveLink;
 @property(nonatomic) CGPoint zoomOffset;
 @property(nonatomic) CGFloat pinchStartScale;
 @property(nonatomic,strong) STEditorAnnotation *pinchTextAnnotation;
@@ -2819,6 +2821,8 @@ static UIImage *STEditorNormalize(UIImage *image) {
     longScrollPan.minimumNumberOfTouches = 1;
     longScrollPan.maximumNumberOfTouches = 1;
     longScrollPan.delegate = self;
+    longScrollPan.delaysTouchesBegan = NO;
+    longScrollPan.delaysTouchesEnded = NO;
     [self.stageClip addGestureRecognizer:longScrollPan];
     UIPanGestureRecognizer *twoFingerPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handleTwoFingerPan:)];
     twoFingerPan.minimumNumberOfTouches = 2;
@@ -3169,8 +3173,29 @@ static UIImage *STEditorNormalize(UIImage *image) {
     return YES;
 }
 
+- (void)moveInertiaTick {
+    self.zoomOffset = CGPointMake(self.zoomOffset.x + self.moveVelocity.x / 60.0,
+                                  self.zoomOffset.y + self.moveVelocity.y / 60.0);
+    self.moveVelocity = CGPointMake(self.moveVelocity.x * 0.92, self.moveVelocity.y * 0.92);
+    [self clampZoomOffset];
+    [self applyZoomTransform];
+    if (hypot(self.moveVelocity.x, self.moveVelocity.y) < 30.0) {
+        [self.moveLink invalidate]; self.moveLink = nil;
+    }
+}
 - (void)handleLongScrollPan:(UIPanGestureRecognizer *)gesture {
     if ([self editorBusy]) return;
+    if (gesture.state == UIGestureRecognizerStateBegan) {
+        [self.moveLink invalidate]; self.moveLink = nil;
+    }
+    if (gesture.state == UIGestureRecognizerStateEnded && self.currentTool == STToolMove) {
+        self.moveVelocity = [gesture velocityInView:self.stageClip];
+        if (hypot(self.moveVelocity.x, self.moveVelocity.y) > 80.0) {
+            self.moveLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(moveInertiaTick)];
+            [self.moveLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+        }
+        return;
+    }
     CGPoint translation = [gesture translationInView:self.stageClip];
     if (self.currentTool == STToolMove)
         self.zoomOffset = CGPointMake(self.zoomOffset.x + translation.x, self.zoomOffset.y + translation.y);
