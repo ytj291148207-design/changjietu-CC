@@ -2914,12 +2914,10 @@ static UIImage *STEditorNormalize(UIImage *image) {
     [self.cancelButton addTarget:self action:@selector(cancelPressed) forControlEvents:UIControlEventTouchUpInside];
     self.saveButton = [self pillButton:@"保存" primary:YES];
     [self.saveButton addTarget:self action:@selector(savePressed) forControlEvents:UIControlEventTouchUpInside];
-    self.frameButton = [UIButton buttonWithType:UIButtonTypeCustom];
-    [self.frameButton addTarget:self action:@selector(framePressed) forControlEvents:UIControlEventTouchUpInside];
+    // 长截图编辑不提供套壳入口（夕熙 2026-12-29）：顶部只保留取消/保存。
     [self.view addSubview:self.cancelButton];
-    [self.view addSubview:self.frameButton];
     [self.view addSubview:self.saveButton];
-    for (UIButton *button in @[self.cancelButton, self.frameButton, self.saveButton]) {
+    for (UIButton *button in @[self.cancelButton, self.saveButton]) {
         button.layer.shadowColor = UIColor.blackColor.CGColor;
         button.layer.shadowOpacity = 0.10;
         button.layer.shadowRadius = 8;
@@ -2993,8 +2991,6 @@ static UIImage *STEditorNormalize(UIImage *image) {
     CGFloat topH = 36;
     self.cancelButton.frame = CGRectMake(10, topY, 78, topH);
     self.saveButton.frame = CGRectMake(bounds.size.width - 10 - 78, topY, 78, topH);
-    CGFloat frameW = 92;
-    self.frameButton.frame = CGRectMake((bounds.size.width - frameW) / 2.0, topY, frameW, topH);
 
     // 工具栏 86→96pt：多出的 10pt 全给工具行，选中槽位加高到 61pt 让背景块
     // 跟随加高（未选中槽位仍 51pt 底对齐）；样式行高度与位置不变。
@@ -3058,7 +3054,6 @@ static UIImage *STEditorNormalize(UIImage *image) {
 
     [self.view bringSubviewToFront:self.toolBar];
     [self.view bringSubviewToFront:self.cancelButton];
-    [self.view bringSubviewToFront:self.frameButton];
     [self.view bringSubviewToFront:self.saveButton];
     // 裁切条与普通工具栏同位；裁切中保持选择框位置。
     self.cropBar.frame = self.toolBar.frame;
@@ -3416,24 +3411,7 @@ static UIImage *STEditorNormalize(UIImage *image) {
 }
 
 - (void)refreshFrameButton {
-    UIButtonConfiguration *style = [UIButtonConfiguration filledButtonConfiguration];
-    style.image = STIconNamedSized(self.framed ? @"editorCheck" : @"editorFrame", 15.0) ?: [UIImage systemImageNamed:self.framed ? @"checkmark" : @"iphone"];
-    style.title = self.framingInFlight ? @"套壳中" : (self.savingInFlight ? @"保存中" : (self.framed ? @"已套壳" : @"套壳"));
-    style.imagePadding = 4;
-    style.contentInsets = NSDirectionalEdgeInsetsMake(6, 10, 6, 10);
-    style.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
-    style.baseForegroundColor = self.framed ? UIColor.whiteColor : UIColor.systemBlueColor;
-    style.baseBackgroundColor = self.framed ? UIColor.systemGreenColor : [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *trait) {
-        return trait.userInterfaceStyle == UIUserInterfaceStyleDark ? [UIColor colorWithWhite:1 alpha:0.14] : [UIColor colorWithWhite:1 alpha:0.72];
-    }];
-    style.titleTextAttributesTransformer = ^NSDictionary<NSAttributedStringKey, id> *(NSDictionary<NSAttributedStringKey, id> *attrs) {
-        NSMutableDictionary *d = [attrs mutableCopy];
-        d[NSFontAttributeName] = [UIFont systemFontOfSize:13 weight:UIFontWeightBold];
-        return d;
-    };
-    self.frameButton.configuration = style;
-    self.frameButton.enabled = ![self editorBusy];
-    self.frameButton.alpha = [self editorBusy] && !self.framingInFlight && !self.savingInFlight ? 0.45 : 1.0;
+    // 长截图编辑无套壳入口，保留空实现兼容各刷新调用点。
 }
 
 - (void)addStyleSliderKey:(NSString *)key label:(NSString *)label min:(CGFloat)min max:(CGFloat)max value:(CGFloat)value sliderWidth:(CGFloat)sliderWidth x:(CGFloat *)xPtr {
@@ -4627,7 +4605,7 @@ static dispatch_queue_t STEditorFrameFullQueue(void) {
     [self updateCropSizeLabel];
     self.toolBar.hidden = YES;
     self.toolBar.alpha = 1.0;
-    for (UIButton *button in @[self.cancelButton, self.frameButton, self.saveButton]) button.hidden = YES;
+    for (UIButton *button in @[self.cancelButton, self.saveButton]) button.hidden = YES;
     self.cropBar.hidden = NO;
     self.cropBar.alpha = 0.0;
     [self layoutCropBar];
@@ -4646,7 +4624,7 @@ static dispatch_queue_t STEditorFrameFullQueue(void) {
     self.cropOverlay = nil;
     self.toolBar.hidden = NO;
     self.toolBar.alpha = 1.0;
-    for (UIButton *button in @[self.cancelButton, self.frameButton, self.saveButton]) button.hidden = NO;
+    for (UIButton *button in @[self.cancelButton, self.saveButton]) button.hidden = NO;
     self.cropBar.hidden = YES;
     self.cropBar.alpha = 1.0;
     [self refreshToolButtons];
