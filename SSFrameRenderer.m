@@ -1,4 +1,5 @@
 #import "SSFrameRenderer.h"
+#import "PCWConfig.h"
 #import <CoreGraphics/CoreGraphics.h>
 #import <QuartzCore/QuartzCore.h>
 
@@ -142,53 +143,12 @@ static CGImageRef SSCrop(CGImageRef image, CGRect rect) {
 }
 
 static CGFloat SSHoleRadius(NSString *fileName, CGImageRef image, int x0, int y0, int x1, int holeH) {
-    // Find the real inner radius of the transparent display opening. The PNG
-    // is transparent both outside the handset silhouette and inside its screen,
-    // so the previous "first transparent pixel from x0" test hit the outside
-    // silhouette and produced a tiny radius (e.g. 51 px instead of ~215 px),
-    // letting screenshot corners leak across the bezel. Track where the opaque
-    // bezel disappears at the left edge of the screen rect instead.
-    static NSMutableDictionary<NSString *, NSNumber *> *cache = nil;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ cache = [NSMutableDictionary dictionary]; });
-    if (fileName.length) {
-        @synchronized (cache) {
-            NSNumber *cached = cache[fileName];
-            if (cached) return cached.doubleValue;
-        }
-    }
-    size_t bh = (size_t)MIN(holeH / 2, 360);
-    if (bh < 1) return 0.0;
-    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-    uint8_t *buf = calloc(bh * 4, 1);
-    if (!buf) { CGColorSpaceRelease(cs); return 0.0; }
-    CGContextRef ctx = CGBitmapContextCreate(buf, 1, bh, 8, 4, cs,
-                                             kCGImageAlphaPremultipliedLast);
-    CGColorSpaceRelease(cs);
-    if (!ctx) { free(buf); return 0.0; }
-    // Draw a 1-px column at the left edge of the screen opening. Quartz's
-    // bitmap buffer is already stored top-row first (same convention used by
-    // SSRGBAData), so do not flip the context here.
-    CGImageRef column = SSCrop(image, CGRectMake(x0, y0, 1, bh));
-    if (column) {
-        CGContextDrawImage(ctx, CGRectMake(0, 0, 1, (CGFloat)bh), column);
-        CGImageRelease(column);
-    }
-    CGContextRelease(ctx);
-    NSInteger lastOpaque = -1;
-    for (size_t y = 0; y < bh; y++) {
-        if (buf[y * 4 + 3] >= 128) lastOpaque = (NSInteger)y;
-    }
-    free(buf);
-    CGFloat radius = lastOpaque >= 0 ? (CGFloat)(lastOpaque + 1) : 0.0;
-    radius = MIN(radius, (CGFloat)bh);
-    // Column scan under-measures (that column is inside the opening), so
-    // floor the radius at the display corner proportion (~6% of width).
-    radius = 108.0; // fixed pixels = 36pt at 3x
-    if (fileName.length) {
-        @synchronized (cache) { cache[fileName] = @(radius); }
-    }
-    return radius;
+    // 套壳圆角走口味调节的 pt 自定义（默认 36pt，0 = 直角），不再实测壳图；
+    // 返回壳图像素：pt × 屏幕 scale（3x 时 36pt = 108px，与旧固定值一致）。
+    (void)fileName; (void)image; (void)x0; (void)y0; (void)x1; (void)holeH;
+    CGFloat scale = UIScreen.mainScreen.scale;
+    if (scale <= 0) scale = 3.0;
+    return PCWMockupCornerRadiusPt() * scale;
 }
 UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName) {
     if (!screenshot || fileName.length == 0) return screenshot;

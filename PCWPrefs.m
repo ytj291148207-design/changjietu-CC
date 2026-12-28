@@ -824,6 +824,8 @@ static NSBundle *PCWPrefsBundle(void) {
     UIColorWell *_bgWell, *_textWell, *_iconWell;
     PCWPillLabel *_bgHexPill, *_textHexPill, *_iconHexPill;
     UISlider *_radiusSlider, *_alphaSlider, *_iconSizeSlider, *_textSizeSlider;
+    UISlider *_cornerSlider;
+    PCWPillLabel *_cornerPill;
     UISegmentedControl *_layoutSeg;
     UISegmentedControl *_displaySeg;
     UISwitch *_customSwitch, *_buttonCustomSwitch;
@@ -1010,6 +1012,17 @@ static NSBundle *PCWPrefsBundle(void) {
     _layoutSeg = [self segmentedWithItems:@[@"按键横排", @"按键竖排"] action:@selector(layoutChanged:)];
     [positionCard addArrangedSubview:[self insetView:_layoutSeg horizontal:kPCWRowPadX vertical:kPCWSpace8]];
 
+    // 套壳圆角（pt 自定义，默认 36，0 = 直角）
+    UIStackView *cornerCard = [self addCard];
+    [cornerCard addArrangedSubview:[self captionView:@"套壳"]];
+    _cornerPill = [self valuePillWithText:@"36 pt"];
+    _cornerSlider = [UISlider new];
+    _cornerSlider.minimumValue = 0.0f;
+    _cornerSlider.maximumValue = 80.0f;
+    _cornerSlider.continuous = YES;
+    [_cornerSlider addTarget:self action:@selector(cornerRadiusChanged:) forControlEvents:UIControlEventValueChanged];
+    [cornerCard addArrangedSubview:[self sliderRow:@"套壳圆角" slider:_cornerSlider pill:_cornerPill]];
+
     // 按键外观
     UIStackView *buttonCard = [self addCard];
     [buttonCard addArrangedSubview:[self captionView:@"监控窗按键"]];
@@ -1143,6 +1156,9 @@ static NSBundle *PCWPrefsBundle(void) {
     _buttonSizeSlider.value = (float)(bScale * 100.0);
     _buttonSizePill.text = [NSString stringWithFormat:@"%.0f%%", bScale * 100.0];
     _buttonCustomSwitch.on = PCWConfigInteger(@"buttonCustom", 0) != 0;
+    CGFloat cornerPt = PCWMockupCornerRadiusPt();
+    _cornerSlider.value = (float)cornerPt;
+    _cornerPill.text = [NSString stringWithFormat:@"%.0f pt", cornerPt];
     [self refreshPreview];
 }
 
@@ -1204,6 +1220,13 @@ static NSBundle *PCWPrefsBundle(void) {
     [self refreshPreview];
 }
 
+- (void)cornerRadiusChanged:(UISlider *)slider {
+    float v = roundf(slider.value);
+    slider.value = v;
+    PCWConfigSetObject(@"cornerRadiusPt", @(v));
+    _cornerPill.text = [NSString stringWithFormat:@"%.0f pt", v];
+}
+
 - (void)radiusChanged:(UISlider *)slider {
     float v = roundf(slider.value);
     slider.value = v;
@@ -1220,6 +1243,7 @@ static NSBundle *PCWPrefsBundle(void) {
 
 - (void)resetTasteTapped {
     PCWConfigSetObject(@"hapticLevel", @(1));
+    PCWConfigSetObject(@"cornerRadiusPt", @(36.0));
     NSDictionary<NSString *, NSString *> *textDefaults = @{@"copy": @"#5EEAD4", @"save": @"#6CB8FF", @"delete": @"#FF6B6B"};
     for (NSString *kind in @[@"copy", @"save", @"delete"]) {
         PCWConfigSetObject([@"btnBg_" stringByAppendingString:kind], @"#1C1C1E");

@@ -68,6 +68,8 @@ static SSScrollStitcher *gPCWAccumulator = nil;
 static dispatch_queue_t gPCWFrameQueue;
 static NSUInteger gPCWFrameCount = 0;
 static CFTimeInterval gPCWLastCaptureTime = 0;
+static CFTimeInterval gPCWLastPreviewTime = 0;
+static BOOL gPCWPreviewInFlight = NO;
 static BOOL gPCWCopyToPasteboard = NO;
 static BOOL gPCWCopyWhenReady = NO;
 static BOOL gPCWOpenEditorWhenReady = NO;
@@ -916,13 +918,90 @@ static BOOL PCWControlCenterVisible(void) {
     return NO;
 }
 
+// 生成一帧监控窗预览并上屏。采集帧（60fps）与预览补帧（120Hz）共用：
+// 必须在 gPCWFrameQueue 上调用，与 appendPixels 串行，画布读取才安全。
+static void PCWProducePreview(NSUInteger generation) {
+    if (generation != gPCWStartGeneration || !gPCWAccumulator) return;
+    UIImage *preview = [gPCWAccumulator previewImageWithMaxSize:CGSizeMake(570, 1140)];
+    if (preview) {
+        NSString *mockup = gPCWFrameMockup;
+        SSFrameTemplate tmpl = gPCWFrameTemplate;
+        static BOOL composing = NO;
+        static UIImage *pendingPreview = nil;
+        static NSUInteger styledGeneration = 0;
+        if (!mockup.length && tmpl == SSFrameTemplateNone) {
+            UIImage *raw = PCWDownsamplePreview(preview, CGSizeMake(570, 1140));
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (generation == gPCWStartGeneration && gPCWState == PCWCaptureStateRecording)
+                    PCWMonitorUpdate(raw, NO, YES, NO, NO);
+            });
+        } else if (composing) {
+            pendingPreview = preview; // latest wins, no flicker
+        } else {
+            composing = YES;
+            // First frame: compose styled synchronously before
+            // showing anything. Nothing is scrolling yet, so the
+            // monitor appears with shell+image together, no flash.
+            if (styledGeneration != generation) {
+                UIImage *styled = mockup.length
+                    ? SSMockupPreviewImage(preview, mockup, CGSizeMake(570, 1140))
+                    : SSApplyFrameTemplate(preview, tmpl);
+                styled = PCWDownsamplePreview(styled ?: preview, CGSizeMake(570, 1140));
+                styledGeneration = generation;
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (generation == gPCWStartGeneration && gPCWState == PCWCaptureStateRecording)
+                        PCWMonitorUpdate(styled, NO, YES, NO, NO);
+                });
+            }
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                UIImage *current = preview;
+                while (current) {
+                    @autoreleasepool {
+                        UIImage *styled = mockup.length
+                            ? SSMockupPreviewImage(current, mockup, CGSizeMake(570, 1140))
+                            : SSApplyFrameTemplate(current, tmpl);
+                        styled = PCWDownsamplePreview(styled ?: current, CGSizeMake(570, 1140));
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            if (generation == gPCWStartGeneration && gPCWState == PCWCaptureStateRecording) {
+                                styledGeneration = generation;
+                                PCWMonitorUpdate(styled, NO, YES, NO, NO);
+                            }
+                        });
+                    }
+                    @synchronized ([PCWFastScreenSource class]) {
+                        current = pendingPreview;
+                        pendingPreview = nil;
+                        if (!current) composing = NO;
+                    }
+                }
+            });
+        }
+    }
+}
+
+
+// 预览 120Hz 补帧：采集仍 60fps 门控，间隔 tick 只重生成预览上屏，
+// 不采新帧、不动拼接。in-flight 门防队列堆积，忙时直接丢补帧。
+static void PCWPreviewOnlyTick(CFTimeInterval now) {
+    if (gPCWState != PCWCaptureStateRecording || !gPCWHasCapturedFrame) return;
+    if (!gPCWAccumulator || !gPCWFrameQueue || gPCWPreviewInFlight) return;
+    if (now - gPCWLastPreviewTime < 1.0 / 120.0) return;
+    gPCWLastPreviewTime = now;
+    gPCWPreviewInFlight = YES;
+    NSUInteger generation = gPCWStartGeneration;
+    dispatch_async(gPCWFrameQueue, ^{
+        @autoreleasepool { PCWProducePreview(generation); }
+        dispatch_async(dispatch_get_main_queue(), ^{ gPCWPreviewInFlight = NO; });
+    });
+}
+
 static void PCWTick(void) {
     if (!gPCWRecordingActive || !gPCWAccumulator) return;
     CFTimeInterval now = CACurrentMediaTime();
     // The private screenshot fallback is heavier than the IOSurface source.
     // Throttle it while the fast source is being initialized off-main-thread.
     CFTimeInterval minimumInterval = gPCWFastSource ? 1.0 / 60.0 : 0.120;
-    if (now - gPCWLastCaptureTime < minimumInterval) return;
+    if (now - gPCWLastCaptureTime < minimumInterval) { PCWPreviewOnlyTick(now); return; }
     gPCWLastCaptureTime = now;
     BOOL ccVisible = PCWControlCenterVisible();
     // Never stitch Control Center itself into the capture. As soon as it has
@@ -960,63 +1039,7 @@ static void PCWTick(void) {
                     appended = YES;
                 }
             }
-            if (appended) {
-                UIImage *preview = [gPCWAccumulator previewImageWithMaxSize:CGSizeMake(570, 1140)];
-                if (preview) {
-                    NSString *mockup = gPCWFrameMockup;
-                    SSFrameTemplate tmpl = gPCWFrameTemplate;
-                    static BOOL composing = NO;
-                    static UIImage *pendingPreview = nil;
-                    static NSUInteger styledGeneration = 0;
-                    if (!mockup.length && tmpl == SSFrameTemplateNone) {
-                        UIImage *raw = PCWDownsamplePreview(preview, CGSizeMake(570, 1140));
-                        dispatch_async(dispatch_get_main_queue(), ^{
-                            if (generation == gPCWStartGeneration && gPCWState == PCWCaptureStateRecording)
-                                PCWMonitorUpdate(raw, NO, YES, NO, NO);
-                        });
-                    } else if (composing) {
-                        pendingPreview = preview; // latest wins, no flicker
-                    } else {
-                        composing = YES;
-                        // First frame: compose styled synchronously before
-                        // showing anything. Nothing is scrolling yet, so the
-                        // monitor appears with shell+image together, no flash.
-                        if (styledGeneration != generation) {
-                            UIImage *styled = mockup.length
-                                ? SSMockupPreviewImage(preview, mockup, CGSizeMake(570, 1140))
-                                : SSApplyFrameTemplate(preview, tmpl);
-                            styled = PCWDownsamplePreview(styled ?: preview, CGSizeMake(570, 1140));
-                            styledGeneration = generation;
-                            dispatch_async(dispatch_get_main_queue(), ^{
-                                if (generation == gPCWStartGeneration && gPCWState == PCWCaptureStateRecording)
-                                    PCWMonitorUpdate(styled, NO, YES, NO, NO);
-                            });
-                        }
-                        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-                            UIImage *current = preview;
-                            while (current) {
-                                @autoreleasepool {
-                                    UIImage *styled = mockup.length
-                                        ? SSMockupPreviewImage(current, mockup, CGSizeMake(570, 1140))
-                                        : SSApplyFrameTemplate(current, tmpl);
-                                    styled = PCWDownsamplePreview(styled ?: current, CGSizeMake(570, 1140));
-                                    dispatch_async(dispatch_get_main_queue(), ^{
-                                        if (generation == gPCWStartGeneration && gPCWState == PCWCaptureStateRecording) {
-                                            styledGeneration = generation;
-                                            PCWMonitorUpdate(styled, NO, YES, NO, NO);
-                                        }
-                                    });
-                                }
-                                @synchronized ([PCWFastScreenSource class]) {
-                                    current = pendingPreview;
-                                    pendingPreview = nil;
-                                    if (!current) composing = NO;
-                                }
-                            }
-                        });
-                    }
-                }
-            }
+            if (appended) PCWProducePreview(generation);
             dispatch_async(dispatch_get_main_queue(), ^{ gPCWSampleInFlight = NO; });
         }
     });
@@ -1030,6 +1053,8 @@ static void PCWStartCapture(void) {
     gPCWCopyWhenReady=NO;
     gPCWHasCapturedFrame=NO;
     gPCWLastCaptureTime = 0;
+    gPCWLastPreviewTime = 0;
+    gPCWPreviewInFlight = NO;
     gPCWFrameTemplate = PCWConfigInteger(@"frameTemplate", SSFrameTemplateNone);
     if (gPCWFrameTemplate < 0 || gPCWFrameTemplate >= SSFrameTemplateCount) gPCWFrameTemplate = SSFrameTemplateNone;
     gPCWFrameMockup=PCWConfigString(@"frameMockup", @"");
@@ -1045,9 +1070,10 @@ static void PCWStartCapture(void) {
     if (!clockTarget) clockTarget = [PCWDisplayClock new];
     gPCWDisplayLink = [CADisplayLink displayLinkWithTarget:clockTarget selector:@selector(tick:)];
     if (@available(iOS 15.0, *)) {
-        gPCWDisplayLink.preferredFrameRateRange = CAFrameRateRangeMake(30.0, 60.0, 60.0);
+        // 预览 120Hz：displaylink 上限 120，采集在 PCWTick 内仍 1/60 门控。
+        gPCWDisplayLink.preferredFrameRateRange = CAFrameRateRangeMake(60.0, 120.0, 120.0);
     } else {
-        gPCWDisplayLink.preferredFramesPerSecond = 60;
+        gPCWDisplayLink.preferredFramesPerSecond = 120;
     }
     [gPCWDisplayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     // Keep the fast source alive between sessions: re-preparing it on
