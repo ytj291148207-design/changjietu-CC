@@ -465,7 +465,7 @@ static UIImage *PCWSettingsIcon(NSString *name) {
     authorLabel.textColor = UIColor.secondaryLabelColor;
 
     NSBundle *bundle = PCWPrefsBundle();
-    NSString *version = bundle.infoDictionary[@"CFBundleShortVersionString"] ?: @"1.0";
+    NSString *version = bundle.infoDictionary[@"CFBundleShortVersionString"] ?: @"2.1";
     PCWPillLabel *versionPill = [self valuePillWithText:[NSString stringWithFormat:@"v%@", version]];
 
     UIStackView *meta = [[UIStackView alloc] initWithArrangedSubviews:@[ authorLabel, versionPill ]];

@@ -1,6 +1,6 @@
 Package: com.ntonia.scrollshotcc
 Name: 滚动长截图
-Version: 2.0
+Version: 2.1
 Architecture: iphoneos-arm
 Description: 启动方式：URL链接、控制中心模块、实体按键。
 Icon: https://raw.githubusercontent.com/ytj291148207-design/changjietu-CC/main/icons/ScrollshotCC-F.png

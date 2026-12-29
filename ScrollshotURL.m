@@ -452,8 +452,66 @@ static void PCWFBOpenFourHook(id self, SEL _cmd, id a, id b, id c, id d) {
 }
 
 
-// iOS16 快捷指令打开路径泛型拦截：扫描打开服务类 open/launch 方法，
+// 泛型钩子的参数全是 id，ARC 会在函数入口对 id 参数做 retain，
+// 函数体里的 PCWLooksLikeObject 守卫根本来不及执行：
+// launchApplicationWithIdentifier:suspended: 的 BOOL 参数（YES=0x1）
+// 就这样被 objc_retain(0x1) 崩掉 SpringBoard（2026-12-29 .ips，
+// StayAliveLite 调用，iOS 15.4.1 roothide 注销安全模式）。
+// 所以装钩子前必须按 type encoding 严格校验：返回值与每个参数
+// 都必须是对象（@/@?/#），混有 BOOL/整数/结构体/指针的方法一律不钩。
+static BOOL PCWSkipTypeEncoding(const char **pp) {
+    const char *p = *pp;
+    while (*p == 'r' || *p == 'n' || *p == 'N' || *p == 'o' || *p == 'O' || *p == 'R' || *p == 'V') p++;
+    if (!*p) return NO;
+    if (*p == '@') {
+        p++;
+        if (*p == '?') p++;
+        else if (*p == '"') { p++; while (*p && *p != '"') p++; if (*p == '"') p++; }
+    } else if (*p == '{' || *p == '(' || *p == '[') {
+        char open = *p, close = (open == '{') ? '}' : (open == '(') ? ')' : ']';
+        int depth = 0;
+        while (*p) {
+            if (*p == '"') { p++; while (*p && *p != '"') p++; if (*p) p++; continue; }
+            if (*p == open) depth++;
+            else if (*p == close && --depth == 0) { p++; break; }
+            p++;
+        }
+        if (depth != 0) return NO;
+    } else if (*p == '^') {
+        p++;
+        if (!PCWSkipTypeEncoding(&p)) return NO;
+    } else {
+        p++; // 标量/SEL/Class 等单字符编码
+    }
+    while (*p >= '0' && *p <= '9') p++; // 栈偏移
+    *pp = p;
+    return YES;
+}
+static BOOL PCWMethodSignatureIsObjectOnly(Method method, NSUInteger expectedArgs) {
+    const char *enc = method_getTypeEncoding(method);
+    if (!enc) return NO;
+    const char *p = enc;
+    // 返回值只接受 void/对象/BOOL（钩子返回 id，nil 即 NO，不会坏寄存器）
+    if (*p != 'v' && *p != '@' && *p != 'B') return NO;
+    if (!PCWSkipTypeEncoding(&p)) return NO;
+    // self 必须是 @、_cmd 必须是 :
+    if (*p != '@' || !PCWSkipTypeEncoding(&p)) return NO;
+    if (*p != ':' || !PCWSkipTypeEncoding(&p)) return NO;
+    NSUInteger args = 0;
+    while (*p) {
+        const char *argStart = p;
+        while (*argStart == 'r' || *argStart == 'n' || *argStart == 'N' || *argStart == 'o' ||
+               *argStart == 'O' || *argStart == 'R' || *argStart == 'V') argStart++;
+        if (*argStart != '@' && *argStart != '#') return NO; // 非对象参数绝不钩
+        if (!PCWSkipTypeEncoding(&p)) return NO;
+        args++;
+    }
+    return args == expectedArgs;
+}
+
+// iOS16 快捷指令打开路径泛型拦截：扫描打开服务类 open/activate 方法，
 // 参数含触发 App/URL 即原地触发不打开 App；其余原样放行。
+// launchApplication* 传 bundleId+BOOL、不含 URL，钩它无用只会崩，已删。
 static NSMutableDictionary<NSString *, NSValue *> *gPCWGenericOrig = nil;
 static BOOL PCWArgsContainTrigger(id a, id b, id c, id d) {
     return PCWIsTriggerApp(a) || PCWAnyTriggerURL(a) || PCWAnyTriggerURL(b) || PCWAnyTriggerURL(c) || PCWAnyTriggerURL(d);
@@ -496,10 +554,11 @@ static void PCWInstallGenericOpenHooks(void) {
             SEL sel = method_getName(methods[i]);
             NSString *sn = NSStringFromSelector(sel);
             NSString *low = sn.lowercaseString;
-            if (![low hasPrefix:@"openapplication"] && ![low hasPrefix:@"openurl"] && ![low hasPrefix:@"activateapplication"] && ![low hasPrefix:@"launchapplication"]) continue;
+            if (![low hasPrefix:@"openapplication"] && ![low hasPrefix:@"openurl"] && ![low hasPrefix:@"activateapplication"]) continue;
             if ([low containsString:@"canopen"] || [low containsString:@"isopen"]) continue;
             NSUInteger args = [[sn componentsSeparatedByString:@":"] count] - 1;
             if (args == 0 || args > 4) continue;
+            if (!PCWMethodSignatureIsObjectOnly(methods[i], args)) continue;
             NSString *key = [NSString stringWithFormat:@"%@|%@", cn, sn];
             if (gPCWGenericOrig[key]) continue;
             gPCWGenericOrig[key] = [NSValue valueWithPointer:(void *)method_getImplementation(methods[i])];
@@ -515,6 +574,11 @@ static void PCWInstallGenericOpenHooks(void) {
 static void PCWHookFB(Class cls, NSString *sn, IMP replacement) {
     Method method = class_getInstanceMethod(cls, sel_registerName(sn.UTF8String));
     if (!method) return;
+    NSUInteger args = [[sn componentsSeparatedByString:@":"] count] - 1;
+    if (!PCWMethodSignatureIsObjectOnly(method, args)) {
+        PCWURLLog(@"FB hook skipped (non-object args) %@ %@", NSStringFromClass(cls), sn);
+        return;
+    }
     if (!gPCWFBOrig) gPCWFBOrig = [NSMutableDictionary dictionary];
     NSString *key = [NSString stringWithFormat:@"%@|%@", NSStringFromClass(cls), sn];
     if (gPCWFBOrig[key]) return;
