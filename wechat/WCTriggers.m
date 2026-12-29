@@ -220,11 +220,16 @@ static CFTimeInterval gWCLongPressStart = 0;
 static CGPoint gWCLongPressOrigin = {0, 0};
 static BOOL gWCLongPressArmed = NO;
 static BOOL gWCLongPressFired = NO;
+static BOOL gWCLongPressShown = NO;
 static CFTimeInterval gWCLongPressDuration = 3.0;
+// 进度条延迟显示：按下先静默计时，按住不动满 0.5s 才露面，
+// 正常滑动在露面前就已移动取消，不会一滑就闪进度条。
+static const CFTimeInterval kWCLongPressShowDelay = 0.5;
 
 static void WCLongPressReset(void) {
     gWCLongPressArmed = NO;
     gWCLongPressFired = NO;
+    gWCLongPressShown = NO;
     gWCLongPressStart = 0;
     [gWCLongPressLink invalidate];
     gWCLongPressLink = nil;
@@ -246,7 +251,13 @@ static void WCLongPressReset(void) {
 }
 - (void)tick:(CADisplayLink *)link {
     if (!gWCLongPressArmed || gWCLongPressFired) return;
-    CGFloat progress = (CGFloat)((CACurrentMediaTime() - gWCLongPressStart) / gWCLongPressDuration);
+    CFTimeInterval elapsed = CACurrentMediaTime() - gWCLongPressStart;
+    if (!gWCLongPressShown) {
+        if (elapsed < kWCLongPressShowDelay) return; // 还没按稳，不显示
+        gWCLongPressShown = YES;
+        gWCLongPressWindow.hidden = NO;
+    }
+    CGFloat progress = (CGFloat)(elapsed / gWCLongPressDuration);
     if (progress >= 1.0) {
         gWCLongPressFired = YES;
         if (gWCLongPressFill.superview) {
@@ -317,7 +328,7 @@ static void WCLongPressBegin(CGPoint origin) {
     [track addSubview:fill];
     [card addSubview:track];
     [vc.view addSubview:card];
-    window.hidden = NO;
+    window.hidden = YES; // 延迟显示：tick 按稳 0.5s 后才置 NO
     gWCLongPressWindow = window;
     gWCLongPressFill = fill;
     gWCLongPressLabel = label;
@@ -344,8 +355,11 @@ static void WCObserveLongPress(UIEvent *event, NSInteger active) {
                 else if (active > 1) WCLongPressReset();
                 break;
             case UITouchPhaseMoved:
+                // 露面前阈值更严（6pt）：慢拖滑动也在显示前就取消；
+                // 显示后保持 12pt，手指轻微抖动不误取消。
                 if (gWCLongPressArmed && !gWCLongPressFired &&
-                    hypot(loc.x - gWCLongPressOrigin.x, loc.y - gWCLongPressOrigin.y) > 12.0) {
+                    hypot(loc.x - gWCLongPressOrigin.x, loc.y - gWCLongPressOrigin.y) >
+                        (gWCLongPressShown ? 12.0 : 6.0)) {
                     WCLongPressReset(); // scrolling: cancel, progress back to 0
                 }
                 break;
