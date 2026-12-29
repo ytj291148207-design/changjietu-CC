@@ -275,7 +275,7 @@ static void WCLongPressReset(void) {
 static void WCLongPressBegin(CGPoint origin) {
     WCLongPressReset();
     gWCLongPressArmed = YES;
-    gWCLongPressDuration = fmax(1.0, fmin(10.0, WCConfigDouble(@"gestureLongPressSeconds", 3.0)));
+    gWCLongPressDuration = round(fmax(1.0, fmin(10.0, WCConfigDouble(@"gestureLongPressSeconds", 3.0))) * 10.0) / 10.0;
     gWCLongPressStart = CACurrentMediaTime();
     gWCLongPressOrigin = origin;
     UIWindow *key = WCKeyWindow();

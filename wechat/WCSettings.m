@@ -476,7 +476,7 @@ static UIColor *WCDynamicColor(UIColor *light, UIColor *dark) {
     NSMutableArray<NSString *> *gestures = [NSMutableArray array];
     if (WCConfigInteger(@"gestureThreeFinger", 0)) [gestures addObject:@"三指双击"];
     if (WCConfigInteger(@"gestureShake", 0)) [gestures addObject:@"摇一摇"];
-    if (WCConfigInteger(@"gestureLongPress", 0)) [gestures addObject:[NSString stringWithFormat:@"单指长按%.0f秒", fmax(1.0, fmin(10.0, WCConfigDouble(@"gestureLongPressSeconds", 3.0)))]];
+    if (WCConfigInteger(@"gestureLongPress", 0)) [gestures addObject:[NSString stringWithFormat:@"单指长按%.1f秒", fmax(1.0, fmin(10.0, WCConfigDouble(@"gestureLongPressSeconds", 3.0)))]];
     NSString *gestureSummary = gestures.count ? [gestures componentsJoinedByString:@" · "] : @"按键手势默认关闭";
     self.triggerRow.subtitleLabel.text = [NSString stringWithFormat:@"weixin://scrollshot · %@", gestureSummary];
 
@@ -554,9 +554,9 @@ UIViewController *WCSettingsViewControllerCreate(void) {
     [switchCard addArrangedSubview:[self rowWithIcon:@"ps_clock" title:@"单指长按"
                                               subtitle:@"按住不动显示进度条，满时长开始长截图，松开清零"
                                              accessory:_longPressSwitch]];
-    // 单行滑杆：长按时长 1-10 秒，默认 3 秒，整数秒。
+    // 单行滑杆：长按时长 1-10 秒，默认 3.0 秒，0.1 秒步进。
     {
-        double seconds = fmax(1.0, fmin(10.0, WCConfigDouble(@"gestureLongPressSeconds", 3.0)));
+        double seconds = round(fmax(1.0, fmin(10.0, WCConfigDouble(@"gestureLongPressSeconds", 3.0))) * 10.0) / 10.0;
         UILabel *title = [UILabel new];
         title.text = @"长按时长";
         title.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightMedium];
@@ -568,7 +568,7 @@ UIViewController *WCSettingsViewControllerCreate(void) {
         _longPressSlider.value = (float)seconds;
         [_longPressSlider addTarget:self action:@selector(longPressSecondsChanged:)
                    forControlEvents:UIControlEventValueChanged];
-        _longPressPill = [self valuePillWithText:[NSString stringWithFormat:@"%.0f 秒", seconds]];
+        _longPressPill = [self valuePillWithText:[NSString stringWithFormat:@"%.1f 秒", seconds]];
         UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[title, _longPressSlider, _longPressPill]];
         row.axis = UILayoutConstraintAxisHorizontal;
         row.alignment = UIStackViewAlignmentCenter;
@@ -636,10 +636,10 @@ UIViewController *WCSettingsViewControllerCreate(void) {
 - (void)shakeChanged:(UISwitch *)sender { WCConfigSetObject(@"gestureShake", @(sender.isOn)); }
 - (void)longPressChanged:(UISwitch *)sender { WCConfigSetObject(@"gestureLongPress", @(sender.isOn)); }
 - (void)longPressSecondsChanged:(UISlider *)slider {
-    float v = roundf(slider.value);
+    float v = roundf(slider.value * 10.0f) / 10.0f;
     slider.value = v;
     WCConfigSetObject(@"gestureLongPressSeconds", @(v));
-    _longPressPill.text = [NSString stringWithFormat:@"%.0f 秒", v];
+    _longPressPill.text = [NSString stringWithFormat:@"%.1f 秒", v];
 }
 - (void)ringStartColorChanged:(UIColorWell *)well {
     if (!well.selectedColor) return;
