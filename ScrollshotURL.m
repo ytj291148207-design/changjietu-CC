@@ -411,8 +411,8 @@ static BOOL PCWLSSensitiveThreeHook(id self, SEL _cmd, NSURL *url, NSDictionary 
 
 // 钩子参数/返回值一律 void* 原样透传：ARC 不 retain/release 参数，
 // 也不把原方法的 void/BOOL 返回寄存器当对象 retain（见泛型钩子处注释）。
-typedef void (*PCWGenericTwoIMP)(id, SEL, void *, void *);
-typedef void (*PCWGenericFourIMP)(id, SEL, void *, void *, void *, void *);
+typedef void *(*PCWGenericTwoIMP)(id, SEL, void *, void *);
+typedef void *(*PCWGenericFourIMP)(id, SEL, void *, void *, void *, void *);
 static PCWGenericTwoIMP gOrigFBOpenTwo = NULL;
 static PCWGenericFourIMP gOrigFBOpenFour = NULL;
 static BOOL PCWLooksLikeObject(void *obj) {
@@ -461,25 +461,32 @@ static void PCWCallCompletion(void *ptr) {
         // nil 无害，少传会让 block 读到垃圾寄存器。
         ((void (^)(BOOL, id))c)(YES, nil);
 }
-static void PCWFBOpenTwoHook(id self, SEL _cmd, void *a, void *b) {
-    if (PCWFirstArgIsTrigger(a)) { PCWURLLog(@"FB open matched %@", NSStringFromSelector(_cmd)); PCWTriggerCapture(@"FB open"); return; }
+// FB 钩子同样 void* 返回原样透传 x0：原方法可能返回 BOOL（YES=0x1），
+// 声明 void 时 x0 不保证保留、声明 id 时 ARC 会 objc_retain(0x1) 崩
+// （2026-12-29 22:07 鱿鱼 launchApplicationWithIdentifier:suspended:
+// 与 22:09 ios-mcp openURL: 两份 .ips 均为 retain 0x1）。
+static void *PCWFBOpenTwoHook(id self, SEL _cmd, void *a, void *b) {
+    if (PCWFirstArgIsTrigger(a)) { PCWURLLog(@"FB open matched %@", NSStringFromSelector(_cmd)); PCWTriggerCapture(@"FB open"); return NULL; }
     IMP orig = PCWFBOrigFor(self, _cmd);
-    if (orig) ((PCWGenericTwoIMP)orig)(self, _cmd, a, b);
-    else if (gOrigFBOpenTwo) gOrigFBOpenTwo(self, _cmd, a, b);
+    if (orig) return ((PCWGenericTwoIMP)orig)(self, _cmd, a, b);
+    if (gOrigFBOpenTwo) return gOrigFBOpenTwo(self, _cmd, a, b);
+    return NULL;
 }
-typedef void (*PCWGenericThreeIMP)(id, SEL, void *, void *, void *);
+typedef void *(*PCWGenericThreeIMP)(id, SEL, void *, void *, void *);
 static PCWGenericThreeIMP gOrigFBOpenThree = NULL;
-static void PCWFBOpenThreeHook(id self, SEL _cmd, void *a, void *b, void *c) {
-    if (PCWFirstArgIsTrigger(a)) { PCWURLLog(@"FB open3 matched %@", NSStringFromSelector(_cmd)); PCWTriggerCapture(@"FB open"); PCWCallCompletion(c); return; }
+static void *PCWFBOpenThreeHook(id self, SEL _cmd, void *a, void *b, void *c) {
+    if (PCWFirstArgIsTrigger(a)) { PCWURLLog(@"FB open3 matched %@", NSStringFromSelector(_cmd)); PCWTriggerCapture(@"FB open"); PCWCallCompletion(c); return NULL; }
     IMP orig = PCWFBOrigFor(self, _cmd);
-    if (orig) ((PCWGenericThreeIMP)orig)(self, _cmd, a, b, c);
-    else if (gOrigFBOpenThree) gOrigFBOpenThree(self, _cmd, a, b, c);
+    if (orig) return ((PCWGenericThreeIMP)orig)(self, _cmd, a, b, c);
+    if (gOrigFBOpenThree) return gOrigFBOpenThree(self, _cmd, a, b, c);
+    return NULL;
 }
-static void PCWFBOpenFourHook(id self, SEL _cmd, void *a, void *b, void *c, void *d) {
-    if (PCWFirstArgIsTrigger(a)) { PCWURLLog(@"FB open4 matched %@", NSStringFromSelector(_cmd)); PCWTriggerCapture(@"FB open"); PCWCallCompletion(d); return; }
+static void *PCWFBOpenFourHook(id self, SEL _cmd, void *a, void *b, void *c, void *d) {
+    if (PCWFirstArgIsTrigger(a)) { PCWURLLog(@"FB open4 matched %@", NSStringFromSelector(_cmd)); PCWTriggerCapture(@"FB open"); PCWCallCompletion(d); return NULL; }
     IMP orig = PCWFBOrigFor(self, _cmd);
-    if (orig) ((PCWGenericFourIMP)orig)(self, _cmd, a, b, c, d);
-    else if (gOrigFBOpenFour) gOrigFBOpenFour(self, _cmd, a, b, c, d);
+    if (orig) return ((PCWGenericFourIMP)orig)(self, _cmd, a, b, c, d);
+    if (gOrigFBOpenFour) return gOrigFBOpenFour(self, _cmd, a, b, c, d);
+    return NULL;
 }
 
 
