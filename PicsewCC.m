@@ -58,6 +58,7 @@ static BOOL gPCWHasPendingResult=NO;
 static NSUInteger gPCWStartGeneration = 0;
 static NSInteger gPCWFrameTemplate = SSFrameTemplateNone;
 static NSString *gPCWFrameMockup=nil;
+static UIImage *gPCWRawPendingImage=nil; // 未套壳原图，编辑内切换素材用
 static BOOL gPCWHasCapturedFrame=NO;
 static BOOL gPCWSaveWhenReady=NO;
 static int gPCWIconToken = -1;
@@ -747,9 +748,12 @@ static UIImage *PCWDownsamplePreview(UIImage *image,CGSize maximum) {
 static void PCWStopCaptureClock(void);
 static void PCWOpenEditor(void) {
     if(!gPCWHasPendingResult || !gPCWPendingImage) return;
-    UIImage *image=gPCWPendingImage;
+    UIImage *image=gPCWRawPendingImage ?: gPCWPendingImage;
     PCWMonitorHide();
-    SSShowLongEditor(image, PCWMonitorScene(), ^(UIImage *edited, NSInteger action){
+    SSShowLongEditorWithMockup(image,
+        gPCWRawPendingImage ? gPCWFrameMockup : nil,
+        gPCWRawPendingImage ? gPCWFrameTemplate : SSFrameTemplateNone,
+        PCWMonitorScene(), ^(UIImage *edited, NSInteger action){
         if(action==2 && edited) {
             UIPasteboard.generalPasteboard.image=edited;
             ++gPCWStartGeneration; PCWStopCaptureClock();
@@ -877,6 +881,7 @@ static void PCWFinishCapture(void) {
     if(!gPCWFrameQueue)gPCWFrameQueue=dispatch_queue_create("com.minis.scrollshot.capture",DISPATCH_QUEUE_SERIAL);
     dispatch_async(gPCWFrameQueue,^{
         UIImage *output=(gPCWAccumulator && gPCWFrameCount>0)?[gPCWAccumulator finish]:nil;
+        gPCWRawPendingImage=output;
         if(output) {
             if(gPCWFrameMockup.length) output=SSApplyMockupFrame(output,gPCWFrameMockup) ?: output;
             else if(gPCWFrameTemplate!=SSFrameTemplateNone) output=SSApplyFrameTemplate(output,gPCWFrameTemplate) ?: output;
