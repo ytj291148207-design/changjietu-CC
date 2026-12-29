@@ -32,10 +32,18 @@ static Gray SSGray(const uint8_t *src, int w, int h) {
     for (int y = 0; y < g.h; y++) {
         int sy = (int)((double)y * h / g.h);
         const uint8_t *row = src + (size_t)sy * w * 4;
+        int sy2 = std::min(h - 1, sy + std::max(1, h / g.h / 2));
+        const uint8_t *row2 = src + (size_t)sy2 * w * 4;
         for (int x = 0; x < g.w; x++) {
             int sx = (int)((double)x * w / g.w);
-            const uint8_t *p = row + (size_t)sx * 4; // BGRA
-            g.px[(size_t)y * g.w + x] = (uint8_t)((p[2] * 77 + p[1] * 150 + p[0] * 29) >> 8);
+            int sx2 = std::min(w - 1, sx + std::max(1, w / g.w / 2));
+            // 2x2 box sample: nearest-neighbour aliasing made thin text rows
+            // vanish/repeat in the match image, feeding period-jump matches.
+            int sum = 0;
+            const uint8_t *ps[4] = {row + (size_t)sx * 4, row + (size_t)sx2 * 4,
+                                    row2 + (size_t)sx * 4, row2 + (size_t)sx2 * 4};
+            for (auto *pp : ps) sum += (pp[2] * 77 + pp[1] * 150 + pp[0] * 29) >> 8;
+            g.px[(size_t)y * g.w + x] = (uint8_t)(sum >> 2);
         }
     }
     return g;
@@ -49,11 +57,11 @@ static double SSZNCC(const Gray &a, const Gray &b, int dy) {
     if (hi - lo < 24) return -2.0;
     double sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0;
     long n = 0;
+    int x0 = std::max(8, (int)(a.w * SSSafeZonePercent(3) / 100.0));
+    int x1 = std::min(a.w - 8, a.w - (int)(a.w * SSSafeZonePercent(2) / 100.0));
     for (int y = lo; y < hi; y += 2) {
         const uint8_t *ra = &a.px[(size_t)y * a.w];
         const uint8_t *rb = &b.px[(size_t)(y + dy) * b.w];
-        int x0 = std::max(8, (int)(a.w * SSSafeZonePercent(3) / 100.0));
-        int x1 = std::min(a.w - 8, a.w - (int)(a.w * SSSafeZonePercent(2) / 100.0));
         for (int x = x0; x < x1; x += 2) {
             double va = ra[x], vb = rb[x];
             sa += va; sb += vb; saa += va * va; sbb += vb * vb; sab += va * vb; n++;
@@ -66,6 +74,29 @@ static double SSZNCC(const Gray &a, const Gray &b, int dy) {
     return (sab / n - ma * mb) / sqrt(va * vb);
 }
 
+// How much the match band actually changed vs the previous frame.
+// Near-zero = static screen: must never hard-stitch (that was the
+// phantom-scroll bug: white repetitive lists fail ZNCC variance, then
+// hard stitch re-applied the same velocity every frame forever,
+// duplicating segments while the user was barely moving).
+static void SSFrameChange(const Gray &a, const Gray &b, double &mad, double &changed) {
+    int top = (int)(a.h * SSSafeZonePercent(4) / 100.0);
+    int bottom = (int)(a.h * SSSafeZonePercent(5) / 100.0);
+    int x0 = std::max(8, (int)(a.w * SSSafeZonePercent(3) / 100.0));
+    int x1 = std::min(a.w - 8, a.w - (int)(a.w * SSSafeZonePercent(2) / 100.0));
+    double sum = 0; long n = 0, ch = 0;
+    for (int y = top; y < bottom; y += 2) {
+        const uint8_t *ra = &a.px[(size_t)y * a.w];
+        const uint8_t *rb = &b.px[(size_t)y * b.w];
+        for (int x = x0; x < x1; x += 2) {
+            int d = std::abs((int)ra[x] - (int)rb[x]);
+            sum += d; if (d > 24) ch++; n++;
+        }
+    }
+    mad = n ? sum / n : 0;
+    changed = n ? (double)ch / n : 0;
+}
+
 @interface SSScrollStitcher ()
 @property(nonatomic, strong) NSMutableData *canvas;
 @property(nonatomic, strong) NSData *lastFrame;
@@ -73,6 +104,7 @@ static double SSZNCC(const Gray &a, const Gray &b, int dy) {
 @property(nonatomic) NSInteger width, height, distance, totalRows, count;
 @property(nonatomic) double velocity; // full-res rows per frame, EMA
 @property(nonatomic) BOOL started, finished;
+@property(nonatomic) NSInteger hardStreak;
 @end
 
 @implementation SSScrollStitcher
@@ -119,11 +151,21 @@ static double SSZNCC(const Gray &a, const Gray &b, int dy) {
         self.lastFrame = frame;
         self.lastGray = SSGray((const uint8_t *)frame.bytes, w, h);
         self.distance = 0; self.totalRows = h; self.count = 1;
-        self.velocity = 0; self.started = YES;
+        self.velocity = 0; self.hardStreak = 0; self.started = YES;
         return YES;
     }
     if (w != self.width || h != self.height) return NO;
     Gray gray = SSGray((const uint8_t *)frame.bytes, w, h);
+    double mad = 0, changed = 0;
+    SSFrameChange(self.lastGray, gray, mad, changed);
+    if (mad < 0.8 && changed < 0.005) {
+        // Static (or sub-pixel creep): decay velocity, write nothing.
+        // Keep lastFrame so slow motion accumulates against it instead
+        // of being discarded 1px at a time.
+        self.velocity *= 0.5;
+        self.hardStreak = 0;
+        return NO;
+    }
     double scale = (double)h / gray.h; // gray rows -> full rows
     int maxD = gray.h * 62 / 100;
     int predicted = (int)lrint(-self.velocity / scale); // dy sign is opposite scroll delta
@@ -133,8 +175,12 @@ static double SSZNCC(const Gray &a, const Gray &b, int dy) {
         int best = center; bestQ = -2.0;
         for (int d = std::max(-maxD, center - radius); d <= std::min(maxD, center + radius); d += step) {
             double q = SSZNCC(self.lastGray, gray, d);
-            // Slight preference for predicted motion breaks repeated-row ties.
-            double adj = q - 0.0004 * std::abs(d - predicted);
+            // Strong preference for predicted motion: in repetitive lists
+            // (white settings rows) a one-row-period offset scores almost
+            // as well as the true offset; the old 0.0004 penalty lost that
+            // tie and duplicated a whole segment. Cap so genuine fast
+            // motion / reversals with a clearly better score still win.
+            double adj = q - std::min(0.12, 0.002 * std::abs(d - predicted));
             if (adj > bestQ) { bestQ = adj; best = d; }
         }
         return best;
@@ -148,7 +194,18 @@ static double SSZNCC(const Gray &a, const Gray &b, int dy) {
     double qf; dy = search(dy, 3, 1, qf); q = std::max(q, qf);
 
     NSInteger delta;
-    if (q >= 0.45) {
+    BOOL matched = q >= 0.55;
+    if (matched && q < 0.92 && mad < 6.0) {
+        // Marginal score claiming much more motion than predicted, while
+        // the screen barely changed = one-row period jump in a repetitive
+        // list, not real movement. (High mad = genuine fast fling, exempt;
+        // sign flips = reversal, exempt.)
+        double candDelta = -dy * scale;
+        BOOL sameSign = (candDelta >= 0) == (self.velocity >= 0);
+        double limit = std::abs(self.velocity) + std::max(120.0, 0.8 * std::abs(self.velocity));
+        if (sameSign && std::abs(candDelta) > limit) matched = NO;
+    }
+    if (matched) {
         delta = (NSInteger)lrint(-dy * scale);
         // Full-res refinement: gray rows quantize delta to ~6px steps,
         // which ghosts text at seams. Search +-8 full rows by row diff.
@@ -170,18 +227,32 @@ static double SSZNCC(const Gray &a, const Gray &b, int dy) {
                     n++;
                 }
             }
-            if (n && err / n < bestErr) { bestErr = err / n; bestDelta = cand; }
+            // Tie-break toward the coarse delta: strict < over ascending
+            // candidates systematically picked delta-8 on repetitive rows.
+            double score = n ? err / n + 0.05 * std::abs(cand - delta) : 1e18;
+            if (score < bestErr) { bestErr = score; bestDelta = cand; }
         }
         delta = bestDelta;
-    } else if (std::abs(self.velocity) > 2.0) {
-        // Hard stitch: matcher lost it (too fast / blank), trust velocity.
-        delta = (NSInteger)lrint(std::max(-0.62 * h, std::min(0.62 * h, self.velocity)));
+    } else if (std::abs(self.velocity) > 0.02 * h && self.hardStreak < 4 &&
+               (mad > 3.0 || changed > 0.08)) {
+        // Hard stitch only when the screen really is moving fast and the
+        // matcher lost it. Bounded streak + decaying step: never the old
+        // self-sustaining loop that duplicated segments at rest.
+        double step = self.velocity * pow(0.8, (double)self.hardStreak);
+        delta = (NSInteger)lrint(std::max(-0.62 * h, std::min(0.62 * h, step)));
+        self.hardStreak++;
     } else {
-        return NO; // genuinely static or unmatchable with no motion
+        self.velocity *= 0.7;
+        return NO; // unmatchable / slow: accumulate against lastFrame
     }
-    if (std::abs(delta) < 2) { self.lastGray = gray; self.lastFrame = frame; return NO; }
+    if (std::abs(delta) < 2) { self.velocity *= 0.7; return NO; }
 
-    self.velocity = self.velocity * 0.55 + (double)delta * 0.45;
+    if (matched) {
+        self.hardStreak = 0;
+        self.velocity = self.velocity * 0.55 + (double)delta * 0.45;
+    } else {
+        self.velocity *= 0.8; // hard stitch must not reinforce itself
+    }
     NSInteger next = self.distance + delta;
     size_t rowBytes = (size_t)w * 4;
     NSInteger maxRows = (NSInteger)(320.0 * 1024 * 1024 / rowBytes);
