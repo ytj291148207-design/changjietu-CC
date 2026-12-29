@@ -213,7 +213,7 @@ static CFTimeInterval gWCThreeFingerTime = 0;
 // working. Moving >12pt, lifting, or a second finger cancels and the
 // progress resets to zero; holding still for the full duration triggers once.
 static UIWindow *gWCLongPressWindow = nil;
-static UIView *gWCLongPressFill = nil;
+static CAShapeLayer *gWCLongPressRing = nil;
 static UILabel *gWCLongPressLabel = nil;
 static CADisplayLink *gWCLongPressLink = nil;
 static CFTimeInterval gWCLongPressStart = 0;
@@ -234,7 +234,7 @@ static void WCLongPressReset(void) {
     [gWCLongPressLink invalidate];
     gWCLongPressLink = nil;
     if (gWCLongPressWindow) { gWCLongPressWindow.hidden = YES; gWCLongPressWindow = nil; }
-    gWCLongPressFill = nil;
+    gWCLongPressRing = nil;
     gWCLongPressLabel = nil;
 }
 
@@ -260,23 +260,15 @@ static void WCLongPressReset(void) {
     CGFloat progress = (CGFloat)(elapsed / gWCLongPressDuration);
     if (progress >= 1.0) {
         gWCLongPressFired = YES;
-        if (gWCLongPressFill.superview) {
-            CGRect f = gWCLongPressFill.frame;
-            f.size.width = CGRectGetWidth(gWCLongPressFill.superview.bounds);
-            gWCLongPressFill.frame = f;
-        }
-        gWCLongPressLabel.text = @"长截图 100%";
+        gWCLongPressRing.strokeEnd = 1.0;
+        gWCLongPressLabel.text = @"100%";
         WCTriggerFired(@"single-finger long press");
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ WCLongPressReset(); });
         return;
     }
-    if (gWCLongPressFill.superview) {
-        CGRect f = gWCLongPressFill.frame;
-        f.size.width = CGRectGetWidth(gWCLongPressFill.superview.bounds) * progress;
-        gWCLongPressFill.frame = f;
-    }
-    gWCLongPressLabel.text = [NSString stringWithFormat:@"长截图 %.0f%%", progress * 100.0];
+    gWCLongPressRing.strokeEnd = progress;
+    gWCLongPressLabel.text = [NSString stringWithFormat:@"%.0f%%", progress * 100.0];
 }
 @end
 
@@ -297,40 +289,73 @@ static void WCLongPressBegin(CGPoint origin) {
     UIViewController *vc = [UIViewController new];
     vc.view.backgroundColor = UIColor.clearColor;
     window.rootViewController = vc;
-    // 不要背景胶囊：只留一条细进度线 + 百分比文字（靠阴影保证可读）
-    CGFloat w = MIN(220.0, CGRectGetWidth(window.bounds) - 96.0);
+    // 圆环渐变（冰蓝→浅绿）：无背景、无端点圆点，深浅模式自动切换
+    CGFloat diameter = 76.0;
     CGFloat top = key ? key.safeAreaInsets.top : 0.0;
     if (top < 20.0) top = 54.0;
-    UIView *card = [[UIView alloc] initWithFrame:CGRectMake((CGRectGetWidth(window.bounds) - w) / 2.0, top + 10.0, w, 24.0)];
-    card.backgroundColor = UIColor.clearColor;
-    UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, w, 16)];
-    label.text = @"长截图 0%";
-    label.textColor = UIColor.whiteColor;
-    label.font = [UIFont systemFontOfSize:12.0 weight:UIFontWeightSemibold];
+    UIView *ringView = [[UIView alloc] initWithFrame:CGRectMake((CGRectGetWidth(window.bounds) - diameter) / 2.0, top + 12.0, diameter, diameter)];
+    ringView.backgroundColor = UIColor.clearColor;
+    ringView.userInteractionEnabled = NO;
+    CGFloat lineWidth = 6.0;
+    CGRect ringRect = CGRectInset(ringView.bounds, lineWidth / 2.0 + 2.0, lineWidth / 2.0 + 2.0);
+    UIBezierPath *ringPath = [UIBezierPath bezierPathWithArcCenter:CGPointMake(CGRectGetMidX(ringView.bounds), CGRectGetMidY(ringView.bounds))
+                                                            radius:CGRectGetWidth(ringRect) / 2.0
+                                                        startAngle:-M_PI_2
+                                                          endAngle:M_PI * 1.5
+                                                         clockwise:YES];
+    // 轨道：深色白半透 / 浅色黑半透，随系统深浅自动切换
+    CAShapeLayer *trackLayer = [CAShapeLayer layer];
+    trackLayer.frame = ringView.bounds;
+    trackLayer.path = ringPath.CGPath;
+    trackLayer.fillColor = UIColor.clearColor.CGColor;
+    BOOL darkMode = (key.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+    UIColor *trackColor = darkMode ? [UIColor colorWithWhite:1.0 alpha:0.28]
+                                   : [UIColor colorWithWhite:0.0 alpha:0.16];
+    trackLayer.strokeColor = trackColor.CGColor;
+    trackLayer.lineWidth = lineWidth;
+    trackLayer.lineCap = kCALineCapButt;
+    [ringView.layer addSublayer:trackLayer];
+    // 进度：冰蓝→浅绿渐变，饱和度保证浅色背景也明显；平头端点，无圆点
+    CAShapeLayer *ringLayer = [CAShapeLayer layer];
+    ringLayer.frame = ringView.bounds;
+    ringLayer.path = ringPath.CGPath;
+    ringLayer.fillColor = UIColor.clearColor.CGColor;
+    ringLayer.strokeColor = UIColor.whiteColor.CGColor;
+    ringLayer.lineWidth = lineWidth;
+    ringLayer.lineCap = kCALineCapButt;
+    ringLayer.strokeStart = 0.0;
+    ringLayer.strokeEnd = 0.0;
+    CAGradientLayer *gradientLayer = [CAGradientLayer layer];
+    gradientLayer.frame = ringView.bounds;
+    gradientLayer.colors = @[(id)[UIColor colorWithRed:0.16 green:0.72 blue:0.98 alpha:1.0].CGColor,
+                             (id)[UIColor colorWithRed:0.25 green:0.92 blue:0.62 alpha:1.0].CGColor];
+    gradientLayer.startPoint = CGPointMake(0.5, 0.0);
+    gradientLayer.endPoint = CGPointMake(0.5, 1.0);
+    gradientLayer.mask = ringLayer;
+    gradientLayer.shadowColor = [UIColor colorWithRed:0.20 green:0.85 blue:0.75 alpha:1.0].CGColor;
+    gradientLayer.shadowOpacity = 0.45;
+    gradientLayer.shadowRadius = 5.0;
+    gradientLayer.shadowOffset = CGSizeZero;
+    [ringView.layer addSublayer:gradientLayer];
+    UILabel *label = [[UILabel alloc] initWithFrame:ringView.bounds];
+    label.text = @"0%";
+    label.textColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+        return traits.userInterfaceStyle == UIUserInterfaceStyleDark
+            ? UIColor.whiteColor
+            : [UIColor colorWithRed:0.07 green:0.10 blue:0.14 alpha:1.0];
+    }];
+    label.font = [UIFont systemFontOfSize:18.0 weight:UIFontWeightBold];
     label.textAlignment = NSTextAlignmentCenter;
-    label.layer.shadowColor = UIColor.blackColor.CGColor;
-    label.layer.shadowOpacity = 0.65;
+    label.layer.shadowColor = (darkMode ? [UIColor colorWithWhite:0.0 alpha:0.65]
+                                        : [UIColor colorWithWhite:1.0 alpha:0.65]).CGColor;
+    label.layer.shadowOpacity = 1.0;
     label.layer.shadowRadius = 3.0;
     label.layer.shadowOffset = CGSizeMake(0, 1);
-    [card addSubview:label];
-    UIView *track = [[UIView alloc] initWithFrame:CGRectMake(0, 19, w, 4)];
-    track.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.30];
-    track.layer.cornerRadius = 2.0;
-    track.layer.masksToBounds = NO;
-    track.layer.shadowColor = UIColor.blackColor.CGColor;
-    track.layer.shadowOpacity = 0.35;
-    track.layer.shadowRadius = 3.0;
-    track.layer.shadowOffset = CGSizeMake(0, 1);
-    UIView *fill = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 0, 4)];
-    fill.backgroundColor = [UIColor colorWithRed:0.20 green:0.90 blue:0.55 alpha:1.0];
-    fill.layer.cornerRadius = 2.0;
-    fill.layer.masksToBounds = YES;
-    [track addSubview:fill];
-    [card addSubview:track];
-    [vc.view addSubview:card];
+    [ringView addSubview:label];
+    [vc.view addSubview:ringView];
     window.hidden = YES; // 延迟显示：tick 按稳 0.5s 后才置 NO
     gWCLongPressWindow = window;
-    gWCLongPressFill = fill;
+    gWCLongPressRing = ringLayer;
     gWCLongPressLabel = label;
     gWCLongPressLink = [CADisplayLink displayLinkWithTarget:[WCLongPressTicker shared]
                                                      selector:@selector(tick:)];
