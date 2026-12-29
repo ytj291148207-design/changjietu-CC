@@ -506,6 +506,12 @@ UIViewController *WCSettingsViewControllerCreate(void) {
     UISwitch *_longPressSwitch;
     UISlider *_longPressSlider;
     WCPillLabel *_longPressPill;
+    UIColorWell *_ringStartWell;
+    WCPillLabel *_ringStartPill;
+    UIColorWell *_ringEndWell;
+    WCPillLabel *_ringEndPill;
+    UISlider *_ringSizeSlider;
+    WCPillLabel *_ringSizePill;
 }
 
 - (UISwitch *)switchForAction:(SEL)action key:(NSString *)key {
@@ -569,6 +575,55 @@ UIViewController *WCSettingsViewControllerCreate(void) {
         row.spacing = 12.0;
         [switchCard addArrangedSubview:[self insetView:row horizontal:kWCWRowPadX vertical:kWCWSpace8]];
     }
+    // 进度圆环自定义：渐变起始/结束色（默认冰蓝→浅绿）+ 直径大小。
+    {
+        UIColor *startColor = WCColorFromHex(WCConfigString(@"gestureRingStartColor", @"#29B8FA"),
+                                             [UIColor colorWithRed:0.16 green:0.72 blue:0.98 alpha:1.0]);
+        _ringStartWell = [UIColorWell new];
+        _ringStartWell.selectedColor = startColor;
+        _ringStartPill = [self valuePillWithText:WCHexFromColor(startColor)];
+        [_ringStartWell addTarget:self action:@selector(ringStartColorChanged:)
+                 forControlEvents:UIControlEventValueChanged];
+        UIStackView *startAccessory = [[UIStackView alloc] initWithArrangedSubviews:@[_ringStartPill, _ringStartWell]];
+        startAccessory.axis = UILayoutConstraintAxisHorizontal;
+        startAccessory.spacing = 8.0;
+        startAccessory.alignment = UIStackViewAlignmentCenter;
+        [switchCard addArrangedSubview:[self rowWithIcon:@"ps_palette" title:@"进度起始色"
+                                                  subtitle:nil accessory:startAccessory]];
+
+        UIColor *endColor = WCColorFromHex(WCConfigString(@"gestureRingEndColor", @"#40EB9E"),
+                                           [UIColor colorWithRed:0.25 green:0.92 blue:0.62 alpha:1.0]);
+        _ringEndWell = [UIColorWell new];
+        _ringEndWell.selectedColor = endColor;
+        _ringEndPill = [self valuePillWithText:WCHexFromColor(endColor)];
+        [_ringEndWell addTarget:self action:@selector(ringEndColorChanged:)
+               forControlEvents:UIControlEventValueChanged];
+        UIStackView *endAccessory = [[UIStackView alloc] initWithArrangedSubviews:@[_ringEndPill, _ringEndWell]];
+        endAccessory.axis = UILayoutConstraintAxisHorizontal;
+        endAccessory.spacing = 8.0;
+        endAccessory.alignment = UIStackViewAlignmentCenter;
+        [switchCard addArrangedSubview:[self rowWithIcon:@"ps_palette" title:@"进度结束色"
+                                                  subtitle:nil accessory:endAccessory]];
+
+        double diameter = fmax(40.0, fmin(120.0, WCConfigDouble(@"gestureRingSize", 76.0)));
+        UILabel *title = [UILabel new];
+        title.text = @"圆环大小";
+        title.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightMedium];
+        title.textColor = UIColor.labelColor;
+        [title setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        _ringSizeSlider = [UISlider new];
+        _ringSizeSlider.minimumValue = 40.0;
+        _ringSizeSlider.maximumValue = 120.0;
+        _ringSizeSlider.value = (float)diameter;
+        [_ringSizeSlider addTarget:self action:@selector(ringSizeChanged:)
+                  forControlEvents:UIControlEventValueChanged];
+        _ringSizePill = [self valuePillWithText:[NSString stringWithFormat:@"%.0f pt", diameter]];
+        UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[title, _ringSizeSlider, _ringSizePill]];
+        row.axis = UILayoutConstraintAxisHorizontal;
+        row.alignment = UIStackViewAlignmentCenter;
+        row.spacing = 12.0;
+        [switchCard addArrangedSubview:[self insetView:row horizontal:kWCWRowPadX vertical:kWCWSpace8]];
+    }
 
 }
 
@@ -585,6 +640,22 @@ UIViewController *WCSettingsViewControllerCreate(void) {
     slider.value = v;
     WCConfigSetObject(@"gestureLongPressSeconds", @(v));
     _longPressPill.text = [NSString stringWithFormat:@"%.0f 秒", v];
+}
+- (void)ringStartColorChanged:(UIColorWell *)well {
+    if (!well.selectedColor) return;
+    WCConfigSetObject(@"gestureRingStartColor", WCHexFromColor(well.selectedColor));
+    _ringStartPill.text = WCHexFromColor(well.selectedColor);
+}
+- (void)ringEndColorChanged:(UIColorWell *)well {
+    if (!well.selectedColor) return;
+    WCConfigSetObject(@"gestureRingEndColor", WCHexFromColor(well.selectedColor));
+    _ringEndPill.text = WCHexFromColor(well.selectedColor);
+}
+- (void)ringSizeChanged:(UISlider *)slider {
+    float v = roundf(slider.value);
+    slider.value = v;
+    WCConfigSetObject(@"gestureRingSize", @(v));
+    _ringSizePill.text = [NSString stringWithFormat:@"%.0f pt", v];
 }
 
 @end

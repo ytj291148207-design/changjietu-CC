@@ -289,14 +289,15 @@ static void WCLongPressBegin(CGPoint origin) {
     UIViewController *vc = [UIViewController new];
     vc.view.backgroundColor = UIColor.clearColor;
     window.rootViewController = vc;
-    // 圆环渐变（冰蓝→浅绿）：无背景、无端点圆点，深浅模式自动切换
-    CGFloat diameter = 76.0;
+    // 圆环渐变（默认冰蓝→浅绿，颜色/大小可在触发模式自定义）：
+    // 无背景、无端点圆点，深浅模式自动切换
+    CGFloat diameter = (CGFloat)fmax(40.0, fmin(120.0, WCConfigDouble(@"gestureRingSize", 76.0)));
     CGFloat top = key ? key.safeAreaInsets.top : 0.0;
     if (top < 20.0) top = 54.0;
     UIView *ringView = [[UIView alloc] initWithFrame:CGRectMake((CGRectGetWidth(window.bounds) - diameter) / 2.0, top + 12.0, diameter, diameter)];
     ringView.backgroundColor = UIColor.clearColor;
     ringView.userInteractionEnabled = NO;
-    CGFloat lineWidth = 6.0;
+    CGFloat lineWidth = fmax(4.0, fmin(10.0, diameter * 6.0 / 76.0));
     CGRect ringRect = CGRectInset(ringView.bounds, lineWidth / 2.0 + 2.0, lineWidth / 2.0 + 2.0);
     UIBezierPath *ringPath = [UIBezierPath bezierPathWithArcCenter:CGPointMake(CGRectGetMidX(ringView.bounds), CGRectGetMidY(ringView.bounds))
                                                             radius:CGRectGetWidth(ringRect) / 2.0
@@ -315,7 +316,11 @@ static void WCLongPressBegin(CGPoint origin) {
     trackLayer.lineWidth = lineWidth;
     trackLayer.lineCap = kCALineCapButt;
     [ringView.layer addSublayer:trackLayer];
-    // 进度：冰蓝→浅绿渐变，饱和度保证浅色背景也明显；平头端点，无圆点
+    // 进度：自定义渐变起止色（默认冰蓝→浅绿）；平头端点，无圆点
+    UIColor *ringStartColor = WCColorFromHex(WCConfigString(@"gestureRingStartColor", @"#29B8FA"),
+                                             [UIColor colorWithRed:0.16 green:0.72 blue:0.98 alpha:1.0]);
+    UIColor *ringEndColor = WCColorFromHex(WCConfigString(@"gestureRingEndColor", @"#40EB9E"),
+                                           [UIColor colorWithRed:0.25 green:0.92 blue:0.62 alpha:1.0]);
     CAShapeLayer *ringLayer = [CAShapeLayer layer];
     ringLayer.frame = ringView.bounds;
     ringLayer.path = ringPath.CGPath;
@@ -327,12 +332,11 @@ static void WCLongPressBegin(CGPoint origin) {
     ringLayer.strokeEnd = 0.0;
     CAGradientLayer *gradientLayer = [CAGradientLayer layer];
     gradientLayer.frame = ringView.bounds;
-    gradientLayer.colors = @[(id)[UIColor colorWithRed:0.16 green:0.72 blue:0.98 alpha:1.0].CGColor,
-                             (id)[UIColor colorWithRed:0.25 green:0.92 blue:0.62 alpha:1.0].CGColor];
+    gradientLayer.colors = @[(id)ringStartColor.CGColor, (id)ringEndColor.CGColor];
     gradientLayer.startPoint = CGPointMake(0.5, 0.0);
     gradientLayer.endPoint = CGPointMake(0.5, 1.0);
     gradientLayer.mask = ringLayer;
-    gradientLayer.shadowColor = [UIColor colorWithRed:0.20 green:0.85 blue:0.75 alpha:1.0].CGColor;
+    gradientLayer.shadowColor = ringEndColor.CGColor;
     gradientLayer.shadowOpacity = 0.45;
     gradientLayer.shadowRadius = 5.0;
     gradientLayer.shadowOffset = CGSizeZero;
@@ -344,7 +348,8 @@ static void WCLongPressBegin(CGPoint origin) {
             ? UIColor.whiteColor
             : [UIColor colorWithRed:0.07 green:0.10 blue:0.14 alpha:1.0];
     }];
-    label.font = [UIFont systemFontOfSize:18.0 weight:UIFontWeightBold];
+    label.font = [UIFont systemFontOfSize:fmax(12.0, fmin(28.0, diameter * 18.0 / 76.0))
+                                   weight:UIFontWeightBold];
     label.textAlignment = NSTextAlignmentCenter;
     label.layer.shadowColor = (darkMode ? [UIColor colorWithWhite:0.0 alpha:0.65]
                                         : [UIColor colorWithWhite:1.0 alpha:0.65]).CGColor;
