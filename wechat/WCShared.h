@@ -3,7 +3,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 FOUNDATION_EXPORT NSString * const WCWeChatDisplayName;      // 滚动长截图(微信版)
-FOUNDATION_EXPORT NSString * const WCWeChatVersionString;    // 1.0
+FOUNDATION_EXPORT NSString * const WCWeChatVersionString;    // 2.1
 FOUNDATION_EXPORT NSString * const WCWeChatTriggerURLString; // weixin://scrollshot
 
 /// YES while a capture / review / save session is open.

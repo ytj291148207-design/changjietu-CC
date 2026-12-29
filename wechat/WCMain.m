@@ -2,7 +2,7 @@
 #import <Foundation/Foundation.h>
 #import "WCShared.h"
 
-// ScrollshotCC global edition (1.0)
+// ScrollshotCC global edition (2.1)
 //
 // Meant to be injected into a certificate-signed WeChat IPA (e.g. via a signing
 // service / TrollStore / ESign style dylib injection). It has no jailbreak or
