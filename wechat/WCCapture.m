@@ -36,6 +36,7 @@ static BOOL gWCOpenEditorWhenReady = NO;
 static BOOL gWCSuppressMonitor = NO;
 static NSInteger gWCFrameTemplate = SSFrameTemplateNone;
 static NSString *gWCFrameMockup = nil;
+static UIImage *gWCRawPendingImage = nil; // 未套壳原图，编辑内切换素材用
 static BOOL gWCCopyToPasteboard = NO;
 static UIImage *gWCLastPreview = nil;
 static UIImage *gWCPendingImage = nil;
@@ -700,9 +701,12 @@ void WCMonitorDeleteTapped(void) {
 static void WCRequestFinish(void);
 static void WCOpenEditor(void) {
     if (!gWCPendingImage || gWCState != WCCaptureStateReview) return;
-    UIImage *image = gWCPendingImage;
+    UIImage *image = gWCRawPendingImage ?: gWCPendingImage;
     WCSetMonitorVisible(NO);
-    SSShowLongEditor(image, WCAppScene(), ^(UIImage *edited, NSInteger action) {
+    SSShowLongEditorWithMockup(image,
+        gWCRawPendingImage ? gWCFrameMockup : nil,
+        gWCRawPendingImage ? gWCFrameTemplate : SSFrameTemplateNone,
+        WCAppScene(), ^(UIImage *edited, NSInteger action) {
         if (action == 2 && edited) {
             UIPasteboard.generalPasteboard.image = edited;
             WCEndSession();
@@ -742,6 +746,7 @@ static void WCRequestFinish(void) {
     SSScrollStitcher *stitcher = gWCStitcher;
     dispatch_async(gWCStitchQueue, ^{
         UIImage *output = (stitcher && stitcher.frameCount > 0) ? [stitcher finish] : nil;
+        gWCRawPendingImage = output;
         if (output) {
             if (gWCFrameMockup.length) output = SSApplyMockupFrame(output, gWCFrameMockup) ?: output;
             else if (gWCFrameTemplate != SSFrameTemplateNone) output = SSApplyFrameTemplate(output, gWCFrameTemplate) ?: output;
