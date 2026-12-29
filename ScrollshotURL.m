@@ -407,9 +407,13 @@ static BOOL PCWAnyTriggerURL(id obj) {
 }
 static NSMutableDictionary<NSString *, NSValue *> *gPCWFBOrig = nil;
 static IMP PCWFBOrigFor(id self, SEL _cmd) {
-    NSValue *v = gPCWFBOrig[[NSString stringWithFormat:@"%@|%@", NSStringFromClass([self class]), NSStringFromSelector(_cmd)]];
-    if (!v) v = gPCWFBOrig[NSStringFromSelector(_cmd)];
-    return v ? (IMP)v.pointerValue : NULL;
+    // 沿类链查找：子类实例命中父类钩子时取父类原 IMP，
+    // 绝不按 selector 名回退到别的类的实现（iOS 15-17 类层级不同会串）。
+    for (Class c = [self class]; c; c = class_getSuperclass(c)) {
+        NSValue *v = gPCWFBOrig[[NSString stringWithFormat:@"%@|%@", NSStringFromClass(c), NSStringFromSelector(_cmd)]];
+        if (v) return (IMP)v.pointerValue;
+    }
+    return NULL;
 }
 static void PCWCallCompletion(id c) {
     if (PCWLooksLikeObject(c) && [c isKindOfClass:NSClassFromString(@"NSBlock")]) ((void (^)(BOOL))c)(YES);
@@ -517,9 +521,11 @@ static BOOL PCWArgsContainTrigger(id a, id b, id c, id d) {
     return PCWIsTriggerApp(a) || PCWAnyTriggerURL(a) || PCWAnyTriggerURL(b) || PCWAnyTriggerURL(c) || PCWAnyTriggerURL(d);
 }
 static IMP PCWGenericOrigFor(id self, SEL _cmd) {
-    NSValue *v = gPCWGenericOrig[[NSString stringWithFormat:@"%@|%@", NSStringFromClass([self class]), NSStringFromSelector(_cmd)]];
-    if (!v) v = gPCWGenericOrig[NSStringFromSelector(_cmd)];
-    return v ? (IMP)v.pointerValue : NULL;
+    for (Class c = [self class]; c; c = class_getSuperclass(c)) {
+        NSValue *v = gPCWGenericOrig[[NSString stringWithFormat:@"%@|%@", NSStringFromClass(c), NSStringFromSelector(_cmd)]];
+        if (v) return (IMP)v.pointerValue;
+    }
+    return NULL;
 }
 // 按真实参数个数分钩子：少参方法绝不读多余寄存器（垃圾值会被
 // 当对象 retain 崩，如截屏 Ditto 预热的 0x2780）。
@@ -529,17 +535,17 @@ static id PCWGenericOpenHook1(id self, SEL _cmd, id a) {
     return orig ? ((id (*)(id, SEL, id))orig)(self, _cmd, a) : nil;
 }
 static id PCWGenericOpenHook2(id self, SEL _cmd, id a, id b) {
-    if (PCWArgsContainTrigger(a, b, nil, nil)) { PCWURLLog(@"generic open matched %@ %@", NSStringFromClass([self class]), NSStringFromSelector(_cmd)); PCWTriggerCapture(@"generic open"); return nil; }
+    if (PCWArgsContainTrigger(a, b, nil, nil)) { PCWURLLog(@"generic open matched %@ %@", NSStringFromClass([self class]), NSStringFromSelector(_cmd)); PCWTriggerCapture(@"generic open"); PCWCallCompletion(b); return nil; }
     IMP orig = PCWGenericOrigFor(self, _cmd);
     return orig ? ((id (*)(id, SEL, id, id))orig)(self, _cmd, a, b) : nil;
 }
 static id PCWGenericOpenHook3(id self, SEL _cmd, id a, id b, id c) {
-    if (PCWArgsContainTrigger(a, b, c, nil)) { PCWURLLog(@"generic open matched %@ %@", NSStringFromClass([self class]), NSStringFromSelector(_cmd)); PCWTriggerCapture(@"generic open"); return nil; }
+    if (PCWArgsContainTrigger(a, b, c, nil)) { PCWURLLog(@"generic open matched %@ %@", NSStringFromClass([self class]), NSStringFromSelector(_cmd)); PCWTriggerCapture(@"generic open"); PCWCallCompletion(c); return nil; }
     IMP orig = PCWGenericOrigFor(self, _cmd);
     return orig ? ((id (*)(id, SEL, id, id, id))orig)(self, _cmd, a, b, c) : nil;
 }
 static id PCWGenericOpenHook4(id self, SEL _cmd, id a, id b, id c, id d) {
-    if (PCWArgsContainTrigger(a, b, c, d)) { PCWURLLog(@"generic open matched %@ %@", NSStringFromClass([self class]), NSStringFromSelector(_cmd)); PCWTriggerCapture(@"generic open"); return nil; }
+    if (PCWArgsContainTrigger(a, b, c, d)) { PCWURLLog(@"generic open matched %@ %@", NSStringFromClass([self class]), NSStringFromSelector(_cmd)); PCWTriggerCapture(@"generic open"); PCWCallCompletion(d); return nil; }
     IMP orig = PCWGenericOrigFor(self, _cmd);
     return orig ? ((id (*)(id, SEL, id, id, id, id))orig)(self, _cmd, a, b, c, d) : nil;
 }
@@ -562,7 +568,6 @@ static void PCWInstallGenericOpenHooks(void) {
             NSString *key = [NSString stringWithFormat:@"%@|%@", cn, sn];
             if (gPCWGenericOrig[key]) continue;
             gPCWGenericOrig[key] = [NSValue valueWithPointer:(void *)method_getImplementation(methods[i])];
-            if (!gPCWGenericOrig[sn]) gPCWGenericOrig[sn] = gPCWGenericOrig[key];
             IMP hook = args == 1 ? (IMP)PCWGenericOpenHook1 : args == 2 ? (IMP)PCWGenericOpenHook2 : args == 3 ? (IMP)PCWGenericOpenHook3 : (IMP)PCWGenericOpenHook4;
             method_setImplementation(methods[i], hook);
             PCWURLLog(@"generic hook %@ %@", cn, sn);
@@ -583,7 +588,6 @@ static void PCWHookFB(Class cls, NSString *sn, IMP replacement) {
     NSString *key = [NSString stringWithFormat:@"%@|%@", NSStringFromClass(cls), sn];
     if (gPCWFBOrig[key]) return;
     gPCWFBOrig[key] = [NSValue valueWithPointer:(void *)method_getImplementation(method)];
-    if (!gPCWFBOrig[sn]) gPCWFBOrig[sn] = gPCWFBOrig[key];
     method_setImplementation(method, replacement);
 }
 static void PCWHookMethod(Class cls, SEL sel, IMP replacement, IMP *original) {
