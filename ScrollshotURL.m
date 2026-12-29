@@ -154,29 +154,56 @@ static NSString *PCWNormalizeURLString(NSString *string) {
 }
 
 static NSArray<NSString *> *PCWTriggerURLs(void) {
-    NSMutableOrderedSet<NSString *> *set = [NSMutableOrderedSet orderedSet];
-    NSString *normalizedDefault = PCWNormalizeURLString(kPCWDefaultURL);
-    if (normalizedDefault.length) [set addObject:normalizedDefault];
-    // Accept the 1.1.3 settings typo as a compatibility alias.
-    NSString *legacyDefault = PCWNormalizeURLString(@"ntoria://cjt");
-    if (legacyDefault.length) [set addObject:legacyDefault];
-    id custom = PCWPrefObject(@"customURL");
-    if ([custom isKindOfClass:NSString.class]) {
-        NSString *normalized = PCWNormalizeURLString(custom);
-        if (normalized.length) [set addObject:normalized];
+    // 缓存 1 秒：打开 App 的钩子每次都会走到这里（鱿鱼手势开计算器等），
+    // 不能每次都同步偏好 + 读 plist 文件卡主线程。
+    static NSArray<NSString *> *cached = nil;
+    static CFAbsoluteTime cachedAt = 0;
+    static NSObject *lock = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ lock = [NSObject new]; });
+    @synchronized (lock) {
+        CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+        if (cached && now - cachedAt < 1.0) return cached;
+        NSMutableOrderedSet<NSString *> *set = [NSMutableOrderedSet orderedSet];
+        NSString *normalizedDefault = PCWNormalizeURLString(kPCWDefaultURL);
+        if (normalizedDefault.length) [set addObject:normalizedDefault];
+        // Accept the 1.1.3 settings typo as a compatibility alias.
+        NSString *legacyDefault = PCWNormalizeURLString(@"ntoria://cjt");
+        if (legacyDefault.length) [set addObject:legacyDefault];
+        id custom = PCWPrefObject(@"customURL");
+        if ([custom isKindOfClass:NSString.class]) {
+            NSString *normalized = PCWNormalizeURLString(custom);
+            if (normalized.length) [set addObject:normalized];
+        }
+        // Legacy domain used by older builds.
+        CFPreferencesAppSynchronize(CFSTR("com.minis.scrollshotcc"));
+        NSString *legacy = (__bridge_transfer NSString *)CFPreferencesCopyAppValue(CFSTR("customURL"), CFSTR("com.minis.scrollshotcc"));
+        if ([legacy isKindOfClass:NSString.class]) {
+            NSString *normalized = PCWNormalizeURLString(legacy);
+            if (normalized.length) [set addObject:normalized];
+        }
+        cached = set.array;
+        cachedAt = now;
+        return cached;
     }
-    // Legacy domain used by older builds.
-    CFPreferencesAppSynchronize(CFSTR("com.minis.scrollshotcc"));
-    NSString *legacy = (__bridge_transfer NSString *)CFPreferencesCopyAppValue(CFSTR("customURL"), CFSTR("com.minis.scrollshotcc"));
-    if ([legacy isKindOfClass:NSString.class]) {
-        NSString *normalized = PCWNormalizeURLString(legacy);
-        if (normalized.length) [set addObject:normalized];
+}
+
+static NSSet<NSString *> *PCWTriggerSchemes(void) {
+    NSMutableSet<NSString *> *schemes = [NSMutableSet setWithObjects:@"ntonia", @"ntoria", nil];
+    for (NSString *candidate in PCWTriggerURLs()) {
+        NSRange range = [candidate rangeOfString:@"://"];
+        if (range.location != NSNotFound && range.location > 0)
+            [schemes addObject:[candidate substringToIndex:range.location]];
     }
-    return set.array;
+    return schemes;
 }
 
 static BOOL PCWIsTriggerURL(NSURL *url) {
     if (!url) return NO;
+    // 快路径：绝大多数打开（鱿鱼手势右滑开 AI 计算器、王者跳微信等）
+    // scheme 不是触发 scheme，直接放行，不规范化、不碰其他参数。
+    NSString *scheme = url.scheme.lowercaseString;
+    if (!scheme.length || ![PCWTriggerSchemes() containsObject:scheme]) return NO;
     NSString *normalized = PCWNormalizeURLString(url.absoluteString);
     if (normalized.length == 0) return NO;
     for (NSString *candidate in PCWTriggerURLs()) {
@@ -382,26 +409,37 @@ static BOOL PCWLSSensitiveThreeHook(id self, SEL _cmd, NSURL *url, NSDictionary 
     return gOrigLSSensitiveThree ? gOrigLSSensitiveThree(self, _cmd, url, options, error) : NO;
 }
 
-typedef void (*PCWGenericTwoIMP)(id, SEL, id, id);
-typedef void (*PCWGenericFourIMP)(id, SEL, id, id, id, id);
+// 钩子参数/返回值一律 void* 原样透传：ARC 不 retain/release 参数，
+// 也不把原方法的 void/BOOL 返回寄存器当对象 retain（见泛型钩子处注释）。
+typedef void (*PCWGenericTwoIMP)(id, SEL, void *, void *);
+typedef void (*PCWGenericFourIMP)(id, SEL, void *, void *, void *, void *);
 static PCWGenericTwoIMP gOrigFBOpenTwo = NULL;
 static PCWGenericFourIMP gOrigFBOpenFour = NULL;
-static BOOL PCWLooksLikeObject(id obj) {
+static BOOL PCWLooksLikeObject(void *obj) {
     uintptr_t v = (uintptr_t)obj;
     return v > 0x100000000ULL && (v & 0x7) == 0;
 }
-static BOOL PCWAnyTriggerURL(id obj) {
-    // 只认 NSURL/NSString/容器，绝不对任意对象发 URL 等消息：
-    // 系统截屏 Ditto 预热走 openApplication 路径，参数里混有非对象
-    // 整数/结构体残值，乱发消息会 objc_retain 到 0x2780 之类坏地址崩。
-    if (!PCWLooksLikeObject(obj)) return NO;
+// 只看打开方法的首参、只做浅判断，绝不递归翻 options 字典/数组：
+// 鱿鱼手势开计算器等正常打开的 options 里塞什么都与我们无关，
+// 递归遍历既慢（每个字符串都触发偏好读取）又可能碰到不该碰的对象。
+// 首参只可能是触发 URL（NSURL/URL 字符串）、触发 App 的 bundleId
+// 字符串，或 App 对象（activateApplication: 的 SBApplication）。
+static BOOL PCWFirstArgIsTrigger(void *ptr) {
+    if (!PCWLooksLikeObject(ptr)) return NO;
+    __unsafe_unretained id obj = (__bridge id)ptr;
     if ([obj isKindOfClass:NSURL.class]) return PCWIsTriggerURL(obj);
-    if ([obj isKindOfClass:NSString.class]) return PCWIsTriggerURL([NSURL URLWithString:obj]);
-    if ([obj isKindOfClass:NSDictionary.class]) {
-        for (id v in [(NSDictionary *)obj allValues]) if (PCWAnyTriggerURL(v)) return YES;
+    if ([obj isKindOfClass:NSString.class]) {
+        if ([obj isEqualToString:@"com.ntonia.scrollshottrigger"]) return YES;
+        if ([obj containsString:@"://"]) return PCWIsTriggerURL([NSURL URLWithString:obj]);
+        return NO; // 普通 bundleId 直接放行，不当 URL 解析
     }
-    if ([obj isKindOfClass:NSArray.class]) {
-        for (id v in (NSArray *)obj) if (PCWAnyTriggerURL(v)) return YES;
+    NSString *cn = NSStringFromClass([obj class]);
+    if ([cn hasPrefix:@"SBApplication"] || [cn hasPrefix:@"FBApplication"] || [cn hasPrefix:@"LSApplication"]) {
+        if ([obj respondsToSelector:@selector(bundleIdentifier)]) {
+            __unsafe_unretained id b = [(id)obj bundleIdentifier];
+            if (PCWLooksLikeObject((__bridge void *)b) && [b isKindOfClass:NSString.class])
+                return [b isEqualToString:@"com.ntonia.scrollshottrigger"];
+        }
     }
     return NO;
 }
@@ -415,41 +453,30 @@ static IMP PCWFBOrigFor(id self, SEL _cmd) {
     }
     return NULL;
 }
-static void PCWCallCompletion(id c) {
-    if (PCWLooksLikeObject(c) && [c isKindOfClass:NSClassFromString(@"NSBlock")]) ((void (^)(BOOL))c)(YES);
+static void PCWCallCompletion(void *ptr) {
+    if (!PCWLooksLikeObject(ptr)) return;
+    __unsafe_unretained id c = (__bridge id)ptr;
+    if ([c isKindOfClass:NSClassFromString(@"NSBlock")])
+        // 打开类 completion 多为 (BOOL) 或 (BOOL, NSError *)：多传一个
+        // nil 无害，少传会让 block 读到垃圾寄存器。
+        ((void (^)(BOOL, id))c)(YES, nil);
 }
-static void PCWFBOpenTwoHook(id self, SEL _cmd, id a, id b) {
-    if (PCWAnyTriggerURL(a) || PCWAnyTriggerURL(b)) { PCWURLLog(@"FB open matched %@", NSStringFromSelector(_cmd)); PCWTriggerCapture(@"FB open"); return; }
+static void PCWFBOpenTwoHook(id self, SEL _cmd, void *a, void *b) {
+    if (PCWFirstArgIsTrigger(a)) { PCWURLLog(@"FB open matched %@", NSStringFromSelector(_cmd)); PCWTriggerCapture(@"FB open"); return; }
     IMP orig = PCWFBOrigFor(self, _cmd);
     if (orig) ((PCWGenericTwoIMP)orig)(self, _cmd, a, b);
     else if (gOrigFBOpenTwo) gOrigFBOpenTwo(self, _cmd, a, b);
 }
-typedef void (*PCWGenericThreeIMP)(id, SEL, id, id, id);
+typedef void (*PCWGenericThreeIMP)(id, SEL, void *, void *, void *);
 static PCWGenericThreeIMP gOrigFBOpenThree = NULL;
-static BOOL PCWIsTriggerApp(id obj) {
-    if (!PCWLooksLikeObject(obj)) return NO;
-    if ([obj isKindOfClass:NSString.class]) return [obj isEqualToString:@"com.ntonia.scrollshottrigger"];
-    // 只对已知 App 对象类取 bundleIdentifier，其余（含截屏 Ditto
-    // 预热传入的对象）直接放行，不发任意消息。
-    NSString *cn = NSStringFromClass([obj class]);
-    if ([cn hasPrefix:@"SBApplication"] || [cn hasPrefix:@"FBApplication"] || [cn hasPrefix:@"LSApplication"]) {
-        if ([obj respondsToSelector:@selector(bundleIdentifier)]) {
-            id b = [(id)obj bundleIdentifier];
-            if (PCWLooksLikeObject(b) && [b isKindOfClass:NSString.class])
-                return [b isEqualToString:@"com.ntonia.scrollshottrigger"];
-        }
-        return NO;
-    }
-    return PCWAnyTriggerURL(obj);
-}
-static void PCWFBOpenThreeHook(id self, SEL _cmd, id a, id b, id c) {
-    if (PCWIsTriggerApp(a) || PCWAnyTriggerURL(b)) { PCWURLLog(@"FB open3 matched %@", NSStringFromSelector(_cmd)); PCWTriggerCapture(@"FB open"); PCWCallCompletion(c); return; }
+static void PCWFBOpenThreeHook(id self, SEL _cmd, void *a, void *b, void *c) {
+    if (PCWFirstArgIsTrigger(a)) { PCWURLLog(@"FB open3 matched %@", NSStringFromSelector(_cmd)); PCWTriggerCapture(@"FB open"); PCWCallCompletion(c); return; }
     IMP orig = PCWFBOrigFor(self, _cmd);
     if (orig) ((PCWGenericThreeIMP)orig)(self, _cmd, a, b, c);
     else if (gOrigFBOpenThree) gOrigFBOpenThree(self, _cmd, a, b, c);
 }
-static void PCWFBOpenFourHook(id self, SEL _cmd, id a, id b, id c, id d) {
-    if (PCWAnyTriggerURL(a) || PCWAnyTriggerURL(b) || PCWAnyTriggerURL(c)) { PCWURLLog(@"FB open4 matched %@", NSStringFromSelector(_cmd)); PCWTriggerCapture(@"FB open"); PCWCallCompletion(d); return; }
+static void PCWFBOpenFourHook(id self, SEL _cmd, void *a, void *b, void *c, void *d) {
+    if (PCWFirstArgIsTrigger(a)) { PCWURLLog(@"FB open4 matched %@", NSStringFromSelector(_cmd)); PCWTriggerCapture(@"FB open"); PCWCallCompletion(d); return; }
     IMP orig = PCWFBOrigFor(self, _cmd);
     if (orig) ((PCWGenericFourIMP)orig)(self, _cmd, a, b, c, d);
     else if (gOrigFBOpenFour) gOrigFBOpenFour(self, _cmd, a, b, c, d);
@@ -495,7 +522,7 @@ static BOOL PCWMethodSignatureIsObjectOnly(Method method, NSUInteger expectedArg
     const char *enc = method_getTypeEncoding(method);
     if (!enc) return NO;
     const char *p = enc;
-    // 返回值只接受 void/对象/BOOL（钩子返回 id，nil 即 NO，不会坏寄存器）
+    // 返回值只接受 void/对象/BOOL（钩子返回 void* 原样透传 x0，ARC 不 retain）
     if (*p != 'v' && *p != '@' && *p != 'B') return NO;
     if (!PCWSkipTypeEncoding(&p)) return NO;
     // self 必须是 @、_cmd 必须是 :
@@ -517,9 +544,6 @@ static BOOL PCWMethodSignatureIsObjectOnly(Method method, NSUInteger expectedArg
 // 参数含触发 App/URL 即原地触发不打开 App；其余原样放行。
 // launchApplication* 传 bundleId+BOOL、不含 URL，钩它无用只会崩，已删。
 static NSMutableDictionary<NSString *, NSValue *> *gPCWGenericOrig = nil;
-static BOOL PCWArgsContainTrigger(id a, id b, id c, id d) {
-    return PCWIsTriggerApp(a) || PCWAnyTriggerURL(a) || PCWAnyTriggerURL(b) || PCWAnyTriggerURL(c) || PCWAnyTriggerURL(d);
-}
 static IMP PCWGenericOrigFor(id self, SEL _cmd) {
     for (Class c = [self class]; c; c = class_getSuperclass(c)) {
         NSValue *v = gPCWGenericOrig[[NSString stringWithFormat:@"%@|%@", NSStringFromClass(c), NSStringFromSelector(_cmd)]];
@@ -529,29 +553,36 @@ static IMP PCWGenericOrigFor(id self, SEL _cmd) {
 }
 // 按真实参数个数分钩子：少参方法绝不读多余寄存器（垃圾值会被
 // 当对象 retain 崩，如截屏 Ditto 预热的 0x2780）。
-static id PCWGenericOpenHook1(id self, SEL _cmd, id a) {
-    if (PCWArgsContainTrigger(a, nil, nil, nil)) { PCWURLLog(@"generic open matched %@ %@", NSStringFromClass([self class]), NSStringFromSelector(_cmd)); PCWTriggerCapture(@"generic open"); return nil; }
+// 返回值/参数全 void*：旧版钩子声明返回 id，ARC 会把原方法的
+// void/BOOL 返回寄存器当对象 objc_autoreleaseReturnValue——鱿鱼手势
+// 右滑开 AI 计算器走 activate/open 路径时 x0 残值不是对象，
+// 与 ScrollshotURL 同装即安全模式，关任一都没事（2026-12-29 群反馈）。
+// 现在只看首参是否 ntonia 触发，其余参数与返回值原样透传不碰。
+static void *PCWGenericOpenHook1(id self, SEL _cmd, void *a) {
+    if (PCWFirstArgIsTrigger(a)) { PCWURLLog(@"generic open matched %@ %@", NSStringFromClass([self class]), NSStringFromSelector(_cmd)); PCWTriggerCapture(@"generic open"); return NULL; }
     IMP orig = PCWGenericOrigFor(self, _cmd);
-    return orig ? ((id (*)(id, SEL, id))orig)(self, _cmd, a) : nil;
+    return orig ? ((void *(*)(id, SEL, void *))orig)(self, _cmd, a) : NULL;
 }
-static id PCWGenericOpenHook2(id self, SEL _cmd, id a, id b) {
-    if (PCWArgsContainTrigger(a, b, nil, nil)) { PCWURLLog(@"generic open matched %@ %@", NSStringFromClass([self class]), NSStringFromSelector(_cmd)); PCWTriggerCapture(@"generic open"); PCWCallCompletion(b); return nil; }
+static void *PCWGenericOpenHook2(id self, SEL _cmd, void *a, void *b) {
+    if (PCWFirstArgIsTrigger(a)) { PCWURLLog(@"generic open matched %@ %@", NSStringFromClass([self class]), NSStringFromSelector(_cmd)); PCWTriggerCapture(@"generic open"); if ([NSStringFromSelector(_cmd) containsString:@"completion"]) PCWCallCompletion(b); return NULL; }
     IMP orig = PCWGenericOrigFor(self, _cmd);
-    return orig ? ((id (*)(id, SEL, id, id))orig)(self, _cmd, a, b) : nil;
+    return orig ? ((void *(*)(id, SEL, void *, void *))orig)(self, _cmd, a, b) : NULL;
 }
-static id PCWGenericOpenHook3(id self, SEL _cmd, id a, id b, id c) {
-    if (PCWArgsContainTrigger(a, b, c, nil)) { PCWURLLog(@"generic open matched %@ %@", NSStringFromClass([self class]), NSStringFromSelector(_cmd)); PCWTriggerCapture(@"generic open"); PCWCallCompletion(c); return nil; }
+static void *PCWGenericOpenHook3(id self, SEL _cmd, void *a, void *b, void *c) {
+    if (PCWFirstArgIsTrigger(a)) { PCWURLLog(@"generic open matched %@ %@", NSStringFromClass([self class]), NSStringFromSelector(_cmd)); PCWTriggerCapture(@"generic open"); if ([NSStringFromSelector(_cmd) containsString:@"completion"]) PCWCallCompletion(c); return NULL; }
     IMP orig = PCWGenericOrigFor(self, _cmd);
-    return orig ? ((id (*)(id, SEL, id, id, id))orig)(self, _cmd, a, b, c) : nil;
+    return orig ? ((void *(*)(id, SEL, void *, void *, void *))orig)(self, _cmd, a, b, c) : NULL;
 }
-static id PCWGenericOpenHook4(id self, SEL _cmd, id a, id b, id c, id d) {
-    if (PCWArgsContainTrigger(a, b, c, d)) { PCWURLLog(@"generic open matched %@ %@", NSStringFromClass([self class]), NSStringFromSelector(_cmd)); PCWTriggerCapture(@"generic open"); PCWCallCompletion(d); return nil; }
+static void *PCWGenericOpenHook4(id self, SEL _cmd, void *a, void *b, void *c, void *d) {
+    if (PCWFirstArgIsTrigger(a)) { PCWURLLog(@"generic open matched %@ %@", NSStringFromClass([self class]), NSStringFromSelector(_cmd)); PCWTriggerCapture(@"generic open"); if ([NSStringFromSelector(_cmd) containsString:@"completion"]) PCWCallCompletion(d); return NULL; }
     IMP orig = PCWGenericOrigFor(self, _cmd);
-    return orig ? ((id (*)(id, SEL, id, id, id, id))orig)(self, _cmd, a, b, c, d) : nil;
+    return orig ? ((void *(*)(id, SEL, void *, void *, void *, void *))orig)(self, _cmd, a, b, c, d) : NULL;
 }
 static void PCWInstallGenericOpenHooks(void) {
     if (!gPCWGenericOrig) gPCWGenericOrig = [NSMutableDictionary dictionary];
-    for (NSString *cn in @[@"FBSystemService", @"FBSOpenApplicationService", @"SBApplicationController", @"SBWorkspace", @"FBWorkspace", @"SBUIController", @"SpringBoard", @"SBMainWorkspace", @"SBSceneManager", @"SBApplicationSceneHandle"]) {
+    // 只扫打开服务与激活入口：SBWorkspace/FBWorkspace/SBSceneManager 等
+    // scene 内部路径与 ntonia 触发无关，系统/鱿鱼切换 App 常走，钩了只增冲突面。
+    for (NSString *cn in @[@"FBSystemService", @"FBSOpenApplicationService", @"SBApplicationController", @"SBUIController", @"SpringBoard"]) {
         Class fc = objc_getClass(cn.UTF8String);
         if (!fc) continue;
         unsigned int count = 0;
@@ -567,6 +598,7 @@ static void PCWInstallGenericOpenHooks(void) {
             if (!PCWMethodSignatureIsObjectOnly(methods[i], args)) continue;
             NSString *key = [NSString stringWithFormat:@"%@|%@", cn, sn];
             if (gPCWGenericOrig[key]) continue;
+            if (gPCWFBOrig[key]) continue; // 已被显式 FB 钩子包裹，绝不双层钩同一方法
             gPCWGenericOrig[key] = [NSValue valueWithPointer:(void *)method_getImplementation(methods[i])];
             IMP hook = args == 1 ? (IMP)PCWGenericOpenHook1 : args == 2 ? (IMP)PCWGenericOpenHook2 : args == 3 ? (IMP)PCWGenericOpenHook3 : (IMP)PCWGenericOpenHook4;
             method_setImplementation(methods[i], hook);
@@ -576,9 +608,26 @@ static void PCWInstallGenericOpenHooks(void) {
     }
 }
 
+static BOOL PCWMethodDefinedInClass(Class cls, SEL sel) {
+    unsigned int count = 0;
+    Method *methods = class_copyMethodList(cls, &count);
+    BOOL found = NO;
+    for (unsigned int i = 0; i < count; i++) {
+        if (method_getName(methods[i]) == sel) { found = YES; break; }
+    }
+    free(methods);
+    return found;
+}
 static void PCWHookFB(Class cls, NSString *sn, IMP replacement) {
     Method method = class_getInstanceMethod(cls, sel_registerName(sn.UTF8String));
     if (!method) return;
+    // 继承来的方法绝不在子类名下重复钩：method_setImplementation 改的是
+    // 父类实现，第二次钩会把自己的钩子存成 orig 造成无限递归。
+    // 父类若在钩子名单里，其钩子已覆盖子类实例（orig 沿类链查找）。
+    if (!PCWMethodDefinedInClass(cls, sel_registerName(sn.UTF8String))) {
+        PCWURLLog(@"FB hook skipped (inherited) %@ %@", NSStringFromClass(cls), sn);
+        return;
+    }
     NSUInteger args = [[sn componentsSeparatedByString:@":"] count] - 1;
     if (!PCWMethodSignatureIsObjectOnly(method, args)) {
         PCWURLLog(@"FB hook skipped (non-object args) %@ %@", NSStringFromClass(cls), sn);
