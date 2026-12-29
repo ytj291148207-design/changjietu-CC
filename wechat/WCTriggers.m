@@ -253,7 +253,7 @@ static void WCLongPressReset(void) {
     if (!gWCLongPressArmed || gWCLongPressFired) return;
     CFTimeInterval elapsed = CACurrentMediaTime() - gWCLongPressStart;
     if (!gWCLongPressShown) {
-        if (elapsed < kWCLongPressShowDelay) return; // 还没按稳，不显示
+        if (elapsed < fmin(kWCLongPressShowDelay, gWCLongPressDuration * 0.5)) return; // 还没按稳，不显示（短时长按比例缩短）
         gWCLongPressShown = YES;
         gWCLongPressWindow.hidden = NO;
     }
@@ -275,7 +275,7 @@ static void WCLongPressReset(void) {
 static void WCLongPressBegin(CGPoint origin) {
     WCLongPressReset();
     gWCLongPressArmed = YES;
-    gWCLongPressDuration = round(fmax(1.0, fmin(10.0, WCConfigDouble(@"gestureLongPressSeconds", 3.0))) * 10.0) / 10.0;
+    gWCLongPressDuration = round(fmax(0.1, fmin(10.0, WCConfigDouble(@"gestureLongPressSeconds", 3.0))) * 10.0) / 10.0;
     gWCLongPressStart = CACurrentMediaTime();
     gWCLongPressOrigin = origin;
     UIWindow *key = WCKeyWindow();
