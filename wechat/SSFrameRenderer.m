@@ -172,7 +172,7 @@ static NSString *SSMaskCacheKey(NSString *fileName, NSString *framePath, size_t 
         unichar c = [base characterAtIndex:i];
         BOOL ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
                   (c >= '0' && c <= '9') || c == '-' || c == '_';
-        [safe appendFormat:@"%C", ok ? c : (unichar)'_'];
+        [safe appendFormat:@"%C", (unichar)(ok ? c : '_')];
     }
     return [NSString stringWithFormat:@"%@__%lux%lu_%llu_%lld", safe,
             (unsigned long)w, (unsigned long)h, size, mtime];
