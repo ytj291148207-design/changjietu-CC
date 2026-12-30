@@ -1185,15 +1185,6 @@ static UIImage *PCWSettingsIcon(NSString *name) {
     [folderRow addTarget:self action:@selector(openIconDirectory) forControlEvents:UIControlEventTouchUpInside];
     [sizeCard addArrangedSubview:folderRow];
 
-    UIStackView *resetCard = [self addCard];
-    PCWRowControl *resetRow = [self rowWithIcon:@"ps_refresh"
-                                          title:@"恢复口味默认"
-                                       subtitle:@"震动轻 · 深色不透明按键"
-                                      accessory:nil
-                                        chevron:YES];
-    [resetRow addTarget:self action:@selector(resetTasteTapped) forControlEvents:UIControlEventTouchUpInside];
-    [resetCard addArrangedSubview:resetRow];
-
     [self.stack addArrangedSubview:[self hintView:@"自定义图标素材：把透明的 Icon@3x.png（144×144）或 Icon@2x.png（96×96）放进图标素材目录，返回设置页即可生效。所有口味调整下次长截图立即生效，无需 Respring。"]];
 
     [self reloadUI];
@@ -1301,19 +1292,6 @@ static UIImage *PCWSettingsIcon(NSString *name) {
     slider.value = v;
     for (NSString *kind in [self targetKinds]) PCWConfigSetObject([@"btnAlpha_" stringByAppendingString:kind], @(v / 100.0));
     [self refreshPreview];
-}
-
-- (void)resetTasteTapped {
-    PCWConfigSetObject(@"hapticLevel", @(1));
-    NSDictionary<NSString *, NSString *> *textDefaults = @{@"copy": @"#5EEAD4", @"save": @"#6CB8FF", @"delete": @"#FF6B6B"};
-    for (NSString *kind in @[@"copy", @"save", @"delete"]) {
-        PCWConfigSetObject([@"btnBg_" stringByAppendingString:kind], @"#1C1C1E");
-        PCWConfigSetObject([@"btnText_" stringByAppendingString:kind], textDefaults[kind]);
-        PCWConfigSetObject([@"btnRadius_" stringByAppendingString:kind], @(12.0));
-        PCWConfigSetObject([@"btnAlpha_" stringByAppendingString:kind], @(1.0));
-    }
-    [self reloadUI];
-    [self playHapticLevel:1];
 }
 
 - (void)iconSizeChanged:(UISlider *)slider {
