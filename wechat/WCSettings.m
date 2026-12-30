@@ -856,8 +856,6 @@ UIViewController *WCSettingsViewControllerCreate(void) {
     UIColorWell *_bgWell, *_textWell, *_iconWell;
     WCPillLabel *_bgHexPill, *_textHexPill, *_iconHexPill;
     UISlider *_radiusSlider, *_alphaSlider, *_iconSizeSlider, *_textSizeSlider;
-    UISlider *_cornerSlider;
-    WCPillLabel *_cornerPill;
     WCPillLabel *_radiusPill, *_alphaPill, *_iconSizePill, *_textSizePill;
 }
 
@@ -923,9 +921,6 @@ UIViewController *WCSettingsViewControllerCreate(void) {
     _iconSizePill.text = [NSString stringWithFormat:@"%.0f%%", WCButtonIconScale() * 100.0];
     _textSizeSlider.value = (float)(WCButtonTextScale() * 100.0);
     _textSizePill.text = [NSString stringWithFormat:@"%.0f%%", WCButtonTextScale() * 100.0];
-    CGFloat cornerPt = WCMockupCornerRadiusPt();
-    _cornerSlider.value = (float)cornerPt;
-    _cornerPill.text = cornerPt > 0 ? [NSString stringWithFormat:@"%.0f pt", cornerPt] : @"实测";
 }
 
 - (UISegmentedControl *)segmentedWithItems:(NSArray<NSString *> *)items action:(SEL)action {
@@ -1026,13 +1021,6 @@ UIViewController *WCSettingsViewControllerCreate(void) {
     _textSizePill = [self valuePillWithText:@""];
     [buttonCard addArrangedSubview:[self sliderRow:@"文字大小" slider:_textSizeSlider pill:_textSizePill]];
 
-    // 套壳圆角（pt 自定义，默认 36，0 = 按壳图实测）
-    UIStackView *cornerCard = [self addCard];
-    [cornerCard addArrangedSubview:[self captionView:@"套壳"]];
-    _cornerSlider = [self sliderMin:0 max:80 action:@selector(cornerRadiusChanged:)];
-    _cornerPill = [self valuePillWithText:@""];
-    [cornerCard addArrangedSubview:[self sliderRow:@"套壳圆角" slider:_cornerSlider pill:_cornerPill]];
-
     [self refreshPreview];
 }
 
@@ -1078,13 +1066,6 @@ UIViewController *WCSettingsViewControllerCreate(void) {
     WCConfigSetObject(@"btnTextScale", @(slider.value / 100.0));
     [self refreshPreview];
 }
-- (void)cornerRadiusChanged:(UISlider *)slider {
-    float v = roundf(slider.value);
-    slider.value = v;
-    WCConfigSetObject(@"cornerRadiusPt", @(v));
-    _cornerPill.text = v > 0 ? [NSString stringWithFormat:@"%.0f pt", v] : @"实测";
-}
-
 @end
 
 #pragma mark - Mockup pack import

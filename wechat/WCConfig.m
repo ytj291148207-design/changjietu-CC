@@ -10,11 +10,21 @@ NSString *WCSupportDirectory(void) {
         NSFileManager *fm = NSFileManager.defaultManager;
         NSURL *base = [[fm URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask] firstObject];
         if (!base) base = [[fm URLsForDirectory:NSLibraryDirectory inDomains:NSUserDomainMask] firstObject];
-        // 全局版共享目录（套壳素材包跨 app 共用），不可写时回落沙盒。
-        NSString *shared = @"/var/mobile/Library/ScrollshotCCGlobal";
-        NSString *path = shared;
-        if (![fm createDirectoryAtPath:path withIntermediateDirectories:YES attributes:nil error:NULL] &&
-            ![fm fileExistsAtPath:path]) {
+        // 偏好目录优先：导入的套壳素材包/蒙版缓存重装插件、重装宿主
+        // App 都不丢；写不了回落旧共享目录，再回落沙盒。
+        NSArray<NSString *> *candidates = @[
+            @"/var/mobile/Library/Preferences/ScrollshotCCGlobal",
+            @"/var/mobile/Library/ScrollshotCCGlobal",
+        ];
+        NSString *path = nil;
+        for (NSString *candidate in candidates) {
+            if ([fm createDirectoryAtPath:candidate withIntermediateDirectories:YES attributes:nil error:NULL] ||
+                [fm fileExistsAtPath:candidate]) {
+                path = candidate;
+                break;
+            }
+        }
+        if (!path) {
             path = [base.path stringByAppendingPathComponent:@"ScrollshotCC"];
             [fm createDirectoryAtPath:path withIntermediateDirectories:YES attributes:nil error:NULL];
         }
@@ -163,19 +173,6 @@ CGFloat WCButtonIconScale(void) {
 CGFloat WCButtonTextScale(void) {
     double v = WCConfigDouble(@"btnTextScale", 1.0);
     return (CGFloat)fmax(0.5, fmin(2.0, v));
-}
-
-CGFloat WCMockupCornerRadiusPt(void) {
-    // 预览每帧都会读，配置读取要同步 CFPreferences，缓存 0.5 秒防抖；
-    // 滑杆改完最多半秒后新帧生效。
-    static CGFloat cached = 36.0;
-    static CFTimeInterval cachedAt = 0;
-    CFTimeInterval now = CACurrentMediaTime();
-    if (now - cachedAt >= 0.5) {
-        cachedAt = now;
-        cached = (CGFloat)fmax(0.0, fmin(80.0, WCConfigDouble(@"cornerRadiusPt", 36.0)));
-    }
-    return cached;
 }
 
 // 安全区（开发者模式）：0上写入 1下写入 2右 3左 4匹配带上 5匹配带下，单位%
