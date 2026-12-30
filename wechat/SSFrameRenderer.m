@@ -314,10 +314,12 @@ static void SSErasePreviewPiece(CGContextRef cg, CGImageRef mask,
     CGImageRef piece = SSCrop(mask, srcRect);
     if (!piece) return;
     CGContextSaveGState(cg);
-    CGContextSetBlendMode(cg, kCGBlendModeDestinationOut);
     CGContextSetInterpolationQuality(cg, kCGInterpolationHigh);
+    // 必须用带 blendMode 的绘制：普通 drawInRect: 忽略上下文混合模式、
+    // 按 normal 画，黑+alpha255 的蒙版会被直接涂成黑色矩形（壳外发黑，
+    // 初次预览黑、编辑返回走全图缩放才透明就是这个原因）。
     [[UIImage imageWithCGImage:piece scale:1.0 orientation:UIImageOrientationUp]
-        drawInRect:dstRect];
+        drawInRect:dstRect blendMode:kCGBlendModeDestinationOut alpha:1.0];
     CGContextRestoreGState(cg);
     CGImageRelease(piece);
 }
