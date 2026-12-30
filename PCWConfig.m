@@ -161,19 +161,6 @@ CGFloat PCWButtonTextScale(void) {
     return (CGFloat)fmax(0.5, fmin(2.0, v));
 }
 
-CGFloat PCWMockupCornerRadiusPt(void) {
-    // 预览每帧都会读，配置读取要走文件/CFPreferences，缓存 0.5 秒防抖；
-    // 滑杆改完最多半秒后新帧生效。
-    static CGFloat cached = 36.0;
-    static CFTimeInterval cachedAt = 0;
-    CFTimeInterval now = CACurrentMediaTime();
-    if (now - cachedAt >= 0.5) {
-        cachedAt = now;
-        cached = (CGFloat)fmax(0.0, fmin(80.0, PCWConfigDouble(@"cornerRadiusPt", 36.0)));
-    }
-    return cached;
-}
-
 // 安全区（开发者模式）：0上写入 1下写入 2右 3左 4匹配带上 5匹配带下，单位%
 double SSSafeZonePercent(NSInteger which) {
     static double cached[6] = {25, 25, 3, 0, 14, 86};

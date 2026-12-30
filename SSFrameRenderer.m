@@ -1,5 +1,4 @@
 #import "SSFrameRenderer.h"
-#import "PCWConfig.h"
 #import <CoreGraphics/CoreGraphics.h>
 #import <QuartzCore/QuartzCore.h>
 
@@ -40,6 +39,8 @@ static NSString *SSMockupRoot(void) {
                 [dirs addObject:[base stringByAppendingPathComponent:@"Library/Application Support/ScrollshotCC/Mockups"]];
             }
         }
+        // 偏好目录缓存副本：素材包 deb 重装/卸载间隙也能用，重装不丢。
+        [dirs addObject:@"/var/mobile/Library/Preferences/ScrollshotCC/Mockups"];
         [dirs addObjectsFromArray:@[
             @"/var/jb/Library/Application Support/ScrollshotCC/Mockups",
             @"/Library/Application Support/ScrollshotCC/Mockups"
@@ -142,13 +143,202 @@ static CGImageRef SSCrop(CGImageRef image, CGRect rect) {
     return CGImageCreateWithImageInRect(image, rect);
 }
 
-static CGFloat SSHoleRadius(NSString *fileName, CGImageRef image, int x0, int y0, int x1, int holeH) {
-    // 套壳圆角走口味调节的 pt 自定义（默认 36pt，0 = 直角），不再实测壳图；
-    // 返回壳图像素：pt × 屏幕 scale（3x 时 36pt = 108px，与旧固定值一致）。
-    (void)fileName; (void)image; (void)x0; (void)y0; (void)x1; (void)holeH;
-    CGFloat scale = UIScreen.mainScreen.scale;
-    if (scale <= 0) scale = 3.0;
-    return PCWMockupCornerRadiusPt() * scale;
+#pragma mark - 透明通道蒙版（方壳满屏 / 圆壳跟壳）
+
+// 壳图 PNG 的屏幕开口是透明的，机身轮廓外也是透明的，单看 alpha 分不清；
+// 从屏幕中心在 manifest 屏幕矩形内对 alpha<128 做连通域填充，填到的才是
+// 真开口（刘海/灵动岛不透明，自然被排除）。擦除蒙版 alpha：开口内 = 壳图
+// alpha（抗锯齿边缘半透保留），开口外一律 255。合成时原图先方框满屏画进
+// 屏幕区，再用蒙版 destination-out 擦掉开口外部分，最后壳图盖上——方壳
+// 开口是方的就满屏，圆壳开口是圆的就跟壳，不再猜圆角半径、不用滑杆。
+// 蒙版按素材缓存内存 + 偏好目录落盘，重装插件不丢、不重算；素材文件
+// 大小/mtime 变了自动换新缓存并清同壳旧缓存。
+static NSString *SSMaskCacheDirectory(void) {
+    static NSString *dir = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSFileManager *fm = [NSFileManager defaultManager];
+        NSArray<NSString *> *candidates = @[@"/var/mobile/Library/Preferences/ScrollshotCC/MaskCache"];
+        for (NSString *candidate in candidates) {
+            if ([fm createDirectoryAtPath:candidate withIntermediateDirectories:YES attributes:nil error:NULL] ||
+                [fm fileExistsAtPath:candidate]) {
+                dir = candidate;
+                break;
+            }
+        }
+    });
+    return dir;
+}
+
+static NSCache *SSMaskCache(void) {
+    static NSCache *cache = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        cache = [NSCache new];
+        cache.countLimit = 4;
+    });
+    return cache;
+}
+
+static NSString *SSMaskCacheKey(NSString *fileName, NSString *framePath, size_t w, size_t h) {
+    NSDictionary *attrs = framePath.length
+        ? [[NSFileManager defaultManager] attributesOfItemAtPath:framePath error:nil] : nil;
+    unsigned long long size = [attrs[NSFileSize] unsignedLongLongValue];
+    long long mtime = (long long)[attrs[NSFileModificationDate] timeIntervalSince1970];
+    NSString *base = [[fileName lastPathComponent] stringByDeletingPathExtension];
+    NSMutableString *safe = [NSMutableString string];
+    for (NSUInteger i = 0; i < base.length; i++) {
+        unichar c = [base characterAtIndex:i];
+        BOOL ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                  (c >= '0' && c <= '9') || c == '-' || c == '_';
+        [safe appendFormat:@"%C", ok ? c : (unichar)'_'];
+    }
+    return [NSString stringWithFormat:@"%@__%lux%lu_%llu_%lld", safe,
+            (unsigned long)w, (unsigned long)h, size, mtime];
+}
+
+// 生成擦除蒙版（与壳图同尺寸，黑 + alpha）。开口连通域太小（壳图无透明
+// 开口/开口被半透玻璃盖住 alpha>=128）时返回 NULL，调用方回退方框满屏、
+// 靠壳图覆盖边框，不猜半径。
+static CGImageRef SSCreateEraseMask(CGImageRef frame, int x0, int y0, int x1, int y1) {
+    size_t W = CGImageGetWidth(frame), H = CGImageGetHeight(frame);
+    if (!W || !H || x1 <= x0 || y1 <= y0 ||
+        x0 < 0 || y0 < 0 || x1 > (int)W || y1 > (int)H) return NULL;
+    size_t screenArea = (size_t)(x1 - x0) * (size_t)(y1 - y0);
+    uint8_t *buf = calloc(W * H * 4, 1);
+    uint8_t *visited = calloc(W * H, 1);
+    uint32_t *stack = malloc(screenArea * sizeof(uint32_t));
+    if (!buf || !visited || !stack) {
+        free(buf); free(visited); free(stack);
+        return NULL;
+    }
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(buf, W, H, 8, W * 4, cs,
+                                             kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(cs);
+    if (!ctx) { free(buf); free(visited); free(stack); return NULL; }
+    // bitmap buffer 首行 = 壳图顶行（与旧实测代码同一约定，不翻转）。
+    CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)W, (CGFloat)H), frame);
+    CGContextRelease(ctx);
+
+    int seedX = (x0 + x1) / 2, seedY = (y0 + y1) / 2;
+    if (buf[((size_t)seedY * W + (size_t)seedX) * 4 + 3] >= 128) {
+        seedX = -1;
+        int midY = (y0 + y1) / 2, midX = (x0 + x1) / 2;
+        for (int x = x0; x < x1 && seedX < 0; x++)
+            if (buf[((size_t)midY * W + (size_t)x) * 4 + 3] < 128) { seedX = x; seedY = midY; }
+        for (int y = y0; y < y1 && seedX < 0; y++)
+            if (buf[((size_t)y * W + (size_t)midX) * 4 + 3] < 128) { seedX = midX; seedY = y; }
+        if (seedX < 0) { free(buf); free(visited); free(stack); return NULL; }
+    }
+    size_t sp = 0, count = 0;
+    size_t seed = (size_t)seedY * W + (size_t)seedX;
+    visited[seed] = 1;
+    stack[sp++] = (uint32_t)seed;
+    while (sp > 0) {
+        size_t idx = stack[--sp];
+        count++;
+        long x = (long)(idx % W), y = (long)(idx / W);
+        const long dx[4] = {1, -1, 0, 0}, dy[4] = {0, 0, 1, -1};
+        for (int i = 0; i < 4; i++) {
+            long nx = x + dx[i], ny = y + dy[i];
+            // 只在屏幕矩形内填充：轮廓外透明区永远填不到，不会漏角。
+            if (nx < x0 || nx >= x1 || ny < y0 || ny >= y1) continue;
+            size_t n = (size_t)ny * W + (size_t)nx;
+            if (visited[n] || buf[n * 4 + 3] >= 128) continue;
+            visited[n] = 1;
+            stack[sp++] = (uint32_t)n;
+        }
+    }
+    free(stack);
+    if (count < screenArea / 5) { free(buf); free(visited); return NULL; }
+    for (size_t i = 0; i < W * H; i++) {
+        uint8_t a = buf[i * 4 + 3];
+        buf[i * 4] = 0; buf[i * 4 + 1] = 0; buf[i * 4 + 2] = 0;
+        buf[i * 4 + 3] = visited[i] ? a : 255;
+    }
+    free(visited);
+    cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef outCtx = CGBitmapContextCreate(buf, W, H, 8, W * 4, cs,
+                                                kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(cs);
+    if (!outCtx) { free(buf); return NULL; }
+    CGImageRef mask = CGBitmapContextCreateImage(outCtx);
+    CGContextRelease(outCtx);
+    free(buf);
+    return mask;
+}
+
+static UIImage *SSMockupEraseMask(NSString *fileName, CGImageRef frame,
+                                  int x0, int y0, int x1, int y1) {
+    if (!frame || fileName.length == 0) return nil;
+    size_t W = CGImageGetWidth(frame), H = CGImageGetHeight(frame);
+    NSString *root = SSMockupRoot();
+    NSString *framePath = root.length ? [root stringByAppendingPathComponent:fileName] : nil;
+    NSString *key = SSMaskCacheKey(fileName, framePath, W, H);
+    UIImage *cached = [SSMaskCache() objectForKey:key];
+    if (cached) return cached;
+    NSString *dir = SSMaskCacheDirectory();
+    NSString *path = dir.length
+        ? [[dir stringByAppendingPathComponent:key] stringByAppendingPathExtension:@"png"] : nil;
+    UIImage *img = path ? [UIImage imageWithContentsOfFile:path] : nil;
+    if (img && (size_t)CGImageGetWidth(img.CGImage) == W &&
+        (size_t)CGImageGetHeight(img.CGImage) == H) {
+        [SSMaskCache() setObject:img forKey:key];
+        return img;
+    }
+    CGImageRef mask = SSCreateEraseMask(frame, x0, y0, x1, y1);
+    if (!mask) return nil;
+    img = [UIImage imageWithCGImage:mask scale:1.0 orientation:UIImageOrientationUp];
+    CGImageRelease(mask);
+    if (!img) return nil;
+    [SSMaskCache() setObject:img forKey:key];
+    if (path) {
+        NSData *png = UIImagePNGRepresentation(img);
+        if (png && [png writeToFile:path atomically:YES]) {
+            // 清同壳旧缓存（素材更新后大小/mtime 变了留下的）。
+            NSFileManager *fm = [NSFileManager defaultManager];
+            NSString *prefix = [[key componentsSeparatedByString:@"__"] firstObject];
+            prefix = [prefix stringByAppendingString:@"__"];
+            for (NSString *name in [fm contentsOfDirectoryAtPath:dir error:nil]) {
+                if ([name hasPrefix:prefix] &&
+                    ![name isEqualToString:[path lastPathComponent]])
+                    [fm removeItemAtPath:[dir stringByAppendingPathComponent:name] error:nil];
+            }
+        }
+    }
+    return img;
+}
+
+// 全图合成（raw bitmap，左下原点）：蒙版块 destination-out 擦原图。
+static void SSEraseWithMaskPiece(CGContextRef ctx, CGImageRef mask,
+                                 CGRect srcRect, CGRect dstRect) {
+    if (!mask || srcRect.size.width < 1 || srcRect.size.height < 1 ||
+        dstRect.size.width < 1 || dstRect.size.height < 1) return;
+    CGImageRef piece = SSCrop(mask, srcRect);
+    if (!piece) return;
+    CGContextSaveGState(ctx);
+    CGContextSetBlendMode(ctx, kCGBlendModeDestinationOut);
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+    CGContextDrawImage(ctx, dstRect, piece);
+    CGContextRestoreGState(ctx);
+    CGImageRelease(piece);
+}
+
+// 预览合成（UIKit 左上原点）：同上，走 UIImage 绘制防翻转。
+static void SSErasePreviewPiece(CGContextRef cg, CGImageRef mask,
+                                CGRect srcRect, CGRect dstRect) {
+    if (!mask || srcRect.size.width < 1 || srcRect.size.height < 1 ||
+        dstRect.size.width < 1 || dstRect.size.height < 1) return;
+    CGImageRef piece = SSCrop(mask, srcRect);
+    if (!piece) return;
+    CGContextSaveGState(cg);
+    CGContextSetBlendMode(cg, kCGBlendModeDestinationOut);
+    CGContextSetInterpolationQuality(cg, kCGInterpolationHigh);
+    [[UIImage imageWithCGImage:piece scale:1.0 orientation:UIImageOrientationUp]
+        drawInRect:dstRect];
+    CGContextRestoreGState(cg);
+    CGImageRelease(piece);
 }
 UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName) {
     if (!screenshot || fileName.length == 0) return screenshot;
@@ -199,13 +389,12 @@ UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName) {
     CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
 
     CGFloat footH = (CGFloat)(H - y1);
-    // 1. Screenshot inside the cut-out, clipped to the rounded screen shape.
-    CGFloat radius = SSHoleRadius(fileName, frame, x0, y0, x1, screenH);
+    // 1. 原图方框满屏画进屏幕区，再用透明通道蒙版擦掉开口外（方壳满屏、
+    // 圆壳跟壳）；蒙版拿不到时只方框满屏，靠壳图盖边框，不猜圆角。
+    UIImage *maskImage = SSMockupEraseMask(fileName, frame, x0, y0, x1, y1);
+    CGImageRef mask = maskImage.CGImage;
     CGContextSaveGState(ctx);
-    UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(x0, footH, screenW, longH)
-                                                       cornerRadius:radius];
-    CGContextAddPath(ctx, path.CGPath);
-    CGContextClip(ctx);
+    CGContextClipToRect(ctx, CGRectMake(x0, footH, screenW, longH));
     CGContextDrawImage(ctx, CGRectMake(x0, footH, screenW, longH), shot);
     CGContextRestoreGState(ctx);
 
@@ -217,6 +406,8 @@ UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName) {
     NSInteger railTopY = (NSInteger)(outH - (H - bottomCut)); // top-left coord of bottom band
     NSInteger railL = railTopY - topCut;
     if (railL > 0) {
+        SSEraseWithMaskPiece(ctx, mask, CGRectMake(0, stripY, W, stripH),
+                             CGRectMake(0, (CGFloat)(H - bottomCut), W, (CGFloat)railL));
         CGImageRef rails = SSCrop(frame, CGRectMake(0, stripY, W, stripH));
         CGContextSetInterpolationQuality(ctx, kCGInterpolationNone);
         CGContextDrawImage(ctx, CGRectMake(0, (CGFloat)(H - bottomCut), W, (CGFloat)railL), rails);
@@ -226,6 +417,8 @@ UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName) {
 
     // 3. Static top band over the screenshot: rounded corners + notch / Dynamic Island.
     if (topCut > 0) {
+        SSEraseWithMaskPiece(ctx, mask, CGRectMake(0, 0, W, topCut),
+                             CGRectMake(0, (CGFloat)(outH - topCut), W, (CGFloat)topCut));
         CGImageRef top = SSCrop(frame, CGRectMake(0, 0, W, topCut));
         CGContextDrawImage(ctx, CGRectMake(0, (CGFloat)(outH - topCut), W, (CGFloat)topCut), top);
         CGImageRelease(top);
@@ -234,11 +427,14 @@ UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName) {
     // 4. Static bottom band (rounded corners + home indicator).
     NSInteger bottomH = H - bottomCut;
     if (bottomH > 0) {
+        SSEraseWithMaskPiece(ctx, mask, CGRectMake(0, bottomCut, W, bottomH),
+                             CGRectMake(0, 0, W, (CGFloat)bottomH));
         CGImageRef bottom = SSCrop(frame, CGRectMake(0, bottomCut, W, bottomH));
         CGContextDrawImage(ctx, CGRectMake(0, 0, W, (CGFloat)bottomH), bottom);
         CGImageRelease(bottom);
     }
 
+    (void)maskImage; // 保活蒙版图到擦除全部完成，防 ARC 提前释放
     CGImageRef out = CGBitmapContextCreateImage(ctx);
     CGContextRelease(ctx);
     if (!out) return screenshot;
@@ -287,17 +483,20 @@ UIImage *SSMockupPreviewImage(UIImage *screenshot, NSString *fileName, CGSize ma
         if (stripIH < 2) stripIH = 2;
 
         CGRect hole = CGRectMake(x0 * scale, y0 * scale, screenW * scale, longH * scale);
-        CGFloat radius = SSHoleRadius(fileName, frame, (int)x0, (int)y0, (int)x1, (int)screenH);
-        UIBezierPath *clip = [UIBezierPath bezierPathWithRoundedRect:hole cornerRadius:radius * scale];
+        // 与全图同一蒙版：原图方框满屏，蒙版擦开口外（方壳满屏/圆壳跟壳）。
+        UIImage *maskImage = SSMockupEraseMask(fileName, frame,
+                                               (int)x0, (int)y0, (int)x1, (int)y1);
+        CGImageRef mask = maskImage.CGImage;
         CGContextSaveGState(cg);
-        CGContextAddPath(cg, clip.CGPath);
-        CGContextClip(cg);
+        CGContextClipToRect(cg, hole);
         CGContextSetInterpolationQuality(cg, kCGInterpolationLow);
         [screenshot drawInRect:hole];
         CGContextRestoreGState(cg);
 
         CGFloat railBottom = out.height - bottomH;
         if (railBottom > topH) {
+            SSErasePreviewPiece(cg, mask, CGRectMake(0, stripIY, W, stripIH),
+                                CGRectMake(0, topH, out.width, railBottom - topH));
             CGImageRef rails = SSCrop(frame, CGRectMake(0, stripIY, W, stripIH));
             if (rails) {
                 CGContextSetInterpolationQuality(cg, kCGInterpolationNone);
@@ -307,6 +506,8 @@ UIImage *SSMockupPreviewImage(UIImage *screenshot, NSString *fileName, CGSize ma
             }
         }
         if (topCut > 0) {
+            SSErasePreviewPiece(cg, mask, CGRectMake(0, 0, W, topCut),
+                                CGRectMake(0, 0, out.width, topH));
             CGImageRef top = SSCrop(frame, CGRectMake(0, 0, W, topCut));
             if (top) {
                 [[UIImage imageWithCGImage:top scale:1.0 orientation:UIImageOrientationUp]
@@ -315,6 +516,8 @@ UIImage *SSMockupPreviewImage(UIImage *screenshot, NSString *fileName, CGSize ma
             }
         }
         if (H - bottomCut > 0) {
+            SSErasePreviewPiece(cg, mask, CGRectMake(0, bottomCut, W, H - bottomCut),
+                                CGRectMake(0, out.height - bottomH, out.width, bottomH));
             CGImageRef bottom = SSCrop(frame, CGRectMake(0, bottomCut, W, H - bottomCut));
             if (bottom) {
                 [[UIImage imageWithCGImage:bottom scale:1.0 orientation:UIImageOrientationUp]
@@ -322,6 +525,7 @@ UIImage *SSMockupPreviewImage(UIImage *screenshot, NSString *fileName, CGSize ma
                 CGImageRelease(bottom);
             }
         }
+        (void)maskImage; // 保活蒙版图到擦除全部完成
         CGContextSetInterpolationQuality(cg, kCGInterpolationHigh);
     }];
 }

@@ -26,7 +26,5 @@ UIImage *PCWButtonIcon(NSString *kind, CGFloat pointSize);
 UIColor *PCWButtonIconColor(NSString *kind);
 CGFloat PCWButtonIconScale(void);
 CGFloat PCWButtonTextScale(void);
-// 套壳圆角（pt，默认 36，范围 0–80；0 = 直角）
-CGFloat PCWMockupCornerRadiusPt(void);
 
 NS_ASSUME_NONNULL_END
