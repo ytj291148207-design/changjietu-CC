@@ -1,6 +1,7 @@
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
 #import <QuartzCore/QuartzCore.h>
+#import <AudioToolbox/AudioToolbox.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "WCShared.h"
 #import "WCConfig.h"
@@ -883,7 +884,9 @@ UIViewController *WCSettingsViewControllerCreate(void) {
     config.imagePadding = 2.5;
     config.contentInsets = NSDirectionalEdgeInsetsMake(4.0, 2.0, 4.0, 2.0);
     config.cornerStyle = UIButtonConfigurationCornerStyleFixed;
-    config.background.cornerRadius = WCButtonCornerRadius(kind);
+    UIBackgroundConfiguration *bg = config.background;
+    bg.cornerRadius = WCButtonCornerRadius(kind);
+    config.background = bg;
     config.baseBackgroundColor = [WCButtonBackgroundColor(kind) colorWithAlphaComponent:WCButtonBackgroundAlpha(kind)];
     config.baseForegroundColor = WCButtonTextColor(kind);
     config.titleTextAttributesTransformer = ^NSDictionary<NSAttributedStringKey, id> *(NSDictionary<NSAttributedStringKey, id> *incoming) {
@@ -895,7 +898,7 @@ UIViewController *WCSettingsViewControllerCreate(void) {
 }
 
 - (UIButton *)previewButton:(NSString *)title kind:(NSString *)kind {
-    UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
     button.translatesAutoresizingMaskIntoConstraints = NO;
     [button.heightAnchor constraintEqualToConstant:34.0].active = YES;
     button.layer.shadowColor = UIColor.blackColor.CGColor;
@@ -956,6 +959,7 @@ UIViewController *WCSettingsViewControllerCreate(void) {
     UISlider *slider = [UISlider new];
     slider.minimumValue = min;
     slider.maximumValue = max;
+    slider.continuous = YES;
     [slider addTarget:self action:action forControlEvents:UIControlEventValueChanged];
     return slider;
 }
@@ -1024,37 +1028,39 @@ UIViewController *WCSettingsViewControllerCreate(void) {
     _targetSeg = [self segmentedWithItems:@[@"全部", @"复制", @"保存", @"删除"] action:@selector(targetChanged:)];
     _targetSeg.selectedSegmentIndex = 0;
     [buttonCard addArrangedSubview:[self insetView:_targetSeg horizontal:kWCWRowPadX vertical:4.0]];
+    [buttonCard addArrangedSubview:[self hintView:@"选「全部」一次改三个键，选单个键只改它自己。"]];
 
-    _bgWell = [UIColorWell new]; _bgHexPill = [self valuePillWithText:@""];
+    _bgWell = [UIColorWell new]; _bgWell.supportsAlpha = NO; _bgHexPill = [self valuePillWithText:@""];
     [_bgWell addTarget:self action:@selector(bgColorChanged:) forControlEvents:UIControlEventValueChanged];
     UIStackView *bgAccessory = [[UIStackView alloc] initWithArrangedSubviews:@[_bgHexPill, _bgWell]];
     bgAccessory.axis = UILayoutConstraintAxisHorizontal; bgAccessory.spacing = 8.0; bgAccessory.alignment = UIStackViewAlignmentCenter;
     [buttonCard addArrangedSubview:[self rowWithIcon:@"ps_palette" title:@"背景颜色" subtitle:nil accessory:bgAccessory]];
 
-    _textWell = [UIColorWell new]; _textHexPill = [self valuePillWithText:@""];
+    _textWell = [UIColorWell new]; _textWell.supportsAlpha = NO; _textHexPill = [self valuePillWithText:@""];
     [_textWell addTarget:self action:@selector(textColorChanged:) forControlEvents:UIControlEventValueChanged];
     UIStackView *textAccessory = [[UIStackView alloc] initWithArrangedSubviews:@[_textHexPill, _textWell]];
     textAccessory.axis = UILayoutConstraintAxisHorizontal; textAccessory.spacing = 8.0; textAccessory.alignment = UIStackViewAlignmentCenter;
     [buttonCard addArrangedSubview:[self rowWithIcon:@"ps_palette" title:@"文字颜色" subtitle:nil accessory:textAccessory]];
 
-    _iconWell = [UIColorWell new]; _iconHexPill = [self valuePillWithText:@""];
+    _iconWell = [UIColorWell new]; _iconWell.supportsAlpha = NO; _iconHexPill = [self valuePillWithText:@""];
     [_iconWell addTarget:self action:@selector(iconColorChanged:) forControlEvents:UIControlEventValueChanged];
     UIStackView *iconAccessory = [[UIStackView alloc] initWithArrangedSubviews:@[_iconHexPill, _iconWell]];
     iconAccessory.axis = UILayoutConstraintAxisHorizontal; iconAccessory.spacing = 8.0; iconAccessory.alignment = UIStackViewAlignmentCenter;
     [buttonCard addArrangedSubview:[self rowWithIcon:@"ps_palette" title:@"图标颜色" subtitle:nil accessory:iconAccessory]];
 
-    _radiusSlider = [self sliderMin:0 max:17 action:@selector(radiusChanged:)];
-    _radiusPill = [self valuePillWithText:@""];
-    [buttonCard addArrangedSubview:[self sliderRow:@"背景圆弧" slider:_radiusSlider pill:_radiusPill]];
-    _alphaSlider = [self sliderMin:20 max:100 action:@selector(alphaChanged:)];
-    _alphaPill = [self valuePillWithText:@""];
-    [buttonCard addArrangedSubview:[self sliderRow:@"背景不透明度" slider:_alphaSlider pill:_alphaPill]];
     _iconSizeSlider = [self sliderMin:50 max:200 action:@selector(iconSizeChanged:)];
     _iconSizePill = [self valuePillWithText:@""];
     [buttonCard addArrangedSubview:[self sliderRow:@"图标大小" slider:_iconSizeSlider pill:_iconSizePill]];
     _textSizeSlider = [self sliderMin:50 max:200 action:@selector(textSizeChanged:)];
     _textSizePill = [self valuePillWithText:@""];
     [buttonCard addArrangedSubview:[self sliderRow:@"文字大小" slider:_textSizeSlider pill:_textSizePill]];
+    _radiusSlider = [self sliderMin:0 max:17 action:@selector(radiusChanged:)];
+    _radiusPill = [self valuePillWithText:@""];
+    [buttonCard addArrangedSubview:[self sliderRow:@"背景圆弧" slider:_radiusSlider pill:_radiusPill]];
+    _alphaSlider = [self sliderMin:0 max:100 action:@selector(alphaChanged:)];
+    _alphaPill = [self valuePillWithText:@""];
+    [buttonCard addArrangedSubview:[self sliderRow:@"背景不透明度" slider:_alphaSlider pill:_alphaPill]];
+    [buttonCard addArrangedSubview:[self hintView:@"默认背景完全不透明，看得最清楚；想透出底下画面就往左拉。圆弧拉满是胶囊形，拉到 0 是直角。"]];
 
     [self refreshPreview];
 }
@@ -1062,10 +1068,13 @@ UIViewController *WCSettingsViewControllerCreate(void) {
 - (void)hapticChanged:(UISegmentedControl *)seg {
     WCConfigSetObject(@"hapticLevel", @(seg.selectedSegmentIndex));
     NSInteger level = seg.selectedSegmentIndex;
+    if (level >= 4) { AudioServicesPlaySystemSound(4095); return; }
     if (level >= 1 && level <= 3) {
         UIImpactFeedbackStyle style = level == 1 ? UIImpactFeedbackStyleLight :
                                       level == 2 ? UIImpactFeedbackStyleMedium : UIImpactFeedbackStyleHeavy;
-        [[[UIImpactFeedbackGenerator alloc] initWithStyle:style] impactOccurred];
+        UIImpactFeedbackGenerator *gen = [[UIImpactFeedbackGenerator alloc] initWithStyle:style];
+        [gen prepare];
+        [gen impactOccurred];
     }
 }
 - (void)displayChanged:(UISegmentedControl *)seg {
@@ -1074,31 +1083,38 @@ UIViewController *WCSettingsViewControllerCreate(void) {
 }
 - (void)targetChanged:(__unused UISegmentedControl *)seg { [self refreshPreview]; }
 - (void)bgColorChanged:(UIColorWell *)well {
+    if (!well.selectedColor) return;
     for (NSString *kind in [self targetKinds]) WCConfigSetObject([@"btnBg_" stringByAppendingString:kind], WCHexFromColor(well.selectedColor));
     [self refreshPreview];
 }
 - (void)textColorChanged:(UIColorWell *)well {
+    if (!well.selectedColor) return;
     for (NSString *kind in [self targetKinds]) WCConfigSetObject([@"btnText_" stringByAppendingString:kind], WCHexFromColor(well.selectedColor));
     [self refreshPreview];
 }
 - (void)iconColorChanged:(UIColorWell *)well {
+    if (!well.selectedColor) return;
     for (NSString *kind in [self targetKinds]) WCConfigSetObject([@"btnIcon_" stringByAppendingString:kind], WCHexFromColor(well.selectedColor));
     [self refreshPreview];
 }
 - (void)radiusChanged:(UISlider *)slider {
-    for (NSString *kind in [self targetKinds]) WCConfigSetObject([@"btnRadius_" stringByAppendingString:kind], @(slider.value));
+    float v = roundf(slider.value); slider.value = v;
+    for (NSString *kind in [self targetKinds]) WCConfigSetObject([@"btnRadius_" stringByAppendingString:kind], @(v));
     [self refreshPreview];
 }
 - (void)alphaChanged:(UISlider *)slider {
-    for (NSString *kind in [self targetKinds]) WCConfigSetObject([@"btnAlpha_" stringByAppendingString:kind], @(slider.value / 100.0));
+    float v = roundf(slider.value); slider.value = v;
+    for (NSString *kind in [self targetKinds]) WCConfigSetObject([@"btnAlpha_" stringByAppendingString:kind], @(v / 100.0));
     [self refreshPreview];
 }
 - (void)iconSizeChanged:(UISlider *)slider {
-    WCConfigSetObject(@"btnIconScale", @(slider.value / 100.0));
+    float v = roundf(slider.value); slider.value = v;
+    WCConfigSetObject(@"btnIconScale", @(v / 100.0));
     [self refreshPreview];
 }
 - (void)textSizeChanged:(UISlider *)slider {
-    WCConfigSetObject(@"btnTextScale", @(slider.value / 100.0));
+    float v = roundf(slider.value); slider.value = v;
+    WCConfigSetObject(@"btnTextScale", @(v / 100.0));
     [self refreshPreview];
 }
 - (void)customPositionChanged:(UISwitch *)sender { WCConfigSetObject(@"monitorCustom", @(sender.isOn ? 1 : 0)); }

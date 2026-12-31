@@ -201,7 +201,7 @@ static WCMonitorController *gWCMonitorController = nil;
 }
 
 - (UIButton *)button:(NSString *)title kind:(NSString *)kind action:(SEL)action {
-    UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
     button.accessibilityIdentifier = kind;
     [self restyleButton:button title:title kind:kind];
     [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
@@ -213,28 +213,30 @@ static WCMonitorController *gWCMonitorController = nil;
     BOOL busyTitle = [title containsString:@"…"] || [title isEqualToString:@"重试"];
     UIButtonConfiguration *config = [UIButtonConfiguration filledButtonConfiguration];
     config.title = (mode == 1 && !busyTitle) ? nil : title;
-    config.image = (mode == 2) ? nil : WCButtonIcon(kind, (mode == 1 ? 24.0 : 18.0) * WCButtonIconScale());
+    config.image = (busyTitle || mode == 2) ? nil : WCButtonIcon(kind, (mode == 1 ? 20.0 : 13.0) * WCButtonIconScale());
     config.imagePlacement = NSDirectionalRectEdgeLeading;
-    config.imagePadding = 4.0;
+    config.imagePadding = 2.5;
     config.contentInsets = NSDirectionalEdgeInsetsMake(4.0, 2.0, 4.0, 2.0);
     config.cornerStyle = UIButtonConfigurationCornerStyleFixed;
-    config.background.cornerRadius = MAX(16.0, WCButtonCornerRadius(kind));
+    UIBackgroundConfiguration *bg = config.background;
+    bg.cornerRadius = WCButtonCornerRadius(kind);
+    config.background = bg;
     config.baseBackgroundColor = [WCButtonBackgroundColor(kind) colorWithAlphaComponent:WCButtonBackgroundAlpha(kind)];
     config.baseForegroundColor = WCButtonTextColor(kind);
     UIColor *iconColor = WCButtonIconColor(kind);
     config.imageColorTransformer = ^UIColor *(__unused UIColor *incoming) { return iconColor; };
     config.titleLineBreakMode = NSLineBreakByClipping;
-    CGFloat fontSize = 15.0 * WCButtonTextScale();
+    CGFloat fontSize = 10.5 * WCButtonTextScale();
     config.titleTextAttributesTransformer = ^NSDictionary<NSAttributedStringKey, id> *(NSDictionary<NSAttributedStringKey, id> *incoming) {
         NSMutableDictionary<NSAttributedStringKey, id> *out = [incoming mutableCopy];
-        out[NSFontAttributeName] = [UIFont systemFontOfSize:fontSize weight:UIFontWeightBold];
+        out[NSFontAttributeName] = [UIFont systemFontOfSize:fontSize weight:UIFontWeightSemibold];
         return out;
     };
     button.configuration = config;
     button.enabled = YES;
     button.alpha = 1.0;
     button.layer.shadowColor = UIColor.blackColor.CGColor;
-    button.layer.shadowOpacity = 0.18;
+    button.layer.shadowOpacity = 0.28;
     button.layer.shadowRadius = 6.0;
     button.layer.shadowOffset = CGSizeMake(0, 2);
 }
