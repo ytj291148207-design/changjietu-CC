@@ -857,6 +857,9 @@ UIViewController *WCSettingsViewControllerCreate(void) {
     WCPillLabel *_bgHexPill, *_textHexPill, *_iconHexPill;
     UISlider *_radiusSlider, *_alphaSlider, *_iconSizeSlider, *_textSizeSlider;
     WCPillLabel *_radiusPill, *_alphaPill, *_iconSizePill, *_textSizePill;
+    UISwitch *_customSwitch, *_buttonCustomSwitch;
+    UISlider *_previewSizeSlider, *_buttonSizeSlider;
+    WCPillLabel *_previewSizePill, *_buttonSizePill;
 }
 
 - (NSArray<NSString *> *)targetKinds {
@@ -983,6 +986,34 @@ UIViewController *WCSettingsViewControllerCreate(void) {
     _displaySeg.selectedSegmentIndex = MAX(0, MIN(2, WCConfigInteger(@"btnDisplayMode", 0)));
     [hapticCard addArrangedSubview:[self insetView:_displaySeg horizontal:kWCWRowPadX vertical:4.0]];
 
+    // 监控窗位置（同越狱版）
+    UIStackView *positionCard = [self addCard];
+    [positionCard addArrangedSubview:[self captionView:@"监控窗位置"]];
+    _customSwitch = [UISwitch new];
+    _customSwitch.onTintColor = UIColor.systemGreenColor;
+    _customSwitch.on = WCConfigInteger(@"monitorCustom", 0) != 0;
+    [_customSwitch addTarget:self action:@selector(customPositionChanged:) forControlEvents:UIControlEventValueChanged];
+    [positionCard addArrangedSubview:[self rowWithIcon:@"ps_widget" title:@"预览自定义位置" subtitle:@"开启后长按预览窗拖动" accessory:_customSwitch]];
+    _previewSizePill = [self valuePillWithText:@"100%"];
+    _previewSizeSlider = [self sliderMin:60 max:120 action:@selector(previewSizeChanged:)];
+    _previewSizeSlider.continuous = YES;
+    CGFloat pScale = MAX(0.6, MIN(1.2, WCConfigDouble(@"previewScale", 1.0)));
+    _previewSizeSlider.value = (float)(pScale * 100.0);
+    _previewSizePill.text = [NSString stringWithFormat:@"%.0f%%", pScale * 100.0];
+    [positionCard addArrangedSubview:[self sliderRow:@"预览大小" slider:_previewSizeSlider pill:_previewSizePill]];
+    _buttonCustomSwitch = [UISwitch new];
+    _buttonCustomSwitch.onTintColor = UIColor.systemGreenColor;
+    _buttonCustomSwitch.on = WCConfigInteger(@"buttonCustom", 0) != 0;
+    [_buttonCustomSwitch addTarget:self action:@selector(buttonCustomChanged:) forControlEvents:UIControlEventValueChanged];
+    [positionCard addArrangedSubview:[self rowWithIcon:@"ps_widget" title:@"按键自定义位置" subtitle:@"开启后长按任意按键拖动整组" accessory:_buttonCustomSwitch]];
+    _buttonSizePill = [self valuePillWithText:@"100%"];
+    _buttonSizeSlider = [self sliderMin:60 max:120 action:@selector(buttonSizeChanged:)];
+    _buttonSizeSlider.continuous = YES;
+    CGFloat bScale = MAX(0.6, MIN(1.2, WCConfigDouble(@"buttonScale", 1.0)));
+    _buttonSizeSlider.value = (float)(bScale * 100.0);
+    _buttonSizePill.text = [NSString stringWithFormat:@"%.0f%%", bScale * 100.0];
+    [positionCard addArrangedSubview:[self sliderRow:@"按键大小" slider:_buttonSizeSlider pill:_buttonSizePill]];
+
     // 按键外观
     UIStackView *buttonCard = [self addCard];
     [buttonCard addArrangedSubview:[self captionView:@"监控窗按键"]];
@@ -1065,6 +1096,18 @@ UIViewController *WCSettingsViewControllerCreate(void) {
 - (void)textSizeChanged:(UISlider *)slider {
     WCConfigSetObject(@"btnTextScale", @(slider.value / 100.0));
     [self refreshPreview];
+}
+- (void)customPositionChanged:(UISwitch *)sender { WCConfigSetObject(@"monitorCustom", @(sender.isOn ? 1 : 0)); }
+- (void)buttonCustomChanged:(UISwitch *)sender { WCConfigSetObject(@"buttonCustom", @(sender.isOn ? 1 : 0)); }
+- (void)previewSizeChanged:(UISlider *)slider {
+    float v = roundf(slider.value); slider.value = v;
+    WCConfigSetObject(@"previewScale", @(v / 100.0));
+    _previewSizePill.text = [NSString stringWithFormat:@"%.0f%%", v];
+}
+- (void)buttonSizeChanged:(UISlider *)slider {
+    float v = roundf(slider.value); slider.value = v;
+    WCConfigSetObject(@"buttonScale", @(v / 100.0));
+    _buttonSizePill.text = [NSString stringWithFormat:@"%.0f%%", v];
 }
 @end
 

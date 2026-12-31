@@ -83,7 +83,12 @@ static WCMonitorWindow *gWCMonitorWindow = nil;
 static WCMonitorController *gWCMonitorController = nil;
 
 
-@implementation WCMonitorController
+@implementation WCMonitorController {
+    CGPoint _previewDragStart, _previewDragOrigin, _previewDragCurrent;
+    BOOL _previewDragging;
+    CGPoint _buttonDragStart, _buttonDragOrigin, _buttonDragCurrent;
+    BOOL _buttonDragging;
+}
 
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -99,6 +104,12 @@ static WCMonitorController *gWCMonitorController = nil;
     // scroll view instead of being swallowed by the monitor window.
     self.previewView.userInteractionEnabled = YES;
     [self.previewView addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(previewTapped)]];
+    // 自定义位置：长按拖动（同越狱版 0.35s）。监控窗 hitTest 只放行
+    // 预览/按键，触摸不落宿主滚动；长按默认 cancelsTouchesInView，
+    // 拖完松手不会误触发预览点按/按键点击。未开启时手势直接返回。
+    UILongPressGestureRecognizer *previewPan = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(previewPanned:)];
+    previewPan.minimumPressDuration = 0.35;
+    [self.previewView addGestureRecognizer:previewPan];
     [self.view addSubview:self.previewView];
 
     self.loadingLabel = [UILabel new];
@@ -116,6 +127,74 @@ static WCMonitorController *gWCMonitorController = nil;
     [self.view addSubview:self.duplicateButton];
     [self.view addSubview:self.saveButton];
     [self.view addSubview:self.deleteButton];
+    for (UIButton *b in @[self.duplicateButton, self.saveButton, self.deleteButton]) {
+        UILongPressGestureRecognizer *bp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(buttonsPanned:)];
+        bp.minimumPressDuration = 0.35;
+        [b addGestureRecognizer:bp];
+    }
+}
+
+// 拖动中只改内存中的当前原点并 relayout，松手才写一次配置
+// （CFPreferences 同步不进拖动/采集热路径，不拖 60fps）。
+- (void)previewPanned:(UILongPressGestureRecognizer *)pan {
+    if (!WCConfigInteger(@"monitorCustom", 0)) return;
+    if (pan.state == UIGestureRecognizerStateBegan) {
+        _previewDragOrigin = self.previewView.frame.origin;
+        _previewDragCurrent = _previewDragOrigin;
+        _previewDragStart = [pan locationInView:self.view];
+        _previewDragging = YES;
+    }
+    if (!_previewDragging) return;
+    CGPoint loc = [pan locationInView:self.view];
+    CGRect bounds = self.view.bounds;
+    UIEdgeInsets safe = self.view.safeAreaInsets;
+    CGFloat pScale = MAX(0.6, MIN(1.2, WCConfigDouble(@"previewScale", 1.0)));
+    CGFloat previewW = 132.0 * pScale, previewH = 264.0 * pScale;
+    CGPoint origin = CGPointMake(_previewDragOrigin.x + loc.x - _previewDragStart.x,
+                                 _previewDragOrigin.y + loc.y - _previewDragStart.y);
+    origin.x = MAX(4.0, MIN(origin.x, CGRectGetWidth(bounds) - previewW - 4.0));
+    origin.y = MAX(safe.top + 4.0, MIN(origin.y, CGRectGetHeight(bounds) - safe.bottom - previewH - 4.0));
+    _previewDragCurrent = origin;
+    [self.view setNeedsLayout];
+    if (pan.state == UIGestureRecognizerStateEnded ||
+        pan.state == UIGestureRecognizerStateCancelled ||
+        pan.state == UIGestureRecognizerStateFailed) {
+        _previewDragging = NO;
+        WCConfigSetObject(@"monitorX", @(origin.x / MAX(1.0, CGRectGetWidth(bounds) - previewW)));
+        WCConfigSetObject(@"monitorY", @(origin.y / MAX(1.0, CGRectGetHeight(bounds) - previewH)));
+        [self.view setNeedsLayout];
+    }
+}
+
+- (void)buttonsPanned:(UILongPressGestureRecognizer *)pan {
+    if (!WCConfigInteger(@"buttonCustom", 0)) return;
+    if (pan.state == UIGestureRecognizerStateBegan) {
+        _buttonDragOrigin = self.deleteButton.frame.origin;
+        _buttonDragCurrent = _buttonDragOrigin;
+        _buttonDragStart = [pan locationInView:self.view];
+        _buttonDragging = YES;
+    }
+    if (!_buttonDragging) return;
+    CGPoint loc = [pan locationInView:self.view];
+    CGRect bounds = self.view.bounds;
+    UIEdgeInsets safe = self.view.safeAreaInsets;
+    CGFloat bScale = MAX(0.6, MIN(1.2, WCConfigDouble(@"buttonScale", 1.0)));
+    CGFloat buttonW = 64.0 * bScale, buttonH = 44.0 * bScale, buttonGap = 10.0;
+    CGFloat totalH = buttonH * 3.0 + buttonGap * 2.0;
+    CGPoint origin = CGPointMake(_buttonDragOrigin.x + loc.x - _buttonDragStart.x,
+                                 _buttonDragOrigin.y + loc.y - _buttonDragStart.y);
+    origin.x = MAX(4.0, MIN(origin.x, CGRectGetWidth(bounds) - buttonW - 4.0));
+    origin.y = MAX(safe.top + 4.0, MIN(origin.y, CGRectGetHeight(bounds) - safe.bottom - totalH - 4.0));
+    _buttonDragCurrent = origin;
+    [self.view setNeedsLayout];
+    if (pan.state == UIGestureRecognizerStateEnded ||
+        pan.state == UIGestureRecognizerStateCancelled ||
+        pan.state == UIGestureRecognizerStateFailed) {
+        _buttonDragging = NO;
+        WCConfigSetObject(@"buttonX", @(origin.x / MAX(1.0, CGRectGetWidth(bounds))));
+        WCConfigSetObject(@"buttonY", @(origin.y / MAX(1.0, CGRectGetHeight(bounds))));
+        [self.view setNeedsLayout];
+    }
 }
 
 - (UIButton *)button:(NSString *)title kind:(NSString *)kind action:(SEL)action {
@@ -180,18 +259,39 @@ static WCMonitorController *gWCMonitorController = nil;
     [super viewDidLayoutSubviews];
     CGRect bounds = self.view.bounds;
     UIEdgeInsets safe = self.view.safeAreaInsets;
-    CGFloat previewW = 132.0, previewH = 264.0;
-    CGFloat buttonW = 64.0, buttonH = 44.0, buttonGap = 10.0;
+    CGFloat pScale = MAX(0.6, MIN(1.2, WCConfigDouble(@"previewScale", 1.0)));
+    CGFloat bScale = MAX(0.6, MIN(1.2, WCConfigDouble(@"buttonScale", 1.0)));
+    CGFloat previewW = 132.0 * pScale, previewH = 264.0 * pScale;
+    CGFloat buttonW = 64.0 * bScale, buttonH = 44.0 * bScale, buttonGap = 10.0;
     CGFloat side = 10.0, bottom = 10.0;
     CGFloat x = side;
     CGFloat y = CGRectGetHeight(bounds) - safe.bottom - bottom - previewH;
-    y = MAX(safe.top + 6.0, y);
+    if (_previewDragging) {
+        x = _previewDragCurrent.x;
+        y = _previewDragCurrent.y;
+    } else if (WCConfigInteger(@"monitorCustom", 0) && WCConfigObject(@"monitorX")) {
+        x = WCConfigDouble(@"monitorX", 0) * MAX(1.0, CGRectGetWidth(bounds) - previewW);
+        y = WCConfigDouble(@"monitorY", 0) * MAX(1.0, CGRectGetHeight(bounds) - previewH);
+    }
+    x = MAX(4.0, MIN(x, CGRectGetWidth(bounds) - previewW - 4.0));
+    y = MAX(safe.top + 4.0, MIN(y, CGRectGetHeight(bounds) - safe.bottom - previewH - 4.0));
     self.previewView.frame = CGRectMake(x, y, previewW, previewH);
     self.loadingLabel.frame = self.previewView.frame;
-    // Delete / copy / save stacked vertically on the right of the preview.
-    CGFloat bx = x + previewW + 2.0;
+    // Delete / copy / save stacked vertically on the right of the preview;
+    // preview dragged to the right edge flips the group to its left.
     CGFloat totalButtonsH = buttonH * 3.0 + buttonGap * 2.0;
+    CGFloat bx = x + previewW + 2.0;
+    if (bx + buttonW > CGRectGetWidth(bounds) - 4.0) bx = x - buttonW - 2.0;
     CGFloat by = y + (previewH - totalButtonsH) / 2.0;
+    if (_buttonDragging) {
+        bx = _buttonDragCurrent.x;
+        by = _buttonDragCurrent.y;
+    } else if (WCConfigInteger(@"buttonCustom", 0) && WCConfigObject(@"buttonX")) {
+        bx = WCConfigDouble(@"buttonX", 0) * CGRectGetWidth(bounds);
+        by = WCConfigDouble(@"buttonY", 0) * CGRectGetHeight(bounds);
+    }
+    bx = MAX(4.0, MIN(bx, CGRectGetWidth(bounds) - buttonW - 4.0));
+    by = MAX(safe.top + 4.0, MIN(by, CGRectGetHeight(bounds) - safe.bottom - totalButtonsH - 4.0));
     self.deleteButton.frame = CGRectMake(bx, by, buttonW, buttonH);
     self.duplicateButton.frame = CGRectMake(bx, by + buttonH + buttonGap, buttonW, buttonH);
     self.saveButton.frame = CGRectMake(bx, by + (buttonH + buttonGap) * 2.0, buttonW, buttonH);
