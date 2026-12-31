@@ -168,8 +168,10 @@ static WCMonitorController *gWCMonitorController = nil;
 
 - (void)buttonsPanned:(UILongPressGestureRecognizer *)pan {
     if (!WCConfigInteger(@"buttonCustom", 0)) return;
+    BOOL vertical = WCConfigInteger(@"buttonLayout", 0) == 1;
     if (pan.state == UIGestureRecognizerStateBegan) {
-        _buttonDragOrigin = self.deleteButton.frame.origin;
+        // 整组原点：竖排取最上键、横排取最左键
+        _buttonDragOrigin = vertical ? self.deleteButton.frame.origin : self.duplicateButton.frame.origin;
         _buttonDragCurrent = _buttonDragOrigin;
         _buttonDragStart = [pan locationInView:self.view];
         _buttonDragging = YES;
@@ -180,10 +182,11 @@ static WCMonitorController *gWCMonitorController = nil;
     UIEdgeInsets safe = self.view.safeAreaInsets;
     CGFloat bScale = MAX(0.6, MIN(1.2, WCConfigDouble(@"buttonScale", 1.0)));
     CGFloat buttonW = 64.0 * bScale, buttonH = 44.0 * bScale, buttonGap = 10.0;
-    CGFloat totalH = buttonH * 3.0 + buttonGap * 2.0;
+    CGFloat totalW = vertical ? buttonW : buttonW * 3.0 + buttonGap * 2.0;
+    CGFloat totalH = vertical ? buttonH * 3.0 + buttonGap * 2.0 : buttonH;
     CGPoint origin = CGPointMake(_buttonDragOrigin.x + loc.x - _buttonDragStart.x,
                                  _buttonDragOrigin.y + loc.y - _buttonDragStart.y);
-    origin.x = MAX(4.0, MIN(origin.x, CGRectGetWidth(bounds) - buttonW - 4.0));
+    origin.x = MAX(4.0, MIN(origin.x, CGRectGetWidth(bounds) - totalW - 4.0));
     origin.y = MAX(safe.top + 4.0, MIN(origin.y, CGRectGetHeight(bounds) - safe.bottom - totalH - 4.0));
     _buttonDragCurrent = origin;
     [self.view setNeedsLayout];
@@ -263,9 +266,14 @@ static WCMonitorController *gWCMonitorController = nil;
     CGFloat bScale = MAX(0.6, MIN(1.2, WCConfigDouble(@"buttonScale", 1.0)));
     CGFloat previewW = 132.0 * pScale, previewH = 264.0 * pScale;
     CGFloat buttonW = 64.0 * bScale, buttonH = 44.0 * bScale, buttonGap = 10.0;
+    BOOL vertical = WCConfigInteger(@"buttonLayout", 0) == 1;
+    CGFloat groupW = vertical ? buttonW : buttonW * 3.0 + buttonGap * 2.0;
+    CGFloat groupH = vertical ? buttonH * 3.0 + buttonGap * 2.0 : buttonH;
     CGFloat side = 10.0, bottom = 10.0;
+    // 横排默认按键在预览下方，默认位置预留整组高度不溢出底边
+    CGFloat panelH = vertical ? previewH : previewH + 8.0 + buttonH;
     CGFloat x = side;
-    CGFloat y = CGRectGetHeight(bounds) - safe.bottom - bottom - previewH;
+    CGFloat y = CGRectGetHeight(bounds) - safe.bottom - bottom - panelH;
     if (_previewDragging) {
         x = _previewDragCurrent.x;
         y = _previewDragCurrent.y;
@@ -277,12 +285,18 @@ static WCMonitorController *gWCMonitorController = nil;
     y = MAX(safe.top + 4.0, MIN(y, CGRectGetHeight(bounds) - safe.bottom - previewH - 4.0));
     self.previewView.frame = CGRectMake(x, y, previewW, previewH);
     self.loadingLabel.frame = self.previewView.frame;
-    // Delete / copy / save stacked vertically on the right of the preview;
-    // preview dragged to the right edge flips the group to its left.
-    CGFloat totalButtonsH = buttonH * 3.0 + buttonGap * 2.0;
-    CGFloat bx = x + previewW + 2.0;
-    if (bx + buttonW > CGRectGetWidth(bounds) - 4.0) bx = x - buttonW - 2.0;
-    CGFloat by = y + (previewH - totalButtonsH) / 2.0;
+    CGFloat bx, by;
+    if (vertical) {
+        // 竖排在预览右侧，预览拖到右边缘整组翻到左侧
+        bx = x + previewW + 2.0;
+        if (bx + buttonW > CGRectGetWidth(bounds) - 4.0) bx = x - buttonW - 2.0;
+        by = y + (previewH - groupH) / 2.0;
+    } else {
+        // 横排在预览下方左对齐；下方放不下翻到预览上方，右溢出贴边左移
+        bx = x;
+        by = y + previewH + 8.0;
+        if (by + buttonH > CGRectGetHeight(bounds) - safe.bottom - 4.0) by = y - 8.0 - buttonH;
+    }
     if (_buttonDragging) {
         bx = _buttonDragCurrent.x;
         by = _buttonDragCurrent.y;
@@ -290,11 +304,17 @@ static WCMonitorController *gWCMonitorController = nil;
         bx = WCConfigDouble(@"buttonX", 0) * CGRectGetWidth(bounds);
         by = WCConfigDouble(@"buttonY", 0) * CGRectGetHeight(bounds);
     }
-    bx = MAX(4.0, MIN(bx, CGRectGetWidth(bounds) - buttonW - 4.0));
-    by = MAX(safe.top + 4.0, MIN(by, CGRectGetHeight(bounds) - safe.bottom - totalButtonsH - 4.0));
-    self.deleteButton.frame = CGRectMake(bx, by, buttonW, buttonH);
-    self.duplicateButton.frame = CGRectMake(bx, by + buttonH + buttonGap, buttonW, buttonH);
-    self.saveButton.frame = CGRectMake(bx, by + (buttonH + buttonGap) * 2.0, buttonW, buttonH);
+    bx = MAX(4.0, MIN(bx, CGRectGetWidth(bounds) - groupW - 4.0));
+    by = MAX(safe.top + 4.0, MIN(by, CGRectGetHeight(bounds) - safe.bottom - groupH - 4.0));
+    if (vertical) {
+        self.deleteButton.frame = CGRectMake(bx, by, buttonW, buttonH);
+        self.duplicateButton.frame = CGRectMake(bx, by + buttonH + buttonGap, buttonW, buttonH);
+        self.saveButton.frame = CGRectMake(bx, by + (buttonH + buttonGap) * 2.0, buttonW, buttonH);
+    } else {
+        self.duplicateButton.frame = CGRectMake(bx, by, buttonW, buttonH);
+        self.saveButton.frame = CGRectMake(bx + buttonW + buttonGap, by, buttonW, buttonH);
+        self.deleteButton.frame = CGRectMake(bx + (buttonW + buttonGap) * 2.0, by, buttonW, buttonH);
+    }
 }
 
 - (void)previewTapped { WCMonitorPreviewTapped(); }

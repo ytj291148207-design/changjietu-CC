@@ -858,6 +858,7 @@ UIViewController *WCSettingsViewControllerCreate(void) {
     UISlider *_radiusSlider, *_alphaSlider, *_iconSizeSlider, *_textSizeSlider;
     WCPillLabel *_radiusPill, *_alphaPill, *_iconSizePill, *_textSizePill;
     UISwitch *_customSwitch, *_buttonCustomSwitch;
+    UISegmentedControl *_layoutSeg;
     UISlider *_previewSizeSlider, *_buttonSizeSlider;
     WCPillLabel *_previewSizePill, *_buttonSizePill;
 }
@@ -1013,6 +1014,9 @@ UIViewController *WCSettingsViewControllerCreate(void) {
     _buttonSizeSlider.value = (float)(bScale * 100.0);
     _buttonSizePill.text = [NSString stringWithFormat:@"%.0f%%", bScale * 100.0];
     [positionCard addArrangedSubview:[self sliderRow:@"按键大小" slider:_buttonSizeSlider pill:_buttonSizePill]];
+    _layoutSeg = [self segmentedWithItems:@[@"按键横排", @"按键竖排"] action:@selector(layoutChanged:)];
+    _layoutSeg.selectedSegmentIndex = MAX(0, MIN(1, WCConfigInteger(@"buttonLayout", 0)));
+    [positionCard addArrangedSubview:[self insetView:_layoutSeg horizontal:kWCWRowPadX vertical:4.0]];
 
     // 按键外观
     UIStackView *buttonCard = [self addCard];
@@ -1099,6 +1103,7 @@ UIViewController *WCSettingsViewControllerCreate(void) {
 }
 - (void)customPositionChanged:(UISwitch *)sender { WCConfigSetObject(@"monitorCustom", @(sender.isOn ? 1 : 0)); }
 - (void)buttonCustomChanged:(UISwitch *)sender { WCConfigSetObject(@"buttonCustom", @(sender.isOn ? 1 : 0)); }
+- (void)layoutChanged:(UISegmentedControl *)seg { WCConfigSetObject(@"buttonLayout", @(seg.selectedSegmentIndex)); }
 - (void)previewSizeChanged:(UISlider *)slider {
     float v = roundf(slider.value); slider.value = v;
     WCConfigSetObject(@"previewScale", @(v / 100.0));
