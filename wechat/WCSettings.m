@@ -758,7 +758,7 @@ UIViewController *WCSettingsViewControllerCreate(void) {
     }
 
     if (!pack) {
-        self.mockupRow.subtitleLabel.text = @"未导入套壳素材包（点按查看说明）";
+        self.mockupRow.subtitleLabel.text = @"未导入套壳素材（点按查看说明）";
         return;
     }
     NSString *title = @"未选择（点按选择机型）";
@@ -788,7 +788,7 @@ UIViewController *WCSettingsViewControllerCreate(void) {
 - (void)mockupTapped {
     if (!SSMockupPackInstalled()) {
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"未导入套壳素材包"
-                                                                         message:@"请先点下方「导入套壳素材包」选择素材包 zip（204 款真机套壳）。长截图套壳素材包-1.0.zip 由插件提供。"
+                                                                         message:@"请先点下方「导入套壳素材包」选择素材包 zip（204 款真机套壳），导入后存到 /var/mobile/截图工具/滚动长截图素材 与越狱版共用；也可把素材直接放进该目录。"
                                                                   preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
         [alert addAction:[UIAlertAction actionWithTitle:@"去导入" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
@@ -1099,20 +1099,82 @@ BOOL WCImportMockupPackAtURL(NSURL *zipURL, NSString **outMessage) {
             }
         }
     }
+    // cfg 布局素材包（素材名文件夹/png+cfg，无 manifest）也认：收集含
+    // png+cfg 的文件夹，导入后与 manifest 布局同目录共存。
+    NSMutableArray<NSString *> *cfgFolders = [NSMutableArray array];
     if (!manifestDir) {
+        NSMutableArray<NSString *> *scanRoots = [NSMutableArray arrayWithObject:tmp];
+        for (NSString *name in [fm contentsOfDirectoryAtPath:tmp error:nil]) {
+            NSString *child = [tmp stringByAppendingPathComponent:name];
+            BOOL isDir = NO;
+            if ([fm fileExistsAtPath:child isDirectory:&isDir] && isDir)
+                [scanRoots addObject:child];
+        }
+        for (NSString *scanRoot in scanRoots) {
+            for (NSString *name in [fm contentsOfDirectoryAtPath:scanRoot error:nil]) {
+                if ([name hasPrefix:@"."]) continue;
+                NSString *child = [scanRoot stringByAppendingPathComponent:name];
+                BOOL isDir = NO;
+                if (![fm fileExistsAtPath:child isDirectory:&isDir] || !isDir) continue;
+                BOOL hasPNG = NO, hasCFG = NO;
+                for (NSString *file in [fm contentsOfDirectoryAtPath:child error:nil]) {
+                    NSString *ext = file.pathExtension.lowercaseString;
+                    if ([ext isEqualToString:@"png"]) hasPNG = YES;
+                    else if ([ext isEqualToString:@"cfg"]) hasCFG = YES;
+                }
+                if (hasPNG && hasCFG) [cfgFolders addObject:child];
+            }
+            if (cfgFolders.count) break;
+        }
+    }
+    if (!manifestDir && !cfgFolders.count) {
         [fm removeItemAtPath:tmp error:nil];
-        if (outMessage) *outMessage = @"压缩包里没有找到套壳素材清单（manifest.json）";
+        if (outMessage) *outMessage = @"压缩包里没有找到套壳素材（manifest.json 或 png+cfg 素材文件夹）";
         return NO;
     }
-    NSString *dest = [support stringByAppendingPathComponent:@"Mockups"];
-    [fm removeItemAtPath:dest error:nil];
+    // 新导入优先落统一目录 /var/mobile/截图工具/滚动长截图素材（与越狱版
+    // 共用一份）；合并写入不整夹删除，cfg 素材文件夹保留。写不了回落
+    // 偏好目录 Mockups（旧位置，查找兜底仍认）。
+    NSString *shared = @"/var/mobile/截图工具/滚动长截图素材";
+    NSString *fallback = [support stringByAppendingPathComponent:@"Mockups"];
+    BOOL sharedOK = [fm createDirectoryAtPath:shared
+                  withIntermediateDirectories:YES attributes:nil error:nil] ||
+                    [fm isWritableFileAtPath:shared];
+    NSArray<NSString *> *dests = sharedOK ? @[shared, fallback] : @[fallback];
+    BOOL imported = NO;
     NSError *moveError = nil;
-    if (![fm moveItemAtPath:manifestDir toPath:dest error:&moveError]) {
-        [fm removeItemAtPath:tmp error:nil];
+    for (NSString *dest in dests) {
+        if (![fm createDirectoryAtPath:dest withIntermediateDirectories:YES
+                            attributes:nil error:&moveError] &&
+            ![fm fileExistsAtPath:dest]) continue;
+        BOOL ok = YES;
+        if (manifestDir) {
+            // 先拷素材文件、manifest 最后落（中途失败不留半截清单抢优先级）。
+            NSMutableArray<NSString *> *names =
+                [[fm contentsOfDirectoryAtPath:manifestDir error:nil] mutableCopy];
+            [names removeObject:@"manifest.json"];
+            [names addObject:@"manifest.json"];
+            for (NSString *name in names) {
+                if ([name hasPrefix:@"."]) continue;
+                NSString *src = [manifestDir stringByAppendingPathComponent:name];
+                NSString *dst = [dest stringByAppendingPathComponent:name];
+                [fm removeItemAtPath:dst error:nil];
+                if (![fm copyItemAtPath:src toPath:dst error:&moveError]) { ok = NO; break; }
+            }
+        } else {
+            for (NSString *folder in cfgFolders) {
+                NSString *dst = [dest stringByAppendingPathComponent:folder.lastPathComponent];
+                [fm removeItemAtPath:dst error:nil];
+                if (![fm copyItemAtPath:folder toPath:dst error:&moveError]) { ok = NO; break; }
+            }
+        }
+        if (ok) { imported = YES; break; }
+    }
+    [fm removeItemAtPath:tmp error:nil];
+    if (!imported) {
         if (outMessage) *outMessage = moveError.localizedDescription ?: @"写入失败";
         return NO;
     }
-    [fm removeItemAtPath:tmp error:nil];
     SSMockupInvalidate();
     if (outMessage) *outMessage = nil;
     return YES;

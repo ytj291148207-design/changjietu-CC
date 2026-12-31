@@ -1,6 +1,7 @@
 #import "SSFrameRenderer.h"
 #import <CoreGraphics/CoreGraphics.h>
 #import <QuartzCore/QuartzCore.h>
+#import <ImageIO/ImageIO.h>
 
 #import "WCConfig.h"
 
@@ -18,18 +19,222 @@ void SSMockupInvalidate(void) {
     gSSMockupList = nil;
 }
 
+
+// 统一素材目录（夕熙定）：/var/mobile/截图工具/滚动长截图素材，排第一；
+// 旧候选目录保留兜底，已装素材包/已导入不丢。两种布局都认：
+// ① manifest.json + 平铺 PNG + thumbs/（长截图素材包）；
+// ② 素材名文件夹/frame.png+frame.cfg（截图工具 cfg 布局，quad 屏幕区）。
+static NSString *const kSSSharedMockupDir = @"/var/mobile/截图工具/滚动长截图素材";
+static NSArray<NSString *> *SSMockupDirs(void);
+static NSString *SSMockupRoot(void);
+static NSDictionary *SSManifest(void);
+
+static BOOL SSParseCfgScreenRect(NSString *cfgPath, CGSize pngSize, CGRect *outRect) {
+    NSString *text = [NSString stringWithContentsOfFile:cfgPath
+                                               encoding:NSUTF8StringEncoding error:nil];
+    if (!text.length || pngSize.width < 16 || pngSize.height < 16) return NO;
+    // 去注释（# 与 // 到行尾），与截图工具 STParseCFG 同口径。
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    for (NSString *line in [text componentsSeparatedByCharactersInSet:
+                            [NSCharacterSet newlineCharacterSet]]) {
+        NSString *s = line;
+        NSRange hash = [s rangeOfString:@"#"];
+        if (hash.location != NSNotFound) s = [s substringToIndex:hash.location];
+        NSRange slash = [s rangeOfString:@"//"];
+        if (slash.location != NSNotFound) s = [s substringToIndex:slash.location];
+        [lines addObject:s];
+    }
+    NSString *clean = [lines componentsJoinedByString:@"\n"];
+    double minX = 0, minY = 0, maxX = 0, maxY = 0;
+    BOOL ok = NO;
+    NSRegularExpression *re = [NSRegularExpression
+        regularExpressionWithPattern:@"([A-Za-z_]+)\\s*[=:]\\s*([0-9]+(?:\\.[0-9]*)?)(?:\\s*[, ]\\s*([0-9]+(?:\\.[0-9]*)?))?"
+                             options:0 error:nil];
+    NSArray<NSTextCheckingResult *> *matches =
+        [re matchesInString:clean options:0 range:NSMakeRange(0, clean.length)];
+    if (matches.count) {
+        NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *fields = [NSMutableDictionary dictionary];
+        for (NSTextCheckingResult *m in matches) {
+            NSString *key = [[clean substringWithRange:[m rangeAtIndex:1]]
+                             stringByReplacingOccurrencesOfString:@"_" withString:@""].lowercaseString;
+            double v1 = [clean substringWithRange:[m rangeAtIndex:2]].doubleValue;
+            NSMutableArray<NSNumber *> *vals = [NSMutableArray arrayWithObject:@(v1)];
+            if ([m rangeAtIndex:3].location != NSNotFound)
+                [vals addObject:@([clean substringWithRange:[m rangeAtIndex:3]].doubleValue)];
+            fields[key] = vals;
+        }
+        NSArray<NSNumber *> *tl = fields[@"tl"] ?: fields[@"topleft"] ?: fields[@"lt"];
+        NSArray<NSNumber *> *tr = fields[@"tr"] ?: fields[@"topright"] ?: fields[@"rt"];
+        NSArray<NSNumber *> *br = fields[@"br"] ?: fields[@"bottomright"] ?: fields[@"rb"];
+        NSArray<NSNumber *> *bl = fields[@"bl"] ?: fields[@"bottomleft"] ?: fields[@"lb"];
+        if (tl.count == 2 && tr.count == 2 && br.count == 2 && bl.count == 2) {
+            // 长图合成按轴对齐屏幕区走，取 quad 包围矩形；开口形状由透明
+            // 通道蒙版跟壳，透视素材近似处理。
+            minX = MIN(MIN(tl[0].doubleValue, tr[0].doubleValue),
+                       MIN(br[0].doubleValue, bl[0].doubleValue));
+            maxX = MAX(MAX(tl[0].doubleValue, tr[0].doubleValue),
+                       MAX(br[0].doubleValue, bl[0].doubleValue));
+            minY = MIN(MIN(tl[1].doubleValue, tr[1].doubleValue),
+                       MIN(br[1].doubleValue, bl[1].doubleValue));
+            maxY = MAX(MAX(tl[1].doubleValue, tr[1].doubleValue),
+                       MAX(br[1].doubleValue, bl[1].doubleValue));
+            ok = YES;
+        } else if (fields[@"x"].count && fields[@"y"].count &&
+                   (fields[@"width"].count || fields[@"w"].count) &&
+                   (fields[@"height"].count || fields[@"h"].count)) {
+            minX = fields[@"x"][0].doubleValue;
+            minY = fields[@"y"][0].doubleValue;
+            maxX = minX + (fields[@"width"] ?: fields[@"w"])[0].doubleValue;
+            maxY = minY + (fields[@"height"] ?: fields[@"h"])[0].doubleValue;
+            ok = YES;
+        }
+    } else {
+        // 裸 8 数：tl tr br bl 依次 x,y。
+        NSRegularExpression *numRe = [NSRegularExpression
+            regularExpressionWithPattern:@"[0-9]+(?:\\.[0-9]*)?" options:0 error:nil];
+        NSArray<NSTextCheckingResult *> *nums =
+            [numRe matchesInString:clean options:0 range:NSMakeRange(0, clean.length)];
+        if (nums.count == 8) {
+            double v[8];
+            for (NSInteger i = 0; i < 8; i++)
+                v[i] = [clean substringWithRange:nums[(NSUInteger)i].range].doubleValue;
+            minX = MIN(MIN(v[0], v[2]), MIN(v[4], v[6]));
+            maxX = MAX(MAX(v[0], v[2]), MAX(v[4], v[6]));
+            minY = MIN(MIN(v[1], v[3]), MIN(v[5], v[7]));
+            maxY = MAX(MAX(v[1], v[3]), MAX(v[5], v[7]));
+            ok = YES;
+        }
+    }
+    if (!ok) return NO;
+    minX = MAX(0, MIN(minX, pngSize.width - 1));
+    minY = MAX(0, MIN(minY, pngSize.height - 1));
+    maxX = MAX(minX + 1, MIN(maxX, pngSize.width));
+    maxY = MAX(minY + 1, MIN(maxY, pngSize.height));
+    if (maxX - minX < 16 || maxY - minY < 16) return NO;
+    if (outRect) *outRect = CGRectMake(minX, minY, maxX - minX, maxY - minY);
+    return YES;
+}
+
+static CGSize SSPNGPixelSize(NSString *path) {
+    CGImageSourceRef src = CGImageSourceCreateWithURL(
+        (__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
+    if (!src) return CGSizeZero;
+    NSDictionary *info = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(src, 0, NULL));
+    CFRelease(src);
+    return CGSizeMake([info[(__bridge NSString *)kCGImagePropertyPixelWidth] doubleValue],
+                      [info[(__bridge NSString *)kCGImagePropertyPixelHeight] doubleValue]);
+}
+
+// 扫描各候选目录下的 cfg 布局素材（素材名文件夹/png+cfg），按目录优先级
+// 先到先得、同名文件夹不重复。返回 key=「文件夹/PNG名」-> 合成 manifest 项。
+static NSDictionary<NSString *, NSDictionary *> *SSCfgMockupItems(void) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSMutableDictionary<NSString *, NSDictionary *> *items = [NSMutableDictionary dictionary];
+    NSMutableSet<NSString *> *seenFolders = [NSMutableSet set];
+    for (NSString *dir in SSMockupDirs()) {
+        NSArray<NSString *> *entries = [[fm contentsOfDirectoryAtPath:dir error:nil]
+            sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
+        for (NSString *folder in entries) {
+            if ([folder hasPrefix:@"."] || [folder isEqualToString:@"thumbs"]) continue;
+            if ([seenFolders containsObject:folder]) continue;
+            NSString *folderPath = [dir stringByAppendingPathComponent:folder];
+            BOOL isDir = NO;
+            if (![fm fileExistsAtPath:folderPath isDirectory:&isDir] || !isDir) continue;
+            NSMutableArray<NSString *> *pngs = [NSMutableArray array];
+            NSMutableArray<NSString *> *cfgs = [NSMutableArray array];
+            for (NSString *name in [[fm contentsOfDirectoryAtPath:folderPath error:nil]
+                                     sortedArrayUsingSelector:@selector(localizedStandardCompare:)]) {
+                if ([name hasPrefix:@"."]) continue;
+                NSString *ext = name.pathExtension.lowercaseString;
+                if ([ext isEqualToString:@"png"]) [pngs addObject:name];
+                else if ([ext isEqualToString:@"cfg"]) [cfgs addObject:name];
+            }
+            if (!pngs.count || !cfgs.count) continue;
+            // 配对口径同截图工具：frame.png/frame.cfg 优先，其次同名，最后首个。
+            NSString *pngName = nil, *cfgName = nil;
+            if ([pngs containsObject:@"frame.png"] && [cfgs containsObject:@"frame.cfg"]) {
+                pngName = @"frame.png"; cfgName = @"frame.cfg";
+            }
+            if (!pngName) {
+                for (NSString *p in pngs) {
+                    for (NSString *c in cfgs) {
+                        if ([c.stringByDeletingPathExtension
+                                isEqualToString:p.stringByDeletingPathExtension]) {
+                            pngName = p; cfgName = c; break;
+                        }
+                    }
+                    if (pngName) break;
+                }
+            }
+            if (!pngName) { pngName = pngs.firstObject; cfgName = cfgs.firstObject; }
+            NSString *pngPath = [folderPath stringByAppendingPathComponent:pngName];
+            CGSize size = SSPNGPixelSize(pngPath);
+            CGRect screen = CGRectZero;
+            if (!SSParseCfgScreenRect([folderPath stringByAppendingPathComponent:cfgName],
+                                      size, &screen)) continue;
+            [seenFolders addObject:folder];
+            NSString *family = [folder containsString:@"iPad"] ? @"iPad"
+                : ([folder containsString:@"iPhone"] ? @"iPhone" : @"");
+            NSString *key = [folder stringByAppendingPathComponent:pngName];
+            items[key] = @{
+                @"model": folder, @"color": @"", @"family": family,
+                @"size": @[@((NSInteger)lrint(size.width)), @((NSInteger)lrint(size.height))],
+                @"screen": @[@((NSInteger)lrint(CGRectGetMinX(screen))),
+                             @((NSInteger)lrint(CGRectGetMinY(screen))),
+                             @((NSInteger)lrint(CGRectGetMaxX(screen))),
+                             @((NSInteger)lrint(CGRectGetMaxY(screen)))],
+                @"path": pngPath, @"cfg": @YES,
+            };
+        }
+    }
+    return items;
+}
+
+// manifest 布局项补绝对路径；cfg 布局项合并进来（key 带斜杠不冲突）。
+static NSDictionary *SSMergedManifest(NSDictionary *manifest, NSString *root) {
+    NSMutableDictionary *merged = [NSMutableDictionary dictionary];
+    for (NSString *key in manifest) {
+        id value = manifest[key];
+        if (![value isKindOfClass:[NSDictionary class]]) continue;
+        NSMutableDictionary *item = [value mutableCopy];
+        if (root.length) {
+            item[@"path"] = [root stringByAppendingPathComponent:key];
+            item[@"thumbPath"] = [[root stringByAppendingPathComponent:@"thumbs"]
+                                  stringByAppendingPathComponent:key];
+        }
+        merged[key] = item;
+    }
+    NSDictionary *cfgItems = SSCfgMockupItems();
+    for (NSString *key in cfgItems)
+        if (!merged[key]) merged[key] = cfgItems[key];
+    return merged;
+}
+
+static NSString *SSMockupFramePath(NSString *fileName) {
+    NSDictionary *item = SSManifest()[fileName];
+    NSString *path = [item[@"path"] isKindOfClass:[NSString class]] ? item[@"path"] : nil;
+    if (path.length) return path;
+    NSString *root = SSMockupRoot();
+    return root.length ? [root stringByAppendingPathComponent:fileName] : nil;
+}
+
+static NSArray<NSString *> *SSMockupDirs(void) {
+    // 统一目录第一；支持目录（偏好目录，重装不丢）/旧共享目录/沙盒里
+    // 已导入的素材包继续认，不逼用户重新导入。
+    NSMutableArray<NSString *> *dirs = [NSMutableArray arrayWithObject:kSSSharedMockupDir];
+    [dirs addObject:[WCSupportDirectory() stringByAppendingPathComponent:@"Mockups"]];
+    [dirs addObject:@"/var/mobile/Library/ScrollshotCCGlobal/Mockups"];
+    NSURL *base = [[NSFileManager defaultManager]
+        URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
+    if (base) [dirs addObject:[base.path stringByAppendingPathComponent:@"ScrollshotCC/Mockups"]];
+    return dirs;
+}
+
+// manifest 布局根目录：候选目录里第一个有 manifest.json 的（统一目录优先）。
 static NSString *SSMockupRoot(void) {
     if (!gSSMockupRootChecked) {
         gSSMockupRootChecked = YES;
-        // 支持目录已迁偏好目录（重装不丢）；旧共享目录/沙盒里已导入的
-        // 素材包继续认，不逼用户重新导入。
-        NSMutableArray<NSString *> *dirs = [NSMutableArray arrayWithObject:
-            [WCSupportDirectory() stringByAppendingPathComponent:@"Mockups"]];
-        [dirs addObject:@"/var/mobile/Library/ScrollshotCCGlobal/Mockups"];
-        NSURL *base = [[NSFileManager defaultManager]
-            URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
-        if (base) [dirs addObject:[base.path stringByAppendingPathComponent:@"ScrollshotCC/Mockups"]];
-        for (NSString *dir in dirs) {
+        for (NSString *dir in SSMockupDirs()) {
             if ([[NSFileManager defaultManager] fileExistsAtPath:[dir stringByAppendingPathComponent:@"manifest.json"]]) {
                 gSSMockupRoot = dir;
                 break;
@@ -40,7 +245,7 @@ static NSString *SSMockupRoot(void) {
 }
 
 BOOL SSMockupPackInstalled(void) {
-    return SSMockupRoot().length > 0;
+    return SSManifest().count > 0;
 }
 
 static NSDictionary *SSManifest(void) {
@@ -49,7 +254,8 @@ static NSDictionary *SSManifest(void) {
         NSString *path = root.length ? [root stringByAppendingPathComponent:@"manifest.json"] : nil;
         NSData *data = path ? [NSData dataWithContentsOfFile:path] : nil;
         id json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
-        gSSManifest = [json isKindOfClass:[NSDictionary class]] ? json : @{};
+        gSSManifest = SSMergedManifest(
+            [json isKindOfClass:[NSDictionary class]] ? json : @{}, root);
     }
     return gSSManifest;
 }
@@ -102,9 +308,28 @@ UIImage *SSMockupThumbnail(NSString *fileName) {
     });
     UIImage *cached = [cache objectForKey:fileName];
     if (cached) return cached;
-    NSString *root = SSMockupRoot();
-    NSString *path = root.length ? [[root stringByAppendingPathComponent:@"thumbs"] stringByAppendingPathComponent:fileName] : nil;
-    UIImage *img = path ? [UIImage imageWithContentsOfFile:path] : nil;
+    NSDictionary *item = SSManifest()[fileName];
+    NSString *path = [item[@"thumbPath"] isKindOfClass:[NSString class]] ? item[@"thumbPath"] : nil;
+    UIImage *img = path.length ? [UIImage imageWithContentsOfFile:path] : nil;
+    if (!img) {
+        // cfg 布局无 thumbs：用 ImageIO 现场生成缩略图，不整图解码。
+        NSString *framePath = SSMockupFramePath(fileName);
+        CGImageSourceRef src = framePath.length ? CGImageSourceCreateWithURL(
+            (__bridge CFURLRef)[NSURL fileURLWithPath:framePath], NULL) : NULL;
+        if (src) {
+            NSDictionary *opts = @{
+                (__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+                (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize: @240,
+            };
+            CGImageRef thumb = CGImageSourceCreateThumbnailAtIndex(
+                src, 0, (__bridge CFDictionaryRef)opts);
+            if (thumb) {
+                img = [UIImage imageWithCGImage:thumb];
+                CGImageRelease(thumb);
+            }
+            CFRelease(src);
+        }
+    }
     if (img) [cache setObject:img forKey:fileName];
     return img;
 }
@@ -112,9 +337,8 @@ UIImage *SSMockupThumbnail(NSString *fileName) {
 static UIImage *SSMockupFrame(NSString *fileName) {
     UIImage *cached = [SSFrameCache() objectForKey:fileName];
     if (cached) return cached;
-    NSString *root = SSMockupRoot();
-    NSString *path = root.length ? [root stringByAppendingPathComponent:fileName] : nil;
-    UIImage *img = path ? [UIImage imageWithContentsOfFile:path] : nil;
+    NSString *path = SSMockupFramePath(fileName);
+    UIImage *img = path.length ? [UIImage imageWithContentsOfFile:path] : nil;
     if (img) [SSFrameCache() setObject:img forKey:fileName];
     return img;
 }
@@ -166,7 +390,8 @@ static NSString *SSMaskCacheKey(NSString *fileName, NSString *framePath, size_t 
         ? [[NSFileManager defaultManager] attributesOfItemAtPath:framePath error:nil] : nil;
     unsigned long long size = [attrs[NSFileSize] unsignedLongLongValue];
     long long mtime = (long long)[attrs[NSFileModificationDate] timeIntervalSince1970];
-    NSString *base = [[fileName lastPathComponent] stringByDeletingPathExtension];
+    NSString *base = [fileName stringByDeletingPathExtension];
+    base = [base stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
     NSMutableString *safe = [NSMutableString string];
     for (NSUInteger i = 0; i < base.length; i++) {
         unichar c = [base characterAtIndex:i];
@@ -254,8 +479,7 @@ static UIImage *SSMockupEraseMask(NSString *fileName, CGImageRef frame,
                                   int x0, int y0, int x1, int y1) {
     if (!frame || fileName.length == 0) return nil;
     size_t W = CGImageGetWidth(frame), H = CGImageGetHeight(frame);
-    NSString *root = SSMockupRoot();
-    NSString *framePath = root.length ? [root stringByAppendingPathComponent:fileName] : nil;
+    NSString *framePath = SSMockupFramePath(fileName);
     NSString *key = SSMaskCacheKey(fileName, framePath, W, H);
     UIImage *cached = [SSMaskCache() objectForKey:key];
     if (cached) return cached;
