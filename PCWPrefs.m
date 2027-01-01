@@ -532,7 +532,34 @@ static UIImage *PCWSettingsIcon(NSString *name) {
 
     [self.stack addArrangedSubview:[self makeHeaderView]];
 
-    // Top card: primary switch.
+    // Feature card: 触发模式、口味调节、套壳素材（主人定序，两边对齐）。
+    UIStackView *featureCard = [self addCard];
+
+    self.gestureRow = [self rowWithIcon:@"ps_hud"
+                                  title:@"触发模式"
+                               subtitle:@"URL 链接 + 按键手势"
+                              accessory:nil
+                                chevron:YES];
+    [self.gestureRow addTarget:self action:@selector(openGesture) forControlEvents:UIControlEventTouchUpInside];
+    [featureCard addArrangedSubview:self.gestureRow];
+
+    self.iconRow = [self rowWithIcon:@"ps_widget"
+                               title:@"口味调节"
+                            subtitle:@" "
+                           accessory:nil
+                             chevron:YES];
+    [self.iconRow addTarget:self action:@selector(openIcon) forControlEvents:UIControlEventTouchUpInside];
+    [featureCard addArrangedSubview:self.iconRow];
+
+    self.frameRow = [self rowWithIcon:@"ps_layers"
+                                title:@"长截图套壳"
+                             subtitle:@" "
+                            accessory:nil
+                              chevron:YES];
+    [self.frameRow addTarget:self action:@selector(openFrame) forControlEvents:UIControlEventTouchUpInside];
+    [featureCard addArrangedSubview:self.frameRow];
+
+    // 其余项保持相对顺序排在这三项后面。
     UIStackView *switchCard = [self addCard];
     self.pasteboardSwitch = [UISwitch new];
     self.pasteboardSwitch.onTintColor = UIColor.systemGreenColor;
@@ -543,33 +570,6 @@ static UIImage *PCWSettingsIcon(NSString *name) {
                                       accessory:self.pasteboardSwitch
                                         chevron:NO];
     [switchCard addArrangedSubview:pasteRow];
-
-    // Feature card: three navigable rows.
-    UIStackView *featureCard = [self addCard];
-
-    self.iconRow = [self rowWithIcon:@"ps_widget"
-                               title:@"口味调节"
-                            subtitle:@" "
-                           accessory:nil
-                             chevron:YES];
-    [self.iconRow addTarget:self action:@selector(openIcon) forControlEvents:UIControlEventTouchUpInside];
-    [featureCard addArrangedSubview:self.iconRow];
-
-    self.gestureRow = [self rowWithIcon:@"ps_hud"
-                                  title:@"触发模式"
-                               subtitle:@"URL 链接 + 按键手势"
-                              accessory:nil
-                                chevron:YES];
-    [self.gestureRow addTarget:self action:@selector(openGesture) forControlEvents:UIControlEventTouchUpInside];
-    [featureCard addArrangedSubview:self.gestureRow];
-
-    self.frameRow = [self rowWithIcon:@"ps_layers"
-                                title:@"长截图套壳"
-                             subtitle:@" "
-                            accessory:nil
-                              chevron:YES];
-    [self.frameRow addTarget:self action:@selector(openFrame) forControlEvents:UIControlEventTouchUpInside];
-    [featureCard addArrangedSubview:self.frameRow];
 
     // 最底部单独一项：开发者模式
     UIStackView *devCard = [self addCard];
