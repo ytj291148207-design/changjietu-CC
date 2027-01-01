@@ -784,6 +784,13 @@ static UIImage *PCWSettingsIcon(NSString *name) {
                               accessory:nil
                                 chevron:YES];
     [self.mockupRow addTarget:self action:@selector(mockupTapped) forControlEvents:UIControlEventTouchUpInside];
+    UILongPressGestureRecognizer *mockupPress =
+        [[UILongPressGestureRecognizer alloc] initWithTarget:self
+            action:@selector(mockupRowLongPressed:)];
+    mockupPress.minimumPressDuration = 0.35;
+    mockupPress.allowableMovement = 14.0;
+    mockupPress.cancelsTouchesInView = YES;
+    [self.mockupRow addGestureRecognizer:mockupPress];
     [mockCard addArrangedSubview:self.mockupRow];
 
     UIStackView *styleCard = [self addCard];
@@ -861,6 +868,24 @@ static UIImage *PCWSettingsIcon(NSString *name) {
         self.templateChecks[(NSUInteger)i].hidden = (i != template);
     }
     self.mockupRow.subtitleLabel.text = @"未选择（点击选择机型）";
+}
+
+- (void)mockupRowLongPressed:(UILongPressGestureRecognizer *)press {
+    if (press.state == UIGestureRecognizerStateBegan) {
+        NSString *mockup = PCWConfigString(@"frameMockup", @"");
+        for (NSDictionary *item in SSMockupList()) {
+            if ([item[@"file"] isEqualToString:mockup]) {
+                [[UIImpactFeedbackGenerator alloc]
+                    initWithStyle:UIImpactFeedbackStyleMedium].impactOccurred;
+                SSMockupPreviewShowFromView(self.mockupRow, item);
+                break;
+            }
+        }
+    } else if (press.state == UIGestureRecognizerStateEnded ||
+               press.state == UIGestureRecognizerStateCancelled ||
+               press.state == UIGestureRecognizerStateFailed) {
+        SSMockupPreviewHide();
+    }
 }
 
 - (void)mockupTapped {
