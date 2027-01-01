@@ -104,3 +104,201 @@ BOOL WCUnzipFile(NSString *zipPath, NSString *destination, NSError **error) {
     }
     return YES;
 }
+
+#pragma mark - deb (ar + tar) extraction
+
+#import <compression.h>
+
+// Inflate a whole gzip stream (zlib windowBits 31) in chunks.
+static NSData *WCGunzipData(const uint8_t *src, NSUInteger srcLen) {
+    NSMutableData *out = [NSMutableData dataWithCapacity:srcLen * 3];
+    z_stream strm;
+    memset(&strm, 0, sizeof(strm));
+    strm.next_in = (Bytef *)src;
+    strm.avail_in = (uInt)srcLen;
+    if (inflateInit2(&strm, 31) != Z_OK) return nil;
+    uint8_t chunk[65536];
+    int rc = Z_OK;
+    while (rc == Z_OK) {
+        strm.next_out = chunk;
+        strm.avail_out = sizeof(chunk);
+        rc = inflate(&strm, Z_NO_FLUSH);
+        NSUInteger produced = sizeof(chunk) - strm.avail_out;
+        if (produced) [out appendBytes:chunk length:produced];
+        if (out.length > 512 * 1024 * 1024) { inflateEnd(&strm); return nil; }
+    }
+    inflateEnd(&strm);
+    return rc == Z_STREAM_END ? out : nil;
+}
+
+// Decode an xz/lzma stream via the system Compression framework.
+static NSData *WCLzmaDecodeData(const uint8_t *src, NSUInteger srcLen) {
+    NSMutableData *out = [NSMutableData dataWithCapacity:srcLen * 3];
+    compression_stream stream;
+    memset(&stream, 0, sizeof(stream));
+    if (compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_LZMA) != COMPRESSION_STATUS_OK)
+        return nil;
+    stream.src_ptr = src;
+    stream.src_size = srcLen;
+    uint8_t chunk[65536];
+    compression_status status = COMPRESSION_STATUS_OK;
+    while (status == COMPRESSION_STATUS_OK) {
+        stream.dst_ptr = chunk;
+        stream.dst_size = sizeof(chunk);
+        status = compression_stream_process(&stream, COMPRESSION_STREAM_FINALIZE);
+        NSUInteger produced = sizeof(chunk) - stream.dst_size;
+        if (produced) [out appendBytes:chunk length:produced];
+        if (out.length > 512 * 1024 * 1024) { compression_stream_destroy(&stream); return nil; }
+    }
+    compression_stream_destroy(&stream);
+    return status == COMPRESSION_STATUS_END ? out : nil;
+}
+
+static uint64_t WCTarOctal(const uint8_t *p, NSUInteger len) {
+    uint64_t value = 0;
+    for (NSUInteger i = 0; i < len; i++) {
+        uint8_t c = p[i];
+        if (c < '0' || c > '7') {
+            if (value == 0 && (c == ' ' || c == 0)) continue;
+            break;
+        }
+        value = value * 8 + (uint64_t)(c - '0');
+    }
+    return value;
+}
+
+static NSString *WCTarFieldString(const uint8_t *p, NSUInteger len) {
+    NSUInteger n = 0;
+    while (n < len && p[n]) n++;
+    return [[NSString alloc] initWithBytes:p length:n encoding:NSUTF8StringEncoding] ?: @"";
+}
+
+// Extract a tar archive (ustar + GNU longname + pax path) into destination.
+// Regular files and directories only; absolute paths and traversal rejected.
+static BOOL WCExtractTarData(NSData *tar, NSString *destination, NSError **error) {
+    const uint8_t *bytes = tar.bytes;
+    NSUInteger len = tar.length;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (![fm createDirectoryAtPath:destination withIntermediateDirectories:YES attributes:nil error:error])
+        return NO;
+    NSUInteger extracted = 0;
+    uint64_t totalBytes = 0;
+    NSString *pendingLongName = nil;
+    NSUInteger offset = 0;
+    while (offset + 512 <= len) {
+        const uint8_t *header = bytes + offset;
+        BOOL empty = YES;
+        for (int i = 0; i < 512; i++) if (header[i]) { empty = NO; break; }
+        if (empty) break;
+        NSString *name = WCTarFieldString(header, 100);
+        NSString *prefix = WCTarFieldString(header + 345, 155);
+        if (prefix.length) name = [NSString stringWithFormat:@"%@/%@", prefix, name];
+        uint64_t size = WCTarOctal(header + 124, 12);
+        char type = (char)header[156];
+        offset += 512;
+        if (offset + size > len) break;
+        const uint8_t *payload = bytes + offset;
+        offset += (NSUInteger)((size + 511) / 512) * 512;
+        if (type == 'L') { // GNU longname
+            pendingLongName = WCTarFieldString(payload, (NSUInteger)size);
+            continue;
+        }
+        if (type == 'x' || type == 'g') { // pax extended header: look for path=
+            NSString *text = [[NSString alloc] initWithBytes:payload length:(NSUInteger)size
+                                                    encoding:NSUTF8StringEncoding];
+            for (NSString *line in [text componentsSeparatedByString:@"\n"]) {
+                NSRange eq = [line rangeOfString:@" path="];
+                if (eq.location != NSNotFound)
+                    pendingLongName = [line substringFromIndex:eq.location + eq.length];
+            }
+            continue;
+        }
+        if (pendingLongName.length) { name = pendingLongName; pendingLongName = nil; }
+        while ([name hasPrefix:@"./"]) name = [name substringFromIndex:2];
+        if (!name.length || [name hasPrefix:@"/"] ||
+            [name rangeOfString:@".."].location != NSNotFound) continue;
+        NSString *outPath = [destination stringByAppendingPathComponent:name];
+        if (type == '5' || [name hasSuffix:@"/"]) {
+            [fm createDirectoryAtPath:outPath withIntermediateDirectories:YES attributes:nil error:NULL];
+            continue;
+        }
+        if (type != '0' && type != 0) continue; // links/devices/etc. skipped
+        if (size > 256 * 1024 * 1024) continue;
+        totalBytes += size;
+        if (totalBytes > 512 * 1024 * 1024) {
+            if (error) *error = WCZipError(@"素材包解压后过大");
+            return NO;
+        }
+        [fm createDirectoryAtPath:outPath.stringByDeletingLastPathComponent
+      withIntermediateDirectories:YES attributes:nil error:NULL];
+        NSData *data = [NSData dataWithBytes:payload length:(NSUInteger)size];
+        if ([data writeToFile:outPath atomically:YES]) extracted++;
+    }
+    if (extracted == 0) {
+        if (error) *error = WCZipError(@"deb 里没有可解出的文件");
+        return NO;
+    }
+    return YES;
+}
+
+BOOL WCExtractDebFile(NSString *debPath, NSString *destination, NSError **error) {
+    NSData *data = [NSData dataWithContentsOfFile:debPath];
+    const uint8_t *bytes = data.bytes;
+    NSUInteger len = data.length;
+    if (len < 8 || memcmp(bytes, "!<arch>\n", 8) != 0) {
+        if (error) *error = WCZipError(@"不是有效的 deb 文件");
+        return NO;
+    }
+    // Walk the ar members and pick data.tar.* (the payload).
+    NSString *payloadName = nil;
+    NSUInteger payloadOffset = 0, payloadSize = 0;
+    NSUInteger offset = 8;
+    while (offset + 60 <= len) {
+        const uint8_t *header = bytes + offset;
+        if (header[58] != '`' || header[59] != '\n') break;
+        NSString *name = [WCTarFieldString(header, 16)
+            stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        uint64_t size = 0;
+        for (int i = 48; i < 58; i++) {
+            uint8_t c = header[i];
+            if (c >= '0' && c <= '9') size = size * 10 + (uint64_t)(c - '0');
+        }
+        NSUInteger bodyOffset = offset + 60;
+        NSUInteger nameSkip = 0;
+        if ([name hasPrefix:@"#1/"]) { // BSD long name stored at body start
+            nameSkip = (NSUInteger)[[name substringFromIndex:3] integerValue];
+            if (bodyOffset + nameSkip <= len)
+                name = WCTarFieldString(bytes + bodyOffset, nameSkip);
+        }
+        if ([name hasSuffix:@"/"]) name = [name substringToIndex:name.length - 1];
+        if ([name hasPrefix:@"data.tar"]) {
+            payloadName = name;
+            payloadOffset = bodyOffset + nameSkip;
+            payloadSize = (NSUInteger)size - nameSkip;
+            break;
+        }
+        offset = bodyOffset + (NSUInteger)size + ((size & 1) ? 1 : 0);
+    }
+    if (!payloadName || payloadOffset + payloadSize > len) {
+        if (error) *error = WCZipError(@"deb 里找不到 data.tar 素材数据");
+        return NO;
+    }
+    const uint8_t *payload = bytes + payloadOffset;
+    NSData *tar = nil;
+    if ([payloadName isEqualToString:@"data.tar"]) {
+        tar = [NSData dataWithBytes:payload length:payloadSize];
+    } else if ([payloadName hasSuffix:@".gz"]) {
+        tar = WCGunzipData(payload, payloadSize);
+    } else if ([payloadName hasSuffix:@".xz"] || [payloadName hasSuffix:@".lzma"]) {
+        tar = WCLzmaDecodeData(payload, payloadSize);
+    } else {
+        if (error) *error = WCZipError([NSString stringWithFormat:
+            @"暂不支持 %@ 压缩的 deb，请用 gzip/xz/lzma 压缩的素材包 deb 或 zip", payloadName]);
+        return NO;
+    }
+    if (!tar) {
+        if (error) *error = WCZipError(@"deb 素材数据解压失败");
+        return NO;
+    }
+    return WCExtractTarData(tar, destination, error);
+}

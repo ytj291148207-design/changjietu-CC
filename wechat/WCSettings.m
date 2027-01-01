@@ -3,6 +3,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <string.h>
 #import "WCShared.h"
 #import "WCConfig.h"
 #import "WCZipReader.h"
@@ -677,7 +678,7 @@ UIViewController *WCSettingsViewControllerCreate(void) {
     [mockCard addArrangedSubview:self.mockupRow];
 
     WCRowControl *importRow = [self rowWithIcon:@"ps_folder" title:@"导入套壳素材包"
-                                         subtitle:@"选择素材包 zip（204 款真机套壳）"
+                                         subtitle:@"选择素材包 zip/deb（204 款真机套壳）"
                                         accessory:nil];
     [importRow addTarget:self action:@selector(importTapped) forControlEvents:UIControlEventTouchUpInside];
     [mockCard addArrangedSubview:importRow];
@@ -789,7 +790,7 @@ UIViewController *WCSettingsViewControllerCreate(void) {
 - (void)mockupTapped {
     if (!SSMockupPackInstalled()) {
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"未导入套壳素材包"
-                                                                         message:@"请先点下方「导入套壳素材包」选择素材包 zip（204 款真机套壳），导入后存到 /var/mobile/ScreenshotTools/滚动长截图素材 与截图工具、越狱版共用；也可把素材直接放进该目录。"
+                                                                         message:@"请先点下方「导入套壳素材包」选择素材包 zip/deb（204 款真机套壳），导入后存到 /var/mobile/ScreenshotTools/滚动长截图素材 与截图工具、越狱版共用；也可把素材直接放进该目录。"
                                                                   preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
         [alert addAction:[UIAlertAction actionWithTitle:@"去导入" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
@@ -804,10 +805,16 @@ UIViewController *WCSettingsViewControllerCreate(void) {
 - (void)importTapped {
     UIDocumentPickerViewController *picker = nil;
     if (@available(iOS 14.0, *)) {
-        picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[ UTTypeZIP ] asCopy:YES];
+        // zip + deb：deb 无系统 UTType，用扩展名动态类型并带 public.data
+        // 兜底，否则文件 App 里 deb 会灰掉选不了。
+        NSMutableArray<UTType *> *types = [NSMutableArray arrayWithObject:UTTypeZIP];
+        UTType *debType = [UTType typeWithFilenameExtension:@"deb"];
+        if (debType) [types addObject:debType];
+        [types addObject:UTTypeData];
+        picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:YES];
     }
     if (!picker) {
-        picker = [[UIDocumentPickerViewController alloc] initWithDocumentTypes:@[ @"public.zip-archive" ] inMode:UIDocumentPickerModeImport];
+        picker = [[UIDocumentPickerViewController alloc] initWithDocumentTypes:@[ @"public.zip-archive", @"public.data" ] inMode:UIDocumentPickerModeImport];
     }
     picker.delegate = self;
     picker.allowsMultipleSelection = NO;
@@ -1144,23 +1151,37 @@ BOOL WCImportMockupPackAtURL(NSURL *zipURL, NSString **outMessage) {
     NSFileManager *fm = [NSFileManager defaultManager];
     [fm removeItemAtPath:tmp error:nil];
     NSError *error = nil;
-    if (!WCUnzipFile(zipURL.path, tmp, &error)) {
+    // deb 与 zip 都收：按扩展名或 ar 魔数判断走 deb 解包。
+    BOOL isDeb = [zipURL.pathExtension.lowercaseString isEqualToString:@"deb"];
+    if (!isDeb) {
+        NSFileHandle *handle = [NSFileHandle fileHandleForReadingAtPath:zipURL.path];
+        NSData *magic = [handle readDataOfLength:8];
+        [handle closeFile];
+        isDeb = magic.length == 8 && memcmp(magic.bytes, "!<arch>\n", 8) == 0;
+    }
+    BOOL extracted = isDeb ? WCExtractDebFile(zipURL.path, tmp, &error)
+                           : WCUnzipFile(zipURL.path, tmp, &error);
+    if (!extracted) {
         [fm removeItemAtPath:tmp error:nil];
         if (outMessage) *outMessage = error.localizedDescription ?: @"解压失败";
         return NO;
     }
+    // 清单递归找：zip 是 Mockups/manifest.json，deb 是
+    // var/mobile/ScreenshotTools/滚动长截图素材/manifest.json 这类深路径。
+    // 优先路径含「滚动长截图素材」的，其次 Mockups，其次最浅的。
     NSString *manifestDir = nil;
-    if ([fm fileExistsAtPath:[tmp stringByAppendingPathComponent:@"manifest.json"]]) {
-        manifestDir = tmp;
-    } else {
-        for (NSString *name in [fm contentsOfDirectoryAtPath:tmp error:nil]) {
-            NSString *child = [tmp stringByAppendingPathComponent:name];
-            BOOL isDir = NO;
-            if ([fm fileExistsAtPath:child isDirectory:&isDir] && isDir &&
-                [fm fileExistsAtPath:[child stringByAppendingPathComponent:@"manifest.json"]]) {
-                manifestDir = child;
-                break;
-            }
+    NSInteger manifestScore = -1;
+    NSDirectoryEnumerator *enumerator = [fm enumeratorAtPath:tmp];
+    for (NSString *relative in enumerator) {
+        if (![relative.lastPathComponent isEqualToString:@"manifest.json"]) continue;
+        NSInteger score = 0;
+        if ([relative rangeOfString:@"滚动长截图素材"].location != NSNotFound) score = 3;
+        else if ([relative rangeOfString:@"Mockups"].location != NSNotFound) score = 2;
+        else score = 1;
+        score = score * 100 - (NSInteger)[relative componentsSeparatedByString:@"/"].count;
+        if (score > manifestScore) {
+            manifestScore = score;
+            manifestDir = [tmp stringByAppendingPathComponent:relative.stringByDeletingLastPathComponent];
         }
     }
     // cfg 布局素材包（素材名文件夹/png+cfg，无 manifest）也认：收集含
@@ -1193,7 +1214,7 @@ BOOL WCImportMockupPackAtURL(NSURL *zipURL, NSString **outMessage) {
     }
     if (!manifestDir && !cfgFolders.count) {
         [fm removeItemAtPath:tmp error:nil];
-        if (outMessage) *outMessage = @"压缩包里没有找到套壳素材（manifest.json 或 png+cfg 素材文件夹）";
+        if (outMessage) *outMessage = @"素材包里没有找到套壳素材（manifest.json 或 png+cfg 素材文件夹）";
         return NO;
     }
     // 导入只落统一目录 /var/mobile/ScreenshotTools/滚动长截图素材（与截图
