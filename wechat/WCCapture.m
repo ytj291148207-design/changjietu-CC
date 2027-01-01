@@ -801,7 +801,6 @@ static void WCBeginSavePendingImage(void) {
                 }
                 if (gWCCopyToPasteboard) UIPasteboard.generalPasteboard.image = image;
                 WCEndSession();
-                WCShowToast(gWCCopyToPasteboard ? @"已保存并复制到剪贴板" : @"已保存到照片");
             });
         }];
     }];
@@ -812,7 +811,6 @@ static void WCCopyPendingImage(void) {
     UIImage *image = gWCPendingImage;
     UIPasteboard.generalPasteboard.image = image;
     WCEndSession();
-    WCShowToast(@"已复制到剪贴板");
 }
 
 void WCMonitorDeleteTapped(void) {
@@ -834,7 +832,6 @@ static void WCOpenEditor(void) {
         if (action == 2 && edited) {
             UIPasteboard.generalPasteboard.image = edited;
             WCEndSession();
-            WCShowToast(@"已复制到剪贴板");
             return;
         }
         if (action == 1 && edited) {
