@@ -1240,6 +1240,8 @@ BOOL WCImportMockupPackAtURL(NSURL *zipURL, NSString **outMessage) {
         return NO;
     }
     SSMockupInvalidate();
+    // 新导入素材当场后台解码+蒙版缓存（只补缺的，已缓存不重做）。
+    SSMockupPrecacheAll();
     if (outMessage) *outMessage = nil;
     return YES;
 }

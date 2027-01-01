@@ -11,7 +11,7 @@
 #import "SSLongEditor.h"
 
 NSString * const WCWeChatDisplayName = @"滚动长截图";
-NSString * const WCWeChatVersionString = @"2.1";
+NSString * const WCWeChatVersionString = @"2.2";
 NSString * const WCWeChatTriggerURLString = @"weixin://scrollshot";
 
 typedef NS_ENUM(NSInteger, WCCaptureState) {

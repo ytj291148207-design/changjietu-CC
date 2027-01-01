@@ -1,6 +1,7 @@
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
 #import "WCShared.h"
+#import "SSFrameRenderer.h"
 
 // ScrollshotCC global edition (2.1)
 //
@@ -35,5 +36,16 @@ __attribute__((constructor)) static void WCWeChatDylibInit(void) {
         }
         NSLog(@"[ScrollshotCC-WeChat] loading into %@", bundle);
         WCInstallAllHooks();
+        // 安装/注销后（宿主首次启动）后台补齐套壳素材缓存；完成标记
+        // 全齐后各宿主只 stat 核对，跨进程 flock 防多 App 重复扫。
+        [[NSNotificationCenter defaultCenter]
+            addObserverForName:UIApplicationDidFinishLaunchingNotification
+                        object:nil queue:NSOperationQueue.mainQueue
+                    usingBlock:^(__unused NSNotification *note) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8.0 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                SSMockupPrecacheAll();
+            });
+        }];
     }
 }

@@ -1,9 +1,9 @@
 Package: com.ntonia.scrollshotcc.global
 Name: 滚动长截图-注入版
-Version: 2.1
+Version: 2.2
 Architecture: iphoneos-arm64
 Description: 注入任意 App 的滚动长截图，单指长按/摇一摇/三指双击触发/快捷指令URL
-Maintainer: 夕熙
-Author: 夕熙
+Maintainer: Ntonia
+Author: Ntonia
 Section: 工具
 Depends: mobilesubstrate, preferenceloader, firmware (>= 15.0)
