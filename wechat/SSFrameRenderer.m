@@ -20,11 +20,11 @@ void SSMockupInvalidate(void) {
 }
 
 
-// 统一素材目录（夕熙定）：/var/mobile/截图工具/滚动长截图素材，排第一；
-// 旧候选目录保留兜底，已装素材包/已导入不丢。两种布局都认：
+// 统一素材目录（夕熙定，与截图工具同一个）：只认这一处，旧地址/旧位置
+// 一律不认。两种布局都认：
 // ① manifest.json + 平铺 PNG + thumbs/（长截图素材包）；
 // ② 素材名文件夹/frame.png+frame.cfg（截图工具 cfg 布局，quad 屏幕区）。
-static NSString *const kSSSharedMockupDir = @"/var/mobile/截图工具/滚动长截图素材";
+static NSString *const kSSSharedMockupDir = @"/var/mobile/ScreenshotTools/滚动长截图素材";
 static NSArray<NSString *> *SSMockupDirs(void);
 static NSString *SSMockupRoot(void);
 static NSDictionary *SSManifest(void);
@@ -219,18 +219,10 @@ static NSString *SSMockupFramePath(NSString *fileName) {
 }
 
 static NSArray<NSString *> *SSMockupDirs(void) {
-    // 统一目录第一；支持目录（偏好目录，重装不丢）/旧共享目录/沙盒里
-    // 已导入的素材包继续认，不逼用户重新导入。
-    NSMutableArray<NSString *> *dirs = [NSMutableArray arrayWithObject:kSSSharedMockupDir];
-    [dirs addObject:[WCSupportDirectory() stringByAppendingPathComponent:@"Mockups"]];
-    [dirs addObject:@"/var/mobile/Library/ScrollshotCCGlobal/Mockups"];
-    NSURL *base = [[NSFileManager defaultManager]
-        URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
-    if (base) [dirs addObject:[base.path stringByAppendingPathComponent:@"ScrollshotCC/Mockups"]];
-    return dirs;
+    return @[kSSSharedMockupDir];
 }
 
-// manifest 布局根目录：候选目录里第一个有 manifest.json 的（统一目录优先）。
+// manifest 布局根目录：统一目录有 manifest.json 才算。
 static NSString *SSMockupRoot(void) {
     if (!gSSMockupRootChecked) {
         gSSMockupRootChecked = YES;

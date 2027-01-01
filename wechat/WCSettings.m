@@ -789,7 +789,7 @@ UIViewController *WCSettingsViewControllerCreate(void) {
 - (void)mockupTapped {
     if (!SSMockupPackInstalled()) {
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"未导入套壳素材包"
-                                                                         message:@"请先点下方「导入套壳素材包」选择素材包 zip（204 款真机套壳），导入后存到 /var/mobile/截图工具/滚动长截图素材 与越狱版共用；也可把素材直接放进该目录。"
+                                                                         message:@"请先点下方「导入套壳素材包」选择素材包 zip（204 款真机套壳），导入后存到 /var/mobile/ScreenshotTools/滚动长截图素材 与截图工具、越狱版共用；也可把素材直接放进该目录。"
                                                                   preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
         [alert addAction:[UIAlertAction actionWithTitle:@"去导入" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
@@ -1196,15 +1196,11 @@ BOOL WCImportMockupPackAtURL(NSURL *zipURL, NSString **outMessage) {
         if (outMessage) *outMessage = @"压缩包里没有找到套壳素材（manifest.json 或 png+cfg 素材文件夹）";
         return NO;
     }
-    // 新导入优先落统一目录 /var/mobile/截图工具/滚动长截图素材（与越狱版
-    // 共用一份）；合并写入不整夹删除，cfg 素材文件夹保留。写不了回落
-    // 偏好目录 Mockups（旧位置，查找兜底仍认）。
-    NSString *shared = @"/var/mobile/截图工具/滚动长截图素材";
-    NSString *fallback = [support stringByAppendingPathComponent:@"Mockups"];
-    BOOL sharedOK = [fm createDirectoryAtPath:shared
-                  withIntermediateDirectories:YES attributes:nil error:nil] ||
-                    [fm isWritableFileAtPath:shared];
-    NSArray<NSString *> *dests = sharedOK ? @[shared, fallback] : @[fallback];
+    // 导入只落统一目录 /var/mobile/ScreenshotTools/滚动长截图素材（与截图
+    // 工具、越狱版共用一份，夕熙定只认这一处）；合并写入不整夹删除，
+    // cfg 素材文件夹保留。写不了直接报错，不回落旧位置。
+    NSString *shared = @"/var/mobile/ScreenshotTools/滚动长截图素材";
+    NSArray<NSString *> *dests = @[shared];
     BOOL imported = NO;
     NSError *moveError = nil;
     for (NSString *dest in dests) {
@@ -1236,7 +1232,7 @@ BOOL WCImportMockupPackAtURL(NSURL *zipURL, NSString **outMessage) {
     }
     [fm removeItemAtPath:tmp error:nil];
     if (!imported) {
-        if (outMessage) *outMessage = moveError.localizedDescription ?: @"写入失败";
+        if (outMessage) *outMessage = moveError.localizedDescription ?: @"统一素材目录写入失败";
         return NO;
     }
     SSMockupInvalidate();
