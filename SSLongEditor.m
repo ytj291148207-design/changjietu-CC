@@ -2953,6 +2953,7 @@ static UIImage *STEditorNormalize(UIImage *image) {
 - (void)runFrameFullJob:(STEditorFrameFullJob *)job version:(NSUInteger)version;
 - (void)commitTextAnnotation:(NSString *)text atNormalizedPoint:(CGPoint)point;
 - (void)finishInlineText:(BOOL)commit;
+- (void)restoreUnframedState;
 @end
 
 @implementation STEditorViewController {
@@ -4000,11 +4001,7 @@ static UIImage *STEditorNormalize(UIImage *image) {
         // 一次撤销回到切换前。套壳后画的标注随旧壳一起撤销（标注已烘进旧壳图）。
         [self pushUndoState];
         self.frameJob.cancelled = YES;
-        if (self.preFrameSnapshot) {
-            STEditorSnapshot *snapshot = self.preFrameSnapshot;
-            self.preFrameSnapshot = nil;
-            [self restoreSnapshot:snapshot];
-        }
+        [self restoreUnframedState];
         self.selectedMockupFile = file;
         gSTEditorSelectedMockupFile = [file copy];
         [self applySelectedFramePushUndo:NO];
@@ -4913,6 +4910,33 @@ static UIImage *STEditorRenderFromInputs(NSString *fullPath, NSString *origPath,
     [self finishEditor];
 }
 
+// 回到未套壳状态：优先 preFrameSnapshot（套壳前底图+标注原样恢复）；
+// preFrameSnapshot 丢失时（内存告警旧代码曾主动丢弃）从编辑器全程
+// 持有的 originalSourceImage 重建未套壳快照。绝不因为快照缺失就
+// 在已套壳底图上继续套新壳——那正是双层套壳的根因。重建路径会丢
+// 套壳前标注/裁切，但底图必为未套壳原图。调用方负责在恢复后重设
+// selectedMockupFile（restoreSnapshot 会按快照覆盖选择）。
+- (void)restoreUnframedState {
+    STEditorSnapshot *snapshot = self.preFrameSnapshot;
+    self.preFrameSnapshot = nil;
+    if (!snapshot) {
+        snapshot = [self makeSnapshot]; // 借当前样式字段，避免滑杆/颜色被清零
+        snapshot.image = self.originalSourceImage ?: self.baseImage;
+        snapshot.fullResolutionBaseImagePath = nil;
+        snapshot.baseImageIsSourcePreview = self.originalSourceImagePath.length > 0;
+        snapshot.annotations = @[];
+        snapshot.framed = NO;
+        snapshot.mockupFile = nil;
+        snapshot.sourceIsRegion = NO;
+        snapshot.watermarkBaked = NO;
+        snapshot.preFrameSnapshot = nil;
+        snapshot.sampler = nil;
+        snapshot.framedFullImage = nil;
+        snapshot.frameJob = nil;
+    }
+    [self restoreSnapshot:snapshot];
+}
+
 - (void)framePressed {
     if ([self editorBusy] || self.finished) return;
     if (self.framed) {
@@ -4921,14 +4945,8 @@ static UIImage *STEditorRenderFromInputs(NSString *fullPath, NSString *origPath,
         // 会重算），主线程零重渲染、零等待。
         CFAbsoluteTime cancelStart = CFAbsoluteTimeGetCurrent();
         self.frameJob.cancelled = YES;
-        if (self.preFrameSnapshot) {
-            [self pushUndoState];
-            STEditorSnapshot *snapshot = self.preFrameSnapshot;
-            self.preFrameSnapshot = nil;
-            [self restoreSnapshot:snapshot];
-        } else {
-            [self undoPressed];
-        }
+        [self pushUndoState];
+        [self restoreUnframedState];
         self.selectedMockupFile = nil;
         gSTEditorSelectedMockupFile = nil;
         [self refreshFrameButton];
@@ -4942,6 +4960,16 @@ static UIImage *STEditorRenderFromInputs(NSString *fullPath, NSString *origPath,
 
 - (void)applySelectedFramePushUndo:(BOOL)pushUndo {
     if ([self editorBusy] || self.finished) return;
+    // 铁律：永不在已套壳底图上再套壳。正常路径进来 framed 必为 NO
+    // （切换素材先 restoreUnframedState）；任何路径漏恢复时这里先回
+    // 未套壳原图再套新壳，并保住本次选中的素材，绝不双层。
+    if (self.framed) {
+        NSString *wanted = self.selectedMockupFile;
+        self.frameJob.cancelled = YES;
+        [self restoreUnframedState];
+        self.selectedMockupFile = wanted;
+        gSTEditorSelectedMockupFile = [wanted copy];
+    }
     // 与拉框直点套壳同一路径：选区图走区域套壳（居中 aspect-fit、
     // 不拉伸、无背景填充、透明空白），整屏图走 cfg+png 原合成。
     // 小图预览先行：显示尺寸（宽 ≤ 屏幕宽 2 倍）合成预览立即上屏
@@ -5637,10 +5665,11 @@ static dispatch_queue_t STEditorFrameFullQueue(void) {
     self.renderedImageCache = nil;
     self.renderedPNGCache = nil;
     STEditorClearShellCache();
-    // 内存告警：只保留最近 1 步撤销、丢弃重做栈与套壳前快照，尽快把全尺寸原图还回去。
+    // 内存告警：只保留最近 1 步撤销、丢弃重做栈。preFrameSnapshot
+    // 是套壳态唯一的未套壳底图（多与 originalSourceImage 同引用，
+    // 占用小），丢弃它切换素材就会在已套壳图上再套一层，绝不丢。
     while (self.undoStack.count > 1) [self.undoStack removeObjectAtIndex:0];
     [self.redoStack removeAllObjects];
-    self.preFrameSnapshot = nil;
 }
 
 - (void)releaseHeavyState {

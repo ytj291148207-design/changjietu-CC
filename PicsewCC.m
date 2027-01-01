@@ -758,7 +758,7 @@ static void PCWOpenEditor(void) {
             UIPasteboard.generalPasteboard.image=edited;
             ++gPCWStartGeneration; PCWStopCaptureClock();
             gPCWRecordingActive=NO;gPCWSaving=NO;gPCWState=PCWCaptureStateIdle;
-            gPCWHasPendingResult=NO;gPCWHasCapturedFrame=NO;gPCWPendingImage=nil;gPCWAccumulator=nil;
+            gPCWHasPendingResult=NO;gPCWHasCapturedFrame=NO;gPCWPendingImage=nil;gPCWRawPendingImage=nil;gPCWAccumulator=nil;
             PCWSetSelectedProgrammatically(NO);
             PCWShowToast(@"已复制到剪贴板");
             return;
@@ -800,7 +800,7 @@ static void PCWMonitorDeleteTapped(void) {
     SSScrollStitcher *discarded=gPCWAccumulator;
     if(!gPCWFrameQueue)gPCWFrameQueue=dispatch_queue_create("com.minis.scrollshot.capture",DISPATCH_QUEUE_SERIAL);
     dispatch_async(gPCWFrameQueue,^{if(gPCWAccumulator==discarded)gPCWAccumulator=nil;});
-    gPCWPendingImage=nil;gPCWHasPendingResult=NO;gPCWHasCapturedFrame=NO;gPCWSaveWhenReady=NO;gPCWCopyWhenReady=NO;gPCWOpenEditorWhenReady=NO;
+    gPCWPendingImage=nil;gPCWRawPendingImage=nil;gPCWHasPendingResult=NO;gPCWHasCapturedFrame=NO;gPCWSaveWhenReady=NO;gPCWCopyWhenReady=NO;gPCWOpenEditorWhenReady=NO;
     PCWMonitorHide();PCWSetSelectedProgrammatically(NO);
     NSLog(@"[ScrollshotCC] long screenshot deleted; no Photos or pasteboard write");
 }
@@ -830,7 +830,7 @@ static void PCWPhotoSaveCompleted(UIImage *image,NSError *error,BOOL saved) {
         NSLog(@"[ScrollshotCC] copied to general pasteboard after successful save");
     }
     gPCWSaving=NO;gPCWState=PCWCaptureStateIdle;gPCWHasPendingResult=NO;gPCWHasCapturedFrame=NO;
-    gPCWPendingImage=nil;gPCWAccumulator=nil;gPCWSaveWhenReady=NO;gPCWCopyWhenReady=NO;
+    gPCWPendingImage=nil;gPCWRawPendingImage=nil;gPCWAccumulator=nil;gPCWSaveWhenReady=NO;gPCWCopyWhenReady=NO;
     gPCWSuppressMonitor=NO;
     PCWMonitorHide();PCWSetSelectedProgrammatically(NO);
     PCWShowToast(@"已保存到相册");
@@ -844,7 +844,7 @@ static void PCWCopyPendingImage(void) {
     ++gPCWStartGeneration;
     PCWStopCaptureClock();
     gPCWRecordingActive=NO;gPCWSaving=NO;gPCWState=PCWCaptureStateIdle;gPCWHasPendingResult=NO;gPCWHasCapturedFrame=NO;
-    gPCWPendingImage=nil;gPCWAccumulator=nil;gPCWSaveWhenReady=NO;gPCWCopyWhenReady=NO;gPCWFrameCount=0;
+    gPCWPendingImage=nil;gPCWRawPendingImage=nil;gPCWAccumulator=nil;gPCWSaveWhenReady=NO;gPCWCopyWhenReady=NO;gPCWFrameCount=0;
     PCWMonitorHide();PCWSetSelectedProgrammatically(NO);
     PCWShowToast(@"已复制到剪贴板");
     NSLog(@"[ScrollshotCC] long screenshot copied to pasteboard; Photos untouched");
@@ -1063,6 +1063,7 @@ static void PCWStartCapture(void) {
     gPCWFrameTemplate = PCWConfigInteger(@"frameTemplate", SSFrameTemplateNone);
     if (gPCWFrameTemplate < 0 || gPCWFrameTemplate >= SSFrameTemplateCount) gPCWFrameTemplate = SSFrameTemplateNone;
     gPCWFrameMockup=PCWConfigString(@"frameMockup", @"");
+    gPCWRawPendingImage=nil; // 新采集清旧原图，finish 时重设
     gPCWCopyToPasteboard = PCWConfigInteger(@"copyToPasteboard", 1) != 0;
     gPCWHasCapturedFrame=NO;
     if (!gPCWFrameQueue) gPCWFrameQueue = dispatch_queue_create("com.minis.scrollshot.capture", DISPATCH_QUEUE_SERIAL);
