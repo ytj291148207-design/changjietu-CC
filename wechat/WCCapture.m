@@ -650,6 +650,7 @@ static void WCEndSession(void) {
         });
     }
     gWCPendingImage = nil;
+    gWCRawPendingImage = nil; // 会话结束清原图，防旧原图配新成品进编辑器
     gWCLastPreview = nil;
     gWCHasFrame = NO;
     gWCSaveWhenReady = NO;
@@ -689,6 +690,7 @@ void WCCaptureStart(void) {
     NSUInteger generation = gWCSessionGeneration;
     gWCHasFrame = NO;
     gWCPendingImage = nil;
+    gWCRawPendingImage = nil; // 新采集清旧原图，finish 时重设
     gWCLastPreview = nil;
     gWCLastFrameTime = 0;
     gWCLastPreviewProduceTime = 0;
