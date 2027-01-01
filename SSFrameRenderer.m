@@ -3,14 +3,11 @@
 #import <QuartzCore/QuartzCore.h>
 #import <ImageIO/ImageIO.h>
 
-static NSString *const kSSMockupDir = @"Mockups";
-
-
-// 统一素材目录（夕熙定）：/var/mobile/截图工具/滚动长截图素材，排第一；
-// 旧候选目录保留兜底，已装素材包/已导入不丢。两种布局都认：
+// 统一素材目录（夕熙定，与截图工具同一个）：只认这一处，旧地址/旧位置
+// 一律不认。两种布局都认：
 // ① manifest.json + 平铺 PNG + thumbs/（长截图素材包）；
 // ② 素材名文件夹/frame.png+frame.cfg（截图工具 cfg 布局，quad 屏幕区）。
-static NSString *const kSSSharedMockupDir = @"/var/mobile/截图工具/滚动长截图素材";
+static NSString *const kSSSharedMockupDir = @"/var/mobile/ScreenshotTools/滚动长截图素材";
 static NSArray<NSString *> *SSMockupDirs(void);
 static NSString *SSMockupRoot(void);
 static NSDictionary *SSManifest(void);
@@ -205,52 +202,10 @@ static NSString *SSMockupFramePath(NSString *fileName) {
 }
 
 static NSArray<NSString *> *SSMockupDirs(void) {
-    static NSArray<NSString *> *dirs = nil;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        NSMutableArray<NSString *> *found = [NSMutableArray arrayWithObject:kSSSharedMockupDir];
-        NSFileManager *fm = [NSFileManager defaultManager];
-        NSArray<NSString *> *classNames = @[@"PicsewCC", @"PCWSettingsController"];
-        for (NSString *name in classNames) {
-            Class cls = NSClassFromString(name);
-            if (!cls) continue;   // class not loaded in this process
-            NSString *bundlePath = [NSBundle bundleForClass:cls].bundlePath;
-            if (bundlePath.length == 0) continue;
-            // Legacy layout (1.1.2): Mockups shipped inside the bundle.
-            [found addObject:[bundlePath stringByAppendingPathComponent:kSSMockupDir]];
-            // Resource pack layout: <jbroot>/Library/Application Support/ScrollshotCC/Mockups
-            NSRange cc = [bundlePath rangeOfString:@"/Library/ControlCenter/Bundles/"];
-            NSRange prefs = [bundlePath rangeOfString:@"/Library/PreferenceBundles/"];
-            NSRange marker = cc.location != NSNotFound ? cc : prefs;
-            if (marker.location != NSNotFound) {
-                NSString *jbroot = [bundlePath substringToIndex:marker.location];
-                [found addObject:[jbroot stringByAppendingPathComponent:@"Library/Application Support/ScrollshotCC/Mockups"]];
-            }
-        }
-        NSString *mainRes = [NSBundle mainBundle].resourcePath;
-        if (mainRes.length) [found addObject:[mainRes stringByAppendingPathComponent:kSSMockupDir]];
-        // roothide randomized jbroot directories.
-        NSArray<NSString *> *parents = @[ @"/var/containers/Bundle/Application", @"/private/var/containers/Bundle/Application" ];
-        for (NSString *parent in parents) {
-            NSArray<NSString *> *entries = [fm contentsOfDirectoryAtPath:parent error:nil];
-            for (NSString *entry in entries) {
-                if (![entry hasPrefix:@".jbroot"]) continue;
-                NSString *base = [parent stringByAppendingPathComponent:entry];
-                [found addObject:[base stringByAppendingPathComponent:@"Library/Application Support/ScrollshotCC/Mockups"]];
-            }
-        }
-        // 偏好目录缓存副本：素材包 deb 重装/卸载间隙也能用，重装不丢。
-        [found addObject:@"/var/mobile/Library/Preferences/ScrollshotCC/Mockups"];
-        [found addObjectsFromArray:@[
-            @"/var/jb/Library/Application Support/ScrollshotCC/Mockups",
-            @"/Library/Application Support/ScrollshotCC/Mockups"
-        ]];
-        dirs = found;
-    });
-    return dirs;
+    return @[kSSSharedMockupDir];
 }
 
-// manifest 布局根目录：候选目录里第一个有 manifest.json 的（统一目录优先）。
+// manifest 布局根目录：统一目录有 manifest.json 才算。
 static NSString *SSMockupRoot(void) {
     static NSString *root = nil;
     static dispatch_once_t once;

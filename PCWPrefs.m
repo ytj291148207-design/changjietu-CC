@@ -866,7 +866,7 @@ static UIImage *PCWSettingsIcon(NSString *name) {
 - (void)mockupTapped {
     if (!SSMockupPackInstalled()) {
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"未安装套壳素材包"
-                                                                         message:@"素材统一放 /var/mobile/截图工具/滚动长截图素材（与注入版共用一份）：把素材包解压进去，或安装「滚动长截图套壳素材包」deb。放好后重开本页即可选择。"
+                                                                         message:@"素材统一放 /var/mobile/ScreenshotTools/滚动长截图素材（与截图工具、注入版共用一份）：把素材包解压进去，或安装「滚动长截图套壳素材包」deb。放好后重开本页即可选择。"
                                                                   preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
         [self presentViewController:alert animated:YES completion:nil];
