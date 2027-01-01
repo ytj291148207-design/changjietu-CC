@@ -990,7 +990,12 @@ void SSMockupPreviewHide(void) {
                 UIViewAnimationOptionAllowUserInteraction
         animations:^{
             overlay.alpha = 0.0;
-            if (!CGRectIsEmpty(source)) card.frame = source;
+            if (!CGRectIsEmpty(source) && card.bounds.size.width > 1) {
+                CGFloat sc = MIN(source.size.width / card.bounds.size.width,
+                                 source.size.height / card.bounds.size.height);
+                card.transform = CGAffineTransformMakeScale(MAX(sc, 0.05), MAX(sc, 0.05));
+                card.center = CGPointMake(CGRectGetMidX(source), CGRectGetMidY(source));
+            }
             card.alpha = 0.0;
         } completion:^(__unused BOOL finished) {
             [overlay removeFromSuperview];
@@ -1035,8 +1040,9 @@ void SSMockupPreviewShowFromView(UIView *sourceView, NSDictionary *item) {
     UIImage *thumb = SSMockupThumbnail(file);
     CGSize imageSize = thumb.size;
     if (imageSize.width < 1 || imageSize.height < 1) imageSize = CGSizeMake(3, 4);
-    CGFloat maxW = MIN(bounds.size.width - 56.0, 420.0);
-    CGFloat maxH = bounds.size.height - 190.0;
+    // 整个机壳完整显示：四边留边距，绝不铺满裁切。
+    CGFloat maxW = bounds.size.width - 96.0;
+    CGFloat maxH = bounds.size.height * 0.70;
     CGFloat scale = MIN(maxW / imageSize.width, maxH / imageSize.height);
     CGSize fitted = CGSizeMake(imageSize.width * scale, imageSize.height * scale);
     CGFloat cardW = fitted.width + 36.0;
@@ -1045,7 +1051,14 @@ void SSMockupPreviewShowFromView(UIView *sourceView, NSDictionary *item) {
                                    (bounds.size.height - cardH) / 2.0,
                                    cardW, cardH);
 
-    UIView *card = [[UIView alloc] initWithFrame:sourceRect];
+    UIView *card = [[UIView alloc] initWithFrame:finalFrame];
+    // 用 transform 整体缩放动画，子视图布局不动，避免 autoresizing 拉伸溢出裁切。
+    CGFloat startScale = 0.1;
+    if (!CGRectIsEmpty(sourceRect))
+        startScale = MAX(MIN(sourceRect.size.width / cardW,
+                             sourceRect.size.height / cardH), 0.05);
+    card.center = CGPointMake(CGRectGetMidX(sourceRect), CGRectGetMidY(sourceRect));
+    card.transform = CGAffineTransformMakeScale(startScale, startScale);
     card.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
     card.layer.cornerRadius = 28.0;
     card.layer.cornerCurve = kCACornerCurveContinuous;
@@ -1058,8 +1071,6 @@ void SSMockupPreviewShowFromView(UIView *sourceView, NSDictionary *item) {
         initWithFrame:CGRectMake(18, 18, fitted.width, fitted.height)];
     imageView.contentMode = UIViewContentModeScaleAspectFit;
     imageView.image = thumb;
-    imageView.autoresizingMask = UIViewAutoresizingFlexibleWidth |
-                                 UIViewAutoresizingFlexibleHeight;
     [card addSubview:imageView];
     UILabel *name = [[UILabel alloc]
         initWithFrame:CGRectMake(12, cardH - 40.0, cardW - 24.0, 28.0)];
@@ -1068,8 +1079,6 @@ void SSMockupPreviewShowFromView(UIView *sourceView, NSDictionary *item) {
     name.textColor = UIColor.labelColor;
     name.textAlignment = NSTextAlignmentCenter;
     name.lineBreakMode = NSLineBreakByTruncatingTail;
-    name.autoresizingMask = UIViewAutoresizingFlexibleWidth |
-                            UIViewAutoresizingFlexibleTopMargin;
     [card addSubview:name];
     [overlay addSubview:card];
     [window addSubview:overlay];
@@ -1082,7 +1091,9 @@ void SSMockupPreviewShowFromView(UIView *sourceView, NSDictionary *item) {
         options:UIViewAnimationOptionAllowUserInteraction
         animations:^{
             overlay.alpha = 1.0;
-            card.frame = finalFrame;
+            card.transform = CGAffineTransformIdentity;
+            card.center = CGPointMake(CGRectGetMidX(finalFrame),
+                                      CGRectGetMidY(finalFrame));
         } completion:nil];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         UIImage *full = SSMockupShellImage(file, 1400.0);
