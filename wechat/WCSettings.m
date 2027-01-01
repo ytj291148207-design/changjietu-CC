@@ -416,15 +416,7 @@ static UIColor *WCDynamicColor(UIColor *light, UIColor *dark) {
 
     [self.stack addArrangedSubview:[self makeHeaderView]];
 
-    UIStackView *switchCard = [self addCard];
-    self.pasteboardSwitch = [UISwitch new];
-    self.pasteboardSwitch.onTintColor = UIColor.systemGreenColor;
-    [self.pasteboardSwitch addTarget:self action:@selector(pasteboardChanged:) forControlEvents:UIControlEventValueChanged];
-    WCRowControl *pasteRow = [self rowWithIcon:@"ps_clipboard" title:@"进入键盘粘贴板"
-                                         subtitle:@"保存成功后复制到系统剪贴板"
-                                        accessory:self.pasteboardSwitch];
-    [switchCard addArrangedSubview:pasteRow];
-
+    // 触发模式、口味调节、套壳素材（主人定序，两边对齐）。
     UIStackView *featureCard = [self addCard];
 
     self.triggerRow = [self rowWithIcon:@"ps_hud" title:@"触发模式"
@@ -433,16 +425,26 @@ static UIColor *WCDynamicColor(UIColor *light, UIColor *dark) {
     [self.triggerRow addTarget:self action:@selector(openTrigger) forControlEvents:UIControlEventTouchUpInside];
     [featureCard addArrangedSubview:self.triggerRow];
 
+    WCRowControl *tasteRow = [self rowWithIcon:@"ps_widget" title:@"口味调节"
+                                      subtitle:@"震动 · 按键外观 · 显示方式" accessory:nil];
+    [tasteRow addTarget:self action:@selector(openTaste) forControlEvents:UIControlEventTouchUpInside];
+    [featureCard addArrangedSubview:tasteRow];
+
     self.frameRow = [self rowWithIcon:@"ps_layers" title:@"长截图套壳"
                                 subtitle:@" "
                                accessory:nil];
     [self.frameRow addTarget:self action:@selector(openFrame) forControlEvents:UIControlEventTouchUpInside];
     [featureCard addArrangedSubview:self.frameRow];
 
-    WCRowControl *tasteRow = [self rowWithIcon:@"ps_widget" title:@"口味调节"
-                                      subtitle:@"震动 · 按键外观 · 显示方式" accessory:nil];
-    [tasteRow addTarget:self action:@selector(openTaste) forControlEvents:UIControlEventTouchUpInside];
-    [featureCard addArrangedSubview:tasteRow];
+    // 其余项保持相对顺序排在这三项后面。
+    UIStackView *switchCard = [self addCard];
+    self.pasteboardSwitch = [UISwitch new];
+    self.pasteboardSwitch.onTintColor = UIColor.systemGreenColor;
+    [self.pasteboardSwitch addTarget:self action:@selector(pasteboardChanged:) forControlEvents:UIControlEventValueChanged];
+    WCRowControl *pasteRow = [self rowWithIcon:@"ps_clipboard" title:@"进入键盘粘贴板"
+                                         subtitle:@"保存成功后复制到系统剪贴板"
+                                        accessory:self.pasteboardSwitch];
+    [switchCard addArrangedSubview:pasteRow];
 
     // 最底部单独一项：开发者模式
     UIStackView *devCard = [self addCard];
