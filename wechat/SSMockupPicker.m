@@ -59,8 +59,7 @@
         UITableViewCell *cell = indexPath
             ? [self.tableView cellForRowAtIndexPath:indexPath] : nil;
         if (!item || !cell) return;
-        [[UIImpactFeedbackGenerator alloc]
-            initWithStyle:UIImpactFeedbackStyleMedium].impactOccurred;
+        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
         SSMockupPreviewShowFromView(cell.imageView.image ? cell.imageView : cell,
                                     item);
     } else if (press.state == UIGestureRecognizerStateEnded ||

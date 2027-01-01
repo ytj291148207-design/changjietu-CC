@@ -801,8 +801,7 @@ UIViewController *WCSettingsViewControllerCreate(void) {
         NSString *mockup = WCConfigString(@"frameMockup", @"");
         for (NSDictionary *item in SSMockupList()) {
             if ([item[@"file"] isEqualToString:mockup]) {
-                [[UIImpactFeedbackGenerator alloc]
-                    initWithStyle:UIImpactFeedbackStyleMedium].impactOccurred;
+                [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
                 SSMockupPreviewShowFromView(self.mockupRow, item);
                 break;
             }
