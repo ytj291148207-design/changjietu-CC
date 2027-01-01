@@ -3986,8 +3986,7 @@ static UIImage *STEditorNormalize(UIImage *image) {
         NSArray *items = SSMockupList();
         NSInteger index = sender.tag - 1; // 0 = 无套壳
         if (index < 0 || index >= (NSInteger)items.count) return;
-        [[UIImpactFeedbackGenerator alloc]
-            initWithStyle:UIImpactFeedbackStyleMedium].impactOccurred;
+        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
         SSMockupPreviewShowFromView(sender, items[(NSUInteger)index]);
     } else if (press.state == UIGestureRecognizerStateEnded ||
                press.state == UIGestureRecognizerStateCancelled ||

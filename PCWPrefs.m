@@ -875,8 +875,7 @@ static UIImage *PCWSettingsIcon(NSString *name) {
         NSString *mockup = PCWConfigString(@"frameMockup", @"");
         for (NSDictionary *item in SSMockupList()) {
             if ([item[@"file"] isEqualToString:mockup]) {
-                [[UIImpactFeedbackGenerator alloc]
-                    initWithStyle:UIImpactFeedbackStyleMedium].impactOccurred;
+                [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
                 SSMockupPreviewShowFromView(self.mockupRow, item);
                 break;
             }

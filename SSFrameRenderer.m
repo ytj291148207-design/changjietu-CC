@@ -971,7 +971,7 @@ UIImage *SSApplyFrameTemplate(UIImage *screenshot, NSInteger templateIndex) {
 // 关死，所有 indexPath 先验界，预览 overlay 不拦截触摸保证松手能关闭。
 static UIView *gSSPreviewOverlay = nil;
 static UIView *gSSPreviewCard = nil;
-static CGRect gSSPreviewSourceRect = CGRectZero;
+static CGRect gSSPreviewSourceRect;
 static NSUInteger gSSPreviewToken = 0;
 static BOOL gSSPreviewDismissing = NO;
 
