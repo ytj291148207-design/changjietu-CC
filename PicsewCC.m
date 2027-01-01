@@ -1121,10 +1121,22 @@ __attribute__((visibility("default"))) __attribute__((used)) void PCWStartFromEx
         PCWPrewarmFastSource();
     });
     // 安装/注销后后台补齐套壳素材解码+蒙版缓存（全齐有完成标记，
-    // 之后只 stat 核对）；错开预热与注销初期，后台队列不抢采集。
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        SSMockupPrecacheAll();
-    });
+    // 之后只 stat 核对）。不在 +load/ctor 同步跑、不碰 UIScreen/
+    // systemImageNamed：等 SpringBoard 启动完成（桌面起来）再延迟
+    // 15 秒（主人定版）；通知已错过（bundle 晚加载、桌面早已起来）
+    // 时 60 秒兜底，once 防重复。
+    static dispatch_once_t precacheOnce;
+    void (^schedulePrecache)(NSTimeInterval) = ^(NSTimeInterval delay) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            dispatch_once(&precacheOnce, ^{ SSMockupPrecacheAll(); });
+        });
+    };
+    [[NSNotificationCenter defaultCenter]
+        addObserverForName:UIApplicationDidFinishLaunchingNotification
+                    object:nil queue:NSOperationQueue.mainQueue
+                usingBlock:^(__unused NSNotification *note) { schedulePrecache(15.0); }];
+    schedulePrecache(60.0);
 }
 
 - (instancetype)init {
