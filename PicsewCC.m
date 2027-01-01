@@ -186,7 +186,6 @@ static void PCWMonitorSaveTapped(void);
 static void PCWMonitorDeleteTapped(void);
 static void PCWMonitorCopyTapped(void);
 static void PCWMonitorPreviewTapped(void);
-static void PCWShowToast(NSString *message);
 
 @interface PCWMonitorController : UIViewController
 @property(nonatomic,strong) UIImageView *previewView;
@@ -468,30 +467,6 @@ static void PCWMonitorUpdate(UIImage *preview, BOOL busy, BOOL canSave, BOOL ret
     [gPCWMonitorController updatePreview:preview busy:busy canSave:canSave retry:retry saving:saving];
 }
 
-static UIWindow *gPCWToastWindow=nil;
-static void PCWShowToast(NSString *message) {
-    if(![NSThread isMainThread]){dispatch_async(dispatch_get_main_queue(),^{PCWShowToast(message);});return;}
-    if(message.length==0)return;
-    UIWindowScene *scene=PCWMonitorScene();
-    if(gPCWToastWindow){gPCWToastWindow.hidden=YES;gPCWToastWindow=nil;}
-    UIWindow *window=scene?[[UIWindow alloc]initWithWindowScene:scene]:[[UIWindow alloc]initWithFrame:UIScreen.mainScreen.bounds];
-    window.frame=scene?scene.coordinateSpace.bounds:UIScreen.mainScreen.bounds;
-    window.backgroundColor=UIColor.clearColor; window.windowLevel=UIWindowLevelAlert+1200; window.userInteractionEnabled=NO;
-    UIViewController *vc=[UIViewController new]; vc.view.backgroundColor=UIColor.clearColor; window.rootViewController=vc;
-    UILabel *label=[UILabel new];
-    label.text=message; label.textColor=UIColor.whiteColor; label.font=[UIFont systemFontOfSize:14.0 weight:UIFontWeightSemibold];
-    label.textAlignment=NSTextAlignmentCenter; label.backgroundColor=[UIColor colorWithWhite:0.0 alpha:0.78];
-    label.layer.cornerRadius=15.0; label.layer.masksToBounds=YES;
-    CGSize textSize=[message sizeWithAttributes:@{NSFontAttributeName:label.font}];
-    CGFloat w=ceil(textSize.width)+28.0, h=34.0;
-    label.frame=CGRectMake((CGRectGetWidth(window.bounds)-w)/2.0, CGRectGetHeight(window.bounds)*0.72, w, h);
-    [vc.view addSubview:label]; window.hidden=NO; gPCWToastWindow=window;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(1.3*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-        if(gPCWToastWindow==window){window.hidden=YES;gPCWToastWindow=nil;}
-    });
-}
-
-
 #pragma mark - Clippa-style fast capture source (CARenderServerSnapshot + IOSurface)
 
 typedef void *(*PCWIOSurfaceCreateFn)(CFDictionaryRef);
@@ -760,7 +735,6 @@ static void PCWOpenEditor(void) {
             gPCWRecordingActive=NO;gPCWSaving=NO;gPCWState=PCWCaptureStateIdle;
             gPCWHasPendingResult=NO;gPCWHasCapturedFrame=NO;gPCWPendingImage=nil;gPCWRawPendingImage=nil;gPCWAccumulator=nil;
             PCWSetSelectedProgrammatically(NO);
-            PCWShowToast(@"已复制到剪贴板");
             return;
         }
         if(action==1 && edited) {
@@ -833,7 +807,6 @@ static void PCWPhotoSaveCompleted(UIImage *image,NSError *error,BOOL saved) {
     gPCWPendingImage=nil;gPCWRawPendingImage=nil;gPCWAccumulator=nil;gPCWSaveWhenReady=NO;gPCWCopyWhenReady=NO;
     gPCWSuppressMonitor=NO;
     PCWMonitorHide();PCWSetSelectedProgrammatically(NO);
-    PCWShowToast(@"已保存到相册");
 }
 
 static void PCWCopyPendingImage(void) {
@@ -846,7 +819,6 @@ static void PCWCopyPendingImage(void) {
     gPCWRecordingActive=NO;gPCWSaving=NO;gPCWState=PCWCaptureStateIdle;gPCWHasPendingResult=NO;gPCWHasCapturedFrame=NO;
     gPCWPendingImage=nil;gPCWRawPendingImage=nil;gPCWAccumulator=nil;gPCWSaveWhenReady=NO;gPCWCopyWhenReady=NO;gPCWFrameCount=0;
     PCWMonitorHide();PCWSetSelectedProgrammatically(NO);
-    PCWShowToast(@"已复制到剪贴板");
     NSLog(@"[ScrollshotCC] long screenshot copied to pasteboard; Photos untouched");
 }
 
