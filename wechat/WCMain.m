@@ -42,7 +42,7 @@ __attribute__((constructor)) static void WCWeChatDylibInit(void) {
             addObserverForName:UIApplicationDidFinishLaunchingNotification
                         object:nil queue:NSOperationQueue.mainQueue
                     usingBlock:^(__unused NSNotification *note) {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8.0 * NSEC_PER_SEC)),
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(15.0 * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{
                 SSMockupPrecacheAll();
             });
