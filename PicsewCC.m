@@ -1120,6 +1120,11 @@ __attribute__((visibility("default"))) __attribute__((used)) void PCWStartFromEx
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         PCWPrewarmFastSource();
     });
+    // 安装/注销后后台补齐套壳素材解码+蒙版缓存（全齐有完成标记，
+    // 之后只 stat 核对）；错开预热与注销初期，后台队列不抢采集。
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        SSMockupPrecacheAll();
+    });
 }
 
 - (instancetype)init {

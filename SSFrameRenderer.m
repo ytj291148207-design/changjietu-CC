@@ -540,6 +540,145 @@ static UIImage *SSMockupEraseMask(NSString *fileName, CGImageRef frame,
     return img;
 }
 
+#pragma mark - 套壳素材后台预缓存（夕熙定版）
+
+// 安装/注销后后台把没缓存的素材逐个解码+生成蒙版落盘；全齐写完成标记
+// （素材清单指纹），之后启动只做 stat 级核对、不再解码。清单变化（新装
+// 素材包/导入/文件大小 mtime 变）指纹变、只补缺的。后台串行队列 +
+// BACKGROUND QoS + 逐个 autoreleasepool 释放 + 间隔让步，不抢采集 60fps/
+// 预览；内存告警立刻暂停并清内存缓存，120 秒后自动续补。跨进程 flock
+// 防注入版多个宿主 App 同时扫同一份缓存。
+#import <sys/file.h>
+#import <fcntl.h>
+#import <unistd.h>
+
+static BOOL gSSPrecacheRunning = NO;
+static BOOL gSSPrecachePending = NO;
+static volatile BOOL gSSPrecacheMemoryPaused = NO;
+
+static dispatch_queue_t SSPrecacheQueue(void) {
+    static dispatch_queue_t queue = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        queue = dispatch_queue_create("com.ntonia.scrollshot.precache",
+            dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,
+                                                   QOS_CLASS_BACKGROUND, 0));
+    });
+    return queue;
+}
+
+static void SSPrecacheRun(void) {
+    NSArray<NSDictionary *> *list = SSMockupList();
+    NSString *dir = SSMaskCacheDirectory();
+    if (!list.count || !dir.length) return;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    // 跨进程互斥：注入版每个宿主都会调，谁拿到锁谁扫，其余直接退，
+    // 完成标记由持锁进程写。进程被杀 flock 自动释放，不留死锁。
+    NSString *lockPath = [dir stringByAppendingPathComponent:@".precache.lock"];
+    int lockFd = open(lockPath.fileSystemRepresentation, O_CREAT | O_RDWR, 0644);
+    if (lockFd < 0) return;
+    if (flock(lockFd, LOCK_EX | LOCK_NB) != 0) { close(lockFd); return; }
+
+    NSMutableString *fingerprint = [NSMutableString string];
+    NSMutableArray<NSDictionary *> *missing = [NSMutableArray array];
+    for (NSDictionary *item in list) {
+        NSString *file = item[@"file"];
+        NSString *path = SSMockupFramePath(file);
+        NSArray *screenArr = item[@"screen"];
+        if (!file.length || !path.length || screenArr.count != 4) continue;
+        NSDictionary *attrs = [fm attributesOfItemAtPath:path error:nil];
+        if (!attrs) continue;
+        CGSize pngSize = SSPNGPixelSize(path);
+        if (pngSize.width < 1 || pngSize.height < 1) continue;
+        [fingerprint appendFormat:@"%@|%@|%lux%lu|%@|%llu|%lld\n", file, path,
+         (unsigned long)pngSize.width, (unsigned long)pngSize.height,
+         [screenArr componentsJoinedByString:@","],
+         [attrs[NSFileSize] unsignedLongLongValue],
+         (long long)[attrs[NSFileModificationDate] timeIntervalSince1970]];
+        NSString *key = SSMaskCacheKey(file, path,
+                                       (size_t)pngSize.width, (size_t)pngSize.height);
+        NSString *maskPath = [[dir stringByAppendingPathComponent:key]
+                              stringByAppendingPathExtension:@"png"];
+        // 无透明开口的素材生成不了蒙版，落 .nomask 标记算已处理，
+        // 不然每次启动都对它重解码一遍；文件变了 key 变、自动重试。
+        NSString *noMaskPath = [[dir stringByAppendingPathComponent:key]
+                                stringByAppendingPathExtension:@"nomask"];
+        if ([fm fileExistsAtPath:maskPath] || [fm fileExistsAtPath:noMaskPath])
+            continue;
+        [missing addObject:@{@"file": file, @"path": path,
+                             @"screen": screenArr, @"noMask": noMaskPath}];
+    }
+
+    NSString *markerPath = [dir stringByAppendingPathComponent:@"precache-complete.txt"];
+    if (!missing.count) {
+        // 全齐：指纹对上就什么都不做；对不上（清单变过但缓存恰好齐）
+        // 更新标记，之后停止检查。
+        NSString *done = [NSString stringWithContentsOfFile:markerPath
+                                                   encoding:NSUTF8StringEncoding error:nil];
+        if (![done isEqualToString:fingerprint])
+            [fingerprint writeToFile:markerPath atomically:YES
+                            encoding:NSUTF8StringEncoding error:nil];
+        flock(lockFd, LOCK_UN); close(lockFd);
+        return;
+    }
+
+    BOOL completed = YES;
+    for (NSDictionary *job in missing) {
+        if (gSSPrecacheMemoryPaused) { completed = NO; break; }
+        @autoreleasepool {
+            // 本地解码不进壳图内存缓存，逐个释放；蒙版生成内部绘制
+            // 强制整图解码并落盘，内存缓存只留最近 4 张（NSCache 上限）。
+            UIImage *frame = [UIImage imageWithContentsOfFile:job[@"path"]];
+            NSArray *s = job[@"screen"];
+            UIImage *mask = frame.CGImage
+                ? SSMockupEraseMask(job[@"file"], frame.CGImage,
+                                    [s[0] intValue], [s[1] intValue],
+                                    [s[2] intValue], [s[3] intValue])
+                : nil;
+            if (!mask)
+                [[NSData data] writeToFile:job[@"noMask"] atomically:YES];
+        }
+        usleep(30000); // 让步 30ms：后台补缓存不跟采集/预览抢 CPU 与 IO
+    }
+    if (completed)
+        [fingerprint writeToFile:markerPath atomically:YES
+                        encoding:NSUTF8StringEncoding error:nil];
+    flock(lockFd, LOCK_UN); close(lockFd);
+}
+
+void SSMockupPrecacheAll(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        [[NSNotificationCenter defaultCenter]
+            addObserverForName:UIApplicationDidReceiveMemoryWarningNotification
+                        object:nil queue:nil
+                    usingBlock:^(__unused NSNotification *note) {
+            gSSPrecacheMemoryPaused = YES;
+            [SSFrameCache() removeAllObjects];
+            [SSMaskCache() removeAllObjects];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 120 * NSEC_PER_SEC),
+                           SSPrecacheQueue(), ^{
+                gSSPrecacheMemoryPaused = NO;
+                SSMockupPrecacheAll();
+            });
+        }];
+    });
+    @synchronized (SSPrecacheQueue()) {
+        if (gSSPrecacheRunning) { gSSPrecachePending = YES; return; }
+        gSSPrecacheRunning = YES;
+    }
+    dispatch_async(SSPrecacheQueue(), ^{
+        SSPrecacheRun();
+        BOOL pending = NO;
+        @synchronized (SSPrecacheQueue()) {
+            gSSPrecacheRunning = NO;
+            pending = gSSPrecachePending;
+            gSSPrecachePending = NO;
+        }
+        if (pending) SSMockupPrecacheAll();
+    });
+}
+
 // 全图合成（raw bitmap，左下原点）：蒙版块 destination-out 擦原图。
 static void SSEraseWithMaskPiece(CGContextRef ctx, CGImageRef mask,
                                  CGRect srcRect, CGRect dstRect) {
