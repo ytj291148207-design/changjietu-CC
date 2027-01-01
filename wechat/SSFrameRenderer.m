@@ -349,6 +349,27 @@ UIImage *SSMockupThumbnail(NSString *fileName) {
     return img;
 }
 
+UIImage *SSMockupShellImage(NSString *fileName, CGFloat maxPixel) {
+    if (fileName.length == 0) return nil;
+    NSString *path = SSMockupFramePath(fileName);
+    if (!path.length) return SSMockupThumbnail(fileName);
+    CGImageSourceRef src = CGImageSourceCreateWithURL(
+        (__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
+    if (!src) return SSMockupThumbnail(fileName);
+    NSDictionary *opts = @{
+        (__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+        (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize: @(MAX(240.0, maxPixel)),
+        (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform: @YES,
+    };
+    CGImageRef img = CGImageSourceCreateThumbnailAtIndex(
+        src, 0, (__bridge CFDictionaryRef)opts);
+    CFRelease(src);
+    if (!img) return SSMockupThumbnail(fileName);
+    UIImage *result = [UIImage imageWithCGImage:img];
+    CGImageRelease(img);
+    return result;
+}
+
 static UIImage *SSMockupFrame(NSString *fileName) {
     UIImage *cached = [SSFrameCache() objectForKey:fileName];
     if (cached) return cached;
@@ -988,3 +1009,135 @@ UIImage *SSApplyFrameTemplate(UIImage *screenshot, NSInteger templateIndex) {
             return screenshot;
     }
 }
+
+#pragma mark - 长按放大单开展示（原生弹窗式过渡，松手关闭）
+
+// 旧版选择列表根本没有长按代码：长按落到系统表格拖放/上下文菜单交互，
+// 在设置（Preferences 导航栈）/宿主 App 里与宿主交互打架闪退；搜索重排
+// 时 indexPath 还可能越界。现在长按由自有手势接管，系统拖放/上下文菜单
+// 关死，所有 indexPath 先验界，预览 overlay 不拦截触摸保证松手能关闭。
+static UIView *gSSPreviewOverlay = nil;
+static UIView *gSSPreviewCard = nil;
+static CGRect gSSPreviewSourceRect = CGRectZero;
+static NSUInteger gSSPreviewToken = 0;
+static BOOL gSSPreviewDismissing = NO;
+
+void SSMockupPreviewHide(void) {
+    if (!gSSPreviewOverlay || gSSPreviewDismissing) return;
+    gSSPreviewDismissing = YES;
+    gSSPreviewToken++;
+    UIView *overlay = gSSPreviewOverlay;
+    UIView *card = gSSPreviewCard;
+    CGRect source = gSSPreviewSourceRect;
+    gSSPreviewOverlay = nil;
+    gSSPreviewCard = nil;
+    [UIView animateWithDuration:0.28 delay:0
+        usingSpringWithDamping:0.9 initialSpringVelocity:0.2
+        options:UIViewAnimationOptionBeginFromCurrentState |
+                UIViewAnimationOptionAllowUserInteraction
+        animations:^{
+            overlay.alpha = 0.0;
+            if (!CGRectIsEmpty(source)) card.frame = source;
+            card.alpha = 0.0;
+        } completion:^(__unused BOOL finished) {
+            [overlay removeFromSuperview];
+            gSSPreviewDismissing = NO;
+        }];
+}
+
+void SSMockupPreviewShowFromView(UIView *sourceView, NSDictionary *item) {
+    if (!sourceView || ![item isKindOfClass:[NSDictionary class]]) return;
+    NSString *file = [item[@"file"] isKindOfClass:[NSString class]] ? item[@"file"] : nil;
+    if (!file.length) return;
+    UIWindow *window = sourceView.window;
+    if (!window) {
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+            for (UIWindow *w in ((UIWindowScene *)scene).windows)
+                if (w.isKeyWindow) { window = w; break; }
+            if (window) break;
+        }
+    }
+    if (!window) return;
+    if (gSSPreviewOverlay) { // 上一张还没退完先硬清，绝不叠两张
+        [gSSPreviewOverlay removeFromSuperview];
+        gSSPreviewOverlay = nil; gSSPreviewCard = nil; gSSPreviewDismissing = NO;
+    }
+    NSUInteger token = ++gSSPreviewToken;
+    CGRect bounds = window.bounds;
+    CGRect sourceRect = [sourceView convertRect:sourceView.bounds toView:window];
+    gSSPreviewSourceRect = sourceRect;
+
+    UIView *overlay = [[UIView alloc] initWithFrame:bounds];
+    overlay.autoresizingMask = UIViewAutoresizingFlexibleWidth |
+                               UIViewAutoresizingFlexibleHeight;
+    overlay.userInteractionEnabled = NO; // 松手事件必须回到长按手势
+    overlay.alpha = 0.0;
+    UIVisualEffectView *blur = [[UIVisualEffectView alloc]
+        initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial]];
+    blur.frame = bounds;
+    blur.autoresizingMask = overlay.autoresizingMask;
+    [overlay addSubview:blur];
+
+    UIImage *thumb = SSMockupThumbnail(file);
+    CGSize imageSize = thumb.size;
+    if (imageSize.width < 1 || imageSize.height < 1) imageSize = CGSizeMake(3, 4);
+    CGFloat maxW = MIN(bounds.size.width - 56.0, 420.0);
+    CGFloat maxH = bounds.size.height - 190.0;
+    CGFloat scale = MIN(maxW / imageSize.width, maxH / imageSize.height);
+    CGSize fitted = CGSizeMake(imageSize.width * scale, imageSize.height * scale);
+    CGFloat cardW = fitted.width + 36.0;
+    CGFloat cardH = fitted.height + 36.0 + 40.0;
+    CGRect finalFrame = CGRectMake((bounds.size.width - cardW) / 2.0,
+                                   (bounds.size.height - cardH) / 2.0,
+                                   cardW, cardH);
+
+    UIView *card = [[UIView alloc] initWithFrame:sourceRect];
+    card.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+    card.layer.cornerRadius = 28.0;
+    card.layer.cornerCurve = kCACornerCurveContinuous;
+    card.layer.shadowColor = UIColor.blackColor.CGColor;
+    card.layer.shadowOpacity = 0.28;
+    card.layer.shadowRadius = 30.0;
+    card.layer.shadowOffset = CGSizeMake(0, 12);
+    card.clipsToBounds = NO;
+    UIImageView *imageView = [[UIImageView alloc]
+        initWithFrame:CGRectMake(18, 18, fitted.width, fitted.height)];
+    imageView.contentMode = UIViewContentModeScaleAspectFit;
+    imageView.image = thumb;
+    imageView.autoresizingMask = UIViewAutoresizingFlexibleWidth |
+                                 UIViewAutoresizingFlexibleHeight;
+    [card addSubview:imageView];
+    UILabel *name = [[UILabel alloc]
+        initWithFrame:CGRectMake(12, cardH - 40.0, cardW - 24.0, 28.0)];
+    name.text = SSMockupDisplayName(item);
+    name.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    name.textColor = UIColor.labelColor;
+    name.textAlignment = NSTextAlignmentCenter;
+    name.lineBreakMode = NSLineBreakByTruncatingTail;
+    name.autoresizingMask = UIViewAutoresizingFlexibleWidth |
+                            UIViewAutoresizingFlexibleTopMargin;
+    [card addSubview:name];
+    [overlay addSubview:card];
+    [window addSubview:overlay];
+    gSSPreviewOverlay = overlay;
+    gSSPreviewCard = card;
+
+    // 先缩略图弹簧放大（原生弹窗手感），大图后台解码好再无缝换上。
+    [UIView animateWithDuration:0.45 delay:0
+        usingSpringWithDamping:0.82 initialSpringVelocity:0.6
+        options:UIViewAnimationOptionAllowUserInteraction
+        animations:^{
+            overlay.alpha = 1.0;
+            card.frame = finalFrame;
+        } completion:nil];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        UIImage *full = SSMockupShellImage(file, 1400.0);
+        if (!full) return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (token == gSSPreviewToken && gSSPreviewOverlay == overlay)
+                imageView.image = full;
+        });
+    });
+}
+

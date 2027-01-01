@@ -3942,11 +3942,34 @@ static UIImage *STEditorNormalize(UIImage *image) {
         button.accessibilityLabel = entries[i][@"name"];
         [button addTarget:self action:@selector(mockupItemPressed:)
             forControlEvents:UIControlEventTouchUpInside];
+        UILongPressGestureRecognizer *previewPress =
+            [[UILongPressGestureRecognizer alloc] initWithTarget:self
+                action:@selector(mockupItemLongPressed:)];
+        previewPress.minimumPressDuration = 0.35;
+        previewPress.allowableMovement = 14.0;
+        previewPress.cancelsTouchesInView = YES;
+        [button addGestureRecognizer:previewPress];
         [cell addSubview:button];
         [self.mockupScroll addSubview:cell];
         x += itemW + gap;
     }
     self.mockupScroll.contentSize = CGSizeMake(x - gap + 12, 142);
+}
+
+- (void)mockupItemLongPressed:(UILongPressGestureRecognizer *)press {
+    if (press.state == UIGestureRecognizerStateBegan) {
+        UIButton *sender = (UIButton *)press.view;
+        NSArray *items = SSMockupList();
+        NSInteger index = sender.tag - 1; // 0 = 无套壳
+        if (index < 0 || index >= (NSInteger)items.count) return;
+        [[UIImpactFeedbackGenerator alloc]
+            initWithStyle:UIImpactFeedbackStyleMedium].impactOccurred;
+        SSMockupPreviewShowFromView(sender, items[(NSUInteger)index]);
+    } else if (press.state == UIGestureRecognizerStateEnded ||
+               press.state == UIGestureRecognizerStateCancelled ||
+               press.state == UIGestureRecognizerStateFailed) {
+        SSMockupPreviewHide(); // 松手关闭，不触发点按选材
+    }
 }
 
 - (void)mockupItemPressed:(UIButton *)sender {

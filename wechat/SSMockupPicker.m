@@ -2,6 +2,7 @@
 #import "SSFrameRenderer.h"
 #import "WCConfig.h"
 
+
 @interface SSMockupPickerController ()
 @property (nonatomic, copy) NSArray<NSString *> *families;
 @property (nonatomic, copy) NSDictionary<NSString *, NSArray<NSDictionary *> *> *grouped;
@@ -26,8 +27,58 @@
     search.searchBar.placeholder = @"搜索机型 / 颜色";
     self.navigationItem.searchController = search;
     self.navigationItem.hidesSearchBarWhenScrolling = NO;
+    self.tableView.dragInteractionEnabled = NO;
+    UILongPressGestureRecognizer *previewPress =
+        [[UILongPressGestureRecognizer alloc] initWithTarget:self
+            action:@selector(mockupLongPressed:)];
+    previewPress.minimumPressDuration = 0.35;
+    previewPress.allowableMovement = 14.0;
+    previewPress.cancelsTouchesInView = YES;
+    [self.tableView addGestureRecognizer:previewPress];
     [self reload];
 }
+
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    SSMockupPreviewHide();
+}
+
+- (NSDictionary *)itemAtIndexPath:(NSIndexPath *)indexPath {
+    if (indexPath.section < 0 ||
+        indexPath.section >= (NSInteger)self.families.count) return nil;
+    NSArray *rows = self.grouped[self.families[(NSUInteger)indexPath.section]];
+    if (indexPath.row < 0 || indexPath.row >= (NSInteger)rows.count) return nil;
+    return rows[(NSUInteger)indexPath.row];
+}
+
+- (void)mockupLongPressed:(UILongPressGestureRecognizer *)press {
+    if (press.state == UIGestureRecognizerStateBegan) {
+        CGPoint point = [press locationInView:self.tableView];
+        NSIndexPath *indexPath = [self.tableView indexPathForRowAtPoint:point];
+        NSDictionary *item = indexPath ? [self itemAtIndexPath:indexPath] : nil;
+        UITableViewCell *cell = indexPath
+            ? [self.tableView cellForRowAtIndexPath:indexPath] : nil;
+        if (!item || !cell) return;
+        [[UIImpactFeedbackGenerator alloc]
+            initWithStyle:UIImpactFeedbackStyleMedium].impactOccurred;
+        SSMockupPreviewShowFromView(cell.imageView.image ? cell.imageView : cell,
+                                    item);
+    } else if (press.state == UIGestureRecognizerStateEnded ||
+               press.state == UIGestureRecognizerStateCancelled ||
+               press.state == UIGestureRecognizerStateFailed) {
+        SSMockupPreviewHide(); // 松手关闭
+    }
+}
+
+// 系统长按竞争关死：上下文菜单/拖放不许接管（旧闪退路径）。
+- (UIContextMenuConfiguration *)tableView:(__unused UITableView *)tableView
+    contextMenuConfigurationForRowAtIndexPath:(__unused NSIndexPath *)indexPath
+    point:(__unused CGPoint)point { return nil; }
+- (NSArray<UIDragItem *> *)tableView:(__unused UITableView *)tableView
+    itemsForBeginningDragSession:(__unused id<UIDragSession>)session
+    atIndexPath:(__unused NSIndexPath *)indexPath { return @[]; }
+- (BOOL)tableView:(__unused UITableView *)tableView
+    shouldShowMenuForRowAtIndexPath:(__unused NSIndexPath *)indexPath { return NO; }
 
 - (void)reload {
     NSArray *all = SSMockupList();
@@ -75,11 +126,13 @@
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    if (section < 0 || section >= (NSInteger)self.families.count) return nil;
     NSString *fam = self.families[(NSUInteger)section];
     return [NSString stringWithFormat:@"%@（%lu）", fam, (unsigned long)[self.grouped[fam] count]];
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    if (section < 0 || section >= (NSInteger)self.families.count) return 0;
     return (NSInteger)[self.grouped[self.families[(NSUInteger)section]] count];
 }
 
@@ -87,8 +140,7 @@
     static NSString *const cellID = @"mockupCell";
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:cellID];
     if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:cellID];
-    NSString *fam = self.families[(NSUInteger)indexPath.section];
-    NSDictionary *item = self.grouped[fam][(NSUInteger)indexPath.row];
+    NSDictionary *item = [self itemAtIndexPath:indexPath] ?: @{};
     cell.textLabel.text = SSMockupDisplayName(item);
     cell.textLabel.textColor = UIColor.labelColor;
     cell.textLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
@@ -104,8 +156,7 @@
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    NSString *fam = self.families[(NSUInteger)indexPath.section];
-    NSDictionary *item = self.grouped[fam][(NSUInteger)indexPath.row];
+    NSDictionary *item = [self itemAtIndexPath:indexPath] ?: @{};
     WCConfigSetObject(@"frameMockup", item[@"file"]);
     WCConfigSetObject(@"frameTemplate", @(0));
     [self.tableView reloadData];

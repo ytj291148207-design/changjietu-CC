@@ -29,6 +29,13 @@ void SSMockupInvalidate(void);
 void SSMockupPrecacheAll(void);
 NSString *SSMockupDisplayName(NSDictionary *item);
 UIImage *_Nullable SSMockupThumbnail(NSString *fileName);
+/// 壳图单开展示用大图（ImageIO 按 maxPixel 生成，不整图解码；长按放大预览）。
+UIImage *_Nullable SSMockupShellImage(NSString *fileName, CGFloat maxPixel);
+/// 长按套壳素材放大单开展示（夕熙定）：苹果原生弹窗式过渡（背景模糊 +
+/// 卡片从来源位置弹簧放大到屏幕中央），松手调用 Hide 回缩关闭。
+/// overlay 不拦截触摸，长按手势的 Ended/Cancelled 能正常送达。
+void SSMockupPreviewShowFromView(UIView *sourceView, NSDictionary *item);
+void SSMockupPreviewHide(void);
 /// Applies a real device mockup. The frame is stretched vertically so a long
 /// screenshot fits inside the screen cut-out without distortion.
 UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName);
