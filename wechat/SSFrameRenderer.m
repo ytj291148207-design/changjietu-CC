@@ -3,8 +3,6 @@
 #import <QuartzCore/QuartzCore.h>
 #import <ImageIO/ImageIO.h>
 
-#import "WCConfig.h"
-
 static NSString *gSSMockupRoot = nil;
 static BOOL gSSMockupRootChecked = NO;
 static NSDictionary *gSSManifest = nil;
@@ -20,12 +18,27 @@ void SSMockupInvalidate(void) {
 }
 
 
-// 统一素材目录（夕熙定，与截图工具同一个）：只认这一处，旧地址/旧位置
-// 一律不认。两种布局都认：
+// 素材目录（注入版）：优先统一目录 /var/mobile/ScreenshotTools/滚动长截图
+// 素材（与截图工具、越狱版同一个，越狱装素材包三边共用）；没越狱时宿主
+// App 沙盒读不到/写不了统一目录，回落宿主容器 Documents/滚动长截图素材
+// （导入落这里、清单读这里，本 App 内可用，每个 App 各导入一次）。
+// 旧地址/旧位置一律不认。两种布局都认：
 // ① manifest.json + 平铺 PNG + thumbs/（长截图素材包）；
 // ② 素材名文件夹/frame.png+frame.cfg（截图工具 cfg 布局，quad 屏幕区）。
 static NSString *const kSSSharedMockupDir = @"/var/mobile/ScreenshotTools/滚动长截图素材";
 static NSArray<NSString *> *SSMockupDirs(void);
+
+NSString *SSMockupSharedDirectory(void) {
+    return kSSSharedMockupDir;
+}
+
+NSString *SSMockupContainerDirectory(void) {
+    NSString *documents = NSSearchPathForDirectoriesInDomains(
+        NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    return documents.length
+        ? [documents stringByAppendingPathComponent:@"滚动长截图素材"] : nil;
+}
+
 static NSString *SSMockupRoot(void);
 static NSDictionary *SSManifest(void);
 
@@ -190,10 +203,12 @@ static NSDictionary<NSString *, NSDictionary *> *SSCfgMockupItems(void) {
     return items;
 }
 
-// manifest 布局项补绝对路径；cfg 布局项合并进来（key 带斜杠不冲突）。
-static NSDictionary *SSMergedManifest(NSDictionary *manifest, NSString *root) {
-    NSMutableDictionary *merged = [NSMutableDictionary dictionary];
+// manifest 布局项补绝对路径并并入 merged（先到先得：统一目录优先于
+// 宿主容器，同名素材不重复）；cfg 布局项在 SSManifest 里最后合并。
+static void SSMergeManifestInto(NSMutableDictionary *merged,
+                                NSDictionary *manifest, NSString *root) {
     for (NSString *key in manifest) {
+        if (merged[key]) continue;
         id value = manifest[key];
         if (![value isKindOfClass:[NSDictionary class]]) continue;
         NSMutableDictionary *item = [value mutableCopy];
@@ -204,10 +219,6 @@ static NSDictionary *SSMergedManifest(NSDictionary *manifest, NSString *root) {
         }
         merged[key] = item;
     }
-    NSDictionary *cfgItems = SSCfgMockupItems();
-    for (NSString *key in cfgItems)
-        if (!merged[key]) merged[key] = cfgItems[key];
-    return merged;
 }
 
 static NSString *SSMockupFramePath(NSString *fileName) {
@@ -219,10 +230,13 @@ static NSString *SSMockupFramePath(NSString *fileName) {
 }
 
 static NSArray<NSString *> *SSMockupDirs(void) {
-    return @[kSSSharedMockupDir];
+    NSString *container = SSMockupContainerDirectory();
+    return container.length ? @[kSSSharedMockupDir, container]
+                            : @[kSSSharedMockupDir];
 }
 
-// manifest 布局根目录：统一目录有 manifest.json 才算。
+// manifest 布局根目录：第一个有 manifest.json 的目录（统一目录优先，
+// 沙盒读不到时自然落到宿主容器）。
 static NSString *SSMockupRoot(void) {
     if (!gSSMockupRootChecked) {
         gSSMockupRootChecked = YES;
@@ -242,12 +256,21 @@ BOOL SSMockupPackInstalled(void) {
 
 static NSDictionary *SSManifest(void) {
     if (!gSSManifest) {
-        NSString *root = SSMockupRoot();
-        NSString *path = root.length ? [root stringByAppendingPathComponent:@"manifest.json"] : nil;
-        NSData *data = path ? [NSData dataWithContentsOfFile:path] : nil;
-        id json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
-        gSSManifest = SSMergedManifest(
-            [json isKindOfClass:[NSDictionary class]] ? json : @{}, root);
+        // 统一目录 + 宿主容器两份 manifest 合并读（统一目录优先）：
+        // 越狱共用一份照常读；没越狱导入落容器也读得到；统一目录
+        // 可读但写不了时导入落容器，新素材同样出现在清单里。
+        NSMutableDictionary *merged = [NSMutableDictionary dictionary];
+        for (NSString *dir in SSMockupDirs()) {
+            NSString *path = [dir stringByAppendingPathComponent:@"manifest.json"];
+            NSData *data = [NSData dataWithContentsOfFile:path];
+            id json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+            if ([json isKindOfClass:[NSDictionary class]])
+                SSMergeManifestInto(merged, json, dir);
+        }
+        NSDictionary *cfgItems = SSCfgMockupItems();
+        for (NSString *key in cfgItems)
+            if (!merged[key]) merged[key] = cfgItems[key];
+        gSSManifest = merged;
     }
     return gSSManifest;
 }
@@ -347,18 +370,30 @@ static CGImageRef SSCrop(CGImageRef image, CGRect rect) {
 // alpha（抗锯齿边缘半透保留），开口外一律 255。合成时原图先方框满屏画进
 // 屏幕区，再用蒙版 destination-out 擦掉开口外部分，最后壳图盖上——方壳
 // 开口是方的就满屏，圆壳开口是圆的就跟壳，不再猜圆角半径、不用滑杆。
-// 蒙版按素材缓存内存 + 偏好目录落盘，重装插件不丢、不重算；素材文件
+// 蒙版按素材缓存内存 + 落盘（偏好目录共享，沙盒写不了落容器
+// Library/Caches），重装插件不丢、不重算；素材文件
 // 大小/mtime 变了自动换新缓存并清同壳旧缓存。
 static NSString *SSMaskCacheDirectory(void) {
     static NSString *dir = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSFileManager *fm = [NSFileManager defaultManager];
-        NSArray<NSString *> *candidates = @[@"/var/mobile/Library/Preferences/ScrollshotCCGlobal/MaskCache",
-            [WCSupportDirectory() stringByAppendingPathComponent:@"MaskCache"]];
+        // 优先偏好目录共享缓存（越狱时各宿主共用一份）；没越狱沙盒
+        // 写不了就落宿主容器 Library/Caches（系统可清，清了自动重算）。
+        // 必须探写：目录存在但写不了时选它，蒙版/预缓存标记全落空。
+        NSString *caches = NSSearchPathForDirectoriesInDomains(
+            NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+        NSMutableArray<NSString *> *candidates = [NSMutableArray arrayWithObject:
+            @"/var/mobile/Library/Preferences/ScrollshotCCGlobal/MaskCache"];
+        if (caches.length)
+            [candidates addObject:[[caches stringByAppendingPathComponent:@"ScrollshotCC"]
+                                   stringByAppendingPathComponent:@"MaskCache"]];
         for (NSString *candidate in candidates) {
-            if ([fm createDirectoryAtPath:candidate withIntermediateDirectories:YES attributes:nil error:NULL] ||
-                [fm fileExistsAtPath:candidate]) {
+            [fm createDirectoryAtPath:candidate withIntermediateDirectories:YES
+                           attributes:nil error:NULL];
+            NSString *probe = [candidate stringByAppendingPathComponent:@".ss-write-probe"];
+            if ([[NSData data] writeToFile:probe atomically:YES]) {
+                [fm removeItemAtPath:probe error:nil];
                 dir = candidate;
                 break;
             }

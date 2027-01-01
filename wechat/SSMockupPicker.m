@@ -50,7 +50,7 @@
     self.grouped = bucket;
     if (all.count == 0) {
         UILabel *empty = [UILabel new];
-        empty.text = @"未找到套壳素材\n请导入素材包 zip，或把素材放进 /var/mobile/ScreenshotTools/滚动长截图素材";
+        empty.text = @"未找到套壳素材\n请在设置里导入素材包 zip/deb";
         empty.numberOfLines = 0;
         empty.textAlignment = NSTextAlignmentCenter;
         empty.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];

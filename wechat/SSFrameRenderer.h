@@ -13,6 +13,11 @@ typedef NS_ENUM(NSInteger, SSFrameTemplate) {
 NSString *SSFrameTemplateName(NSInteger templateIndex);
 UIImage *SSApplyFrameTemplate(UIImage *screenshot, NSInteger templateIndex);
 
+/// 统一素材目录（与截图工具、越狱版共用，越狱装素材包落这里）。
+NSString *SSMockupSharedDirectory(void);
+/// 宿主容器素材目录 Documents/滚动长截图素材（没越狱沙盒写不了统一
+/// 目录时导入落这里，只在本 App 内可用）。
+NSString *_Nullable SSMockupContainerDirectory(void);
 /// True when the optional mockup resource pack (or legacy bundled mockups) is installed.
 BOOL SSMockupPackInstalled(void);
 /// Sorted manifest entries of the real (decrypted) Picsew device mockups.

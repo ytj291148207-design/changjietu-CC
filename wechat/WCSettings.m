@@ -790,7 +790,7 @@ UIViewController *WCSettingsViewControllerCreate(void) {
 - (void)mockupTapped {
     if (!SSMockupPackInstalled()) {
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"未导入套壳素材包"
-                                                                         message:@"请先点下方「导入套壳素材包」选择素材包 zip/deb（204 款真机套壳），导入后存到 /var/mobile/ScreenshotTools/滚动长截图素材 与截图工具、越狱版共用；也可把素材直接放进该目录。"
+                                                                         message:@"请先点下方「导入套壳素材包」选择素材包 zip/deb（204 款真机套壳）。越狱时导入存到统一目录与截图工具、越狱版共用；没越狱存到本 App 内，只在本 App 可用。"
                                                                   preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
         [alert addAction:[UIAlertAction actionWithTitle:@"去导入" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
@@ -841,7 +841,11 @@ UIViewController *WCSettingsViewControllerCreate(void) {
 
 - (void)finishImportWithSuccess:(BOOL)success message:(NSString *)message {
     NSString *title = success ? @"导入成功" : @"导入失败";
-    NSString *body = success ? [NSString stringWithFormat:@"已导入 %lu 款真机套壳，可在「真机套壳」里选择。", (unsigned long)SSMockupList().count] : (message ?: @"素材包无法导入");
+    NSString *body = success
+        ? [NSString stringWithFormat:@"已导入 %lu 款真机套壳，可在「真机套壳」里选择。%@",
+           (unsigned long)SSMockupList().count,
+           message.length ? [@"\n" stringByAppendingString:message] : @""]
+        : (message ?: @"素材包无法导入");
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:body preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
@@ -1217,17 +1221,23 @@ BOOL WCImportMockupPackAtURL(NSURL *zipURL, NSString **outMessage) {
         if (outMessage) *outMessage = @"素材包里没有找到套壳素材（manifest.json 或 png+cfg 素材文件夹）";
         return NO;
     }
-    // 导入只落统一目录 /var/mobile/ScreenshotTools/滚动长截图素材（与截图
-    // 工具、越狱版共用一份，夕熙定只认这一处）；合并写入不整夹删除，
-    // cfg 素材文件夹保留。写不了直接报错，不回落旧位置。
-    NSString *shared = @"/var/mobile/ScreenshotTools/滚动长截图素材";
-    NSArray<NSString *> *dests = @[shared];
+    // 导入优先落统一目录 /var/mobile/ScreenshotTools/滚动长截图素材（与
+    // 截图工具、越狱版共用一份）；没越狱时宿主沙盒写不了统一目录，
+    // 回落宿主容器 Documents/滚动长截图素材（本 App 内可用，每个 App
+    // 各导入一次）。先探写再拷：探写失败直接换落点，不动已有素材、
+    // 不把沙盒权限错误报给用户。合并写入不整夹删除，cfg 文件夹保留。
+    NSMutableArray<NSString *> *dests =
+        [NSMutableArray arrayWithObject:SSMockupSharedDirectory()];
+    NSString *container = SSMockupContainerDirectory();
+    if (container.length) [dests addObject:container];
     BOOL imported = NO;
-    NSError *moveError = nil;
+    BOOL importedToContainer = NO;
     for (NSString *dest in dests) {
-        if (![fm createDirectoryAtPath:dest withIntermediateDirectories:YES
-                            attributes:nil error:&moveError] &&
-            ![fm fileExistsAtPath:dest]) continue;
+        [fm createDirectoryAtPath:dest withIntermediateDirectories:YES
+                       attributes:nil error:nil];
+        NSString *probe = [dest stringByAppendingPathComponent:@".ss-write-probe"];
+        if (![[NSData data] writeToFile:probe atomically:YES]) continue;
+        [fm removeItemAtPath:probe error:nil];
         BOOL ok = YES;
         if (manifestDir) {
             // 先拷素材文件、manifest 最后落（中途失败不留半截清单抢优先级）。
@@ -1240,26 +1250,32 @@ BOOL WCImportMockupPackAtURL(NSURL *zipURL, NSString **outMessage) {
                 NSString *src = [manifestDir stringByAppendingPathComponent:name];
                 NSString *dst = [dest stringByAppendingPathComponent:name];
                 [fm removeItemAtPath:dst error:nil];
-                if (![fm copyItemAtPath:src toPath:dst error:&moveError]) { ok = NO; break; }
+                if (![fm copyItemAtPath:src toPath:dst error:nil]) { ok = NO; break; }
             }
         } else {
             for (NSString *folder in cfgFolders) {
                 NSString *dst = [dest stringByAppendingPathComponent:folder.lastPathComponent];
                 [fm removeItemAtPath:dst error:nil];
-                if (![fm copyItemAtPath:folder toPath:dst error:&moveError]) { ok = NO; break; }
+                if (![fm copyItemAtPath:folder toPath:dst error:nil]) { ok = NO; break; }
             }
         }
-        if (ok) { imported = YES; break; }
+        if (ok) {
+            imported = YES;
+            importedToContainer = container.length && [dest isEqualToString:container];
+            break;
+        }
     }
     [fm removeItemAtPath:tmp error:nil];
     if (!imported) {
-        if (outMessage) *outMessage = moveError.localizedDescription ?: @"统一素材目录写入失败";
+        if (outMessage) *outMessage = @"素材包写入失败，请重试";
         return NO;
     }
     SSMockupInvalidate();
     // 新导入素材当场后台解码+蒙版缓存（只补缺的，已缓存不重做）。
     SSMockupPrecacheAll();
-    if (outMessage) *outMessage = nil;
+    if (outMessage) *outMessage = importedToContainer
+        ? @"素材已存到本 App 内（未越狱写不了统一目录），只在本 App 可用，其他 App 需各导入一次。"
+        : nil;
     return YES;
 }
 
