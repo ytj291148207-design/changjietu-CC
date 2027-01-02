@@ -877,6 +877,58 @@ UIImage *SSMockupPreviewImage(UIImage *screenshot, NSString *fileName, CGSize ma
     }];
 }
 
+BOOL SSMockupGeometry(NSString *fileName, CGSize sourceSize,
+                      CGRect * _Nullable outHoleNormalized,
+                      CGSize * _Nullable outFramedSize) {
+    if (fileName.length == 0 || sourceSize.width <= 0 || sourceSize.height <= 0)
+        return NO;
+    NSDictionary *item = SSManifest()[fileName];
+    if (![item isKindOfClass:[NSDictionary class]]) return NO;
+    NSArray *sizeArr = item[@"size"], *screenArr = item[@"screen"];
+    if (sizeArr.count != 2 || screenArr.count != 4) return NO;
+    CGFloat W = [sizeArr[0] doubleValue], H = [sizeArr[1] doubleValue];
+    CGFloat x0 = [screenArr[0] doubleValue], y0 = [screenArr[1] doubleValue];
+    CGFloat x1 = [screenArr[2] doubleValue], y1 = [screenArr[3] doubleValue];
+    CGFloat screenW = x1 - x0;
+    if (W <= 0 || H <= 0 || screenW <= 0 || y1 <= y0) return NO;
+    // 与 SSApplyMockupFrame 同式：开口高 = 原图高 × screenW/原图宽，
+    // 输出高 = 顶带 y0 + 开口高 + 底带 (H-y1)。
+    CGFloat longH = lrint(sourceSize.height * screenW / sourceSize.width);
+    CGFloat outH = y0 + longH + (H - y1);
+    if (longH <= 0 || outH <= 0) return NO;
+    if (outHoleNormalized)
+        *outHoleNormalized = CGRectMake(x0 / W, y0 / outH,
+                                        screenW / W, longH / outH);
+    if (outFramedSize) *outFramedSize = CGSizeMake(W, outH);
+    return YES;
+}
+
+UIImage *_Nullable SSMockupShellCanvasImage(NSString *fileName, CGSize sourceSize,
+                                  CGSize maxSize) {
+    if (fileName.length == 0 || sourceSize.width <= 0 || sourceSize.height <= 0)
+        return nil;
+    // 透明原图走同一合成管线：开口/壳外保持透明，只剩壳本体（顶/底
+    // 带+侧轨拉伸与真套壳逐像素同几何）。透明图按比例缩小不改开口
+    // 高占比，省内存；maxSize 与预览合成同口径，壳图与预览底图对齐，
+    // 全图渲染时按归一化拉伸色调图仍对齐。
+    CGFloat factor = MIN(1.0, 512.0 / sourceSize.width);
+    CGSize clearSize = CGSizeMake(MAX(1.0, floor(sourceSize.width * factor)),
+                                  MAX(1.0, floor(sourceSize.height * factor)));
+    UIGraphicsImageRendererFormat *format =
+        [UIGraphicsImageRendererFormat defaultFormat];
+    format.scale = 1.0; format.opaque = NO;
+    format.preferredRange = UIGraphicsImageRendererFormatRangeStandard;
+    UIGraphicsImageRenderer *renderer =
+        [[UIGraphicsImageRenderer alloc] initWithSize:clearSize format:format];
+    UIImage *clear = [renderer imageWithActions:
+        ^(UIGraphicsImageRendererContext *ctx) { (void)ctx; }];
+    if (!clear.CGImage) return nil;
+    UIImage *shell = maxSize.width > 0
+        ? SSMockupPreviewImage(clear, fileName, maxSize)
+        : SSApplyMockupFrame(clear, fileName);
+    return (shell && shell != clear) ? shell : nil;
+}
+
 #pragma mark - Synthetic (non-device) templates
 
 static UIImage *SSRenderCanvas(CGSize size, void (^draw)(CGContextRef ctx)) {
