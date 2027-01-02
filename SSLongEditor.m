@@ -803,23 +803,107 @@ static CGFloat STHighlightAlphaForAnnotations(NSArray<STEditorAnnotation *> *ann
 // 长截图素材跟 manifest screen、自适应跟自适应 quad，灰层只落在
 // 原图内容四边形内、跟着斜壳斜，只压原图不压壳/背景。quad 为
 // 输出图归一化四角 tl tr br bl；nil = 没套壳，整幅面纱不变。
+// 内容合成四边外扩 2px 盖缝（Duo 白边）：面纱裁剪同步外扩 2，
+// 否则外扩环不压暗、壳边一圈白边。外扩只进壳边框底下，壳色调
+// 公式/开口蒙版保证壳本体不灰。
+static CGRect STHighlightVeilBoundsNormalized(
+        NSArray<NSNumber *> *quadNormalized, CGSize size) {
+    if (quadNormalized.count < 8) return CGRectMake(0, 0, 1, 1);
+    double minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
+    for (int i = 0; i < 4; i++) {
+        double x = quadNormalized[2 * i].doubleValue;
+        double y = quadNormalized[2 * i + 1].doubleValue;
+        if (!isfinite(x) || !isfinite(y)) return CGRectMake(0, 0, 1, 1);
+        minX = MIN(minX, x); maxX = MAX(maxX, x);
+        minY = MIN(minY, y); maxY = MAX(maxY, y);
+    }
+    double ex = size.width > 0 ? 2.0 / size.width : 0;
+    double ey = size.height > 0 ? 2.0 / size.height : 0;
+    return CGRectMake(minX - ex, minY - ey,
+                      (maxX - minX) + ex * 2, (maxY - minY) + ey * 2);
+}
+static BOOL STHighlightVeilPointInside(
+        NSArray<NSNumber *> *quadNormalized, CGSize size,
+        double nx, double ny) {
+    CGRect b = STHighlightVeilBoundsNormalized(quadNormalized, size);
+    return nx >= CGRectGetMinX(b) && nx <= CGRectGetMaxX(b) &&
+           ny >= CGRectGetMinY(b) && ny <= CGRectGetMaxY(b);
+}
 static UIBezierPath *STHighlightVeilGeometryPath(
         NSArray<NSNumber *> *quadNormalized, CGSize size) {
     if (quadNormalized.count < 8 || size.width <= 0 || size.height <= 0)
         return nil;
+    double cx = 0, cy = 0;
+    for (int i = 0; i < 4; i++) {
+        cx += quadNormalized[2 * i].doubleValue / 4.0;
+        cy += quadNormalized[2 * i + 1].doubleValue / 4.0;
+    }
     UIBezierPath *path = [UIBezierPath bezierPath];
     for (int i = 0; i < 4; i++) {
         double x = quadNormalized[2 * i].doubleValue;
         double y = quadNormalized[2 * i + 1].doubleValue;
         if (!isfinite(x) || !isfinite(y)) return nil;
-        CGPoint pt = CGPointMake(x * size.width, y * size.height);
+        CGPoint pt = CGPointMake(x * size.width + (x >= cx ? 2.0 : -2.0),
+                                 y * size.height + (y >= cy ? 2.0 : -2.0));
         if (i == 0) [path moveToPoint:pt]; else [path addLineToPoint:pt];
     }
     [path closePath];
     return path;
 }
+// 开口蒙版：面纱只落在屏幕开口内原图上。quad 多边形/包围矩形
+// 单独裁剪不够——manifest 矩形角、cfg 斜壳矩形角探出开口会压
+// 壳身/背景，Duo 展开左半壳身在包围矩形外/几何拿不到时整幅
+// 面纱更会压左半。蒙版 = quad 包围区（外扩 2）内且壳 alpha<250
+//（开口/半透壳边，内容可见处）；壳身不透明处（Duo 左半、岛、
+// 斜壳角外壳身）恒 0。quad 为 nil 时只靠壳 alpha 把关，绝不
+// 整幅压。长边封顶 2048 与色调图同口径，裁剪时拉伸对齐。
+static UIImage *STHighlightVeilMaskImage(UIImage *shell,
+        NSArray<NSNumber *> *quadNormalized, CGSize size) {
+    if (!shell.CGImage || size.width < 1 || size.height < 1) return nil;
+    CGFloat factor = MIN(1.0, 2048.0 / MAX(size.width, size.height));
+    size_t w = MAX(1, (size_t)llround(size.width * factor));
+    size_t h = MAX(1, (size_t)llround(size.height * factor));
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(
+        NULL, w, h, 8, w * 4, space,
+        kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(space);
+    if (!ctx) return nil;
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+    CGContextTranslateCTM(ctx, 0, (CGFloat)h);
+    CGContextScaleCTM(ctx, 1, -1);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h),
+                       shell.CGImage);
+    uint8_t *px = CGBitmapContextGetData(ctx);
+    if (!px) { CGContextRelease(ctx); return nil; }
+    for (size_t row = 0; row < h; row++) {
+        double ny = ((double)row + 0.5) / (double)h;
+        for (size_t col = 0; col < w; col++) {
+            double nx = ((double)col + 0.5) / (double)w;
+            size_t i = row * w + col;
+            BOOL inside = STHighlightVeilPointInside(
+                quadNormalized, size, nx, ny);
+            uint8_t a = (inside && px[i * 4 + 3] < 250) ? 255 : 0;
+            px[i * 4] = a; px[i * 4 + 1] = a; px[i * 4 + 2] = a;
+            px[i * 4 + 3] = a;
+        }
+    }
+    CGImageRef cg = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    if (!cg) return nil;
+    UIImage *mask = [UIImage imageWithCGImage:cg scale:1.0
+                                  orientation:UIImageOrientationUp];
+    CGImageRelease(cg);
+    return mask;
+}
 static void STClipToHighlightVeilGeometry(
-        CGContextRef ctx, NSArray<NSNumber *> *quadNormalized, CGSize size) {
+        CGContextRef ctx, NSArray<NSNumber *> *quadNormalized, CGSize size,
+        UIImage *veilMask) {
+    if (veilMask.CGImage) {
+        CGContextClipToMask(ctx, CGRectMake(0, 0, size.width, size.height),
+                            veilMask.CGImage);
+        return;
+    }
     UIBezierPath *path = STHighlightVeilGeometryPath(quadNormalized, size);
     if (!path) return;
     CGContextAddPath(ctx, path.CGPath);
@@ -829,7 +913,8 @@ static void STClipToHighlightVeilGeometry(
 static void STDrawHighlightVeilOverImageRect(CGContextRef ctx, CGRect rect,
                                              NSArray<STEditorAnnotation *> *highlights,
                                              CGSize size, CGRect clipRect,
-                                             NSArray<NSNumber *> *quadNormalized) {
+                                             NSArray<NSNumber *> *quadNormalized,
+                                             UIImage *veilMask) {
     if (!ctx || !highlights.count || CGRectIsEmpty(rect)) return;
     CGRect target = CGRectIsNull(clipRect) ? rect
                                             : CGRectIntersection(rect, clipRect);
@@ -837,7 +922,7 @@ static void STDrawHighlightVeilOverImageRect(CGContextRef ctx, CGRect rect,
     CGFloat minSide = MIN(size.width, size.height);
     CGContextSaveGState(ctx);
     CGContextClipToRect(ctx, target);
-    STClipToHighlightVeilGeometry(ctx, quadNormalized, size);
+    STClipToHighlightVeilGeometry(ctx, quadNormalized, size, veilMask);
     for (STEditorAnnotation *highlight in highlights) {
         CGRect hole = CGRectIntersection(STRectToCanvas(highlight.rect, size),
                                          CGRectMake(0, 0, size.width, size.height));
@@ -876,7 +961,8 @@ static void STDrawHighlightVeilOverImageRect(CGContextRef ctx, CGRect rect,
 // 与保存渲染同一公式。canvasSize 是底图画布尺寸，band 是要生成的
 // 横带（呈现层整幅缓存一张、保存渲染分带生成免全图中间位图）。
 static UIImage *STHighlightShellTintImage(UIImage *shell, UIImage *base,
-                                          CGSize canvasSize, CGRect band) {
+                                          CGSize canvasSize, CGRect band,
+                                          NSArray<NSNumber *> *quadNormalized) {
     if (!shell.CGImage || canvasSize.width < 1.0 || canvasSize.height < 1.0 ||
         band.size.width < 1.0 || band.size.height < 1.0)
         return nil;
@@ -953,6 +1039,7 @@ static UIImage *STHighlightShellTintImage(UIImage *shell, UIImage *base,
         }
     }
     for (size_t i = 0; i < w * h; i++) {
+        uint8_t shellAlpha = px[i * 4 + 3];
         if (basePx) {
             double dstAlpha = basePx[i * 4 + 3] / 255.0;
             if (dstAlpha > 0.003) {
@@ -962,7 +1049,17 @@ static UIImage *STHighlightShellTintImage(UIImage *shell, UIImage *base,
                 }
             }
         }
-        px[i * 4 + 3] = 255; // alpha 恒满
+        // alpha = 开口蒙版：quad 包围区（外扩 2 盖白边）内且壳
+        // 非不透明才满，Duo 左半壳身/斜壳矩形角外壳身恒 0，
+        // 色调图本身就不往壳身/背景落。quad 为 nil 只靠壳 alpha。
+        double nx = (band.origin.x + (double)(i % w) + 0.5) /
+                    MAX(1.0, canvasSize.width);
+        double ny = (band.origin.y + (double)(i / w) + 0.5) /
+                    MAX(1.0, canvasSize.height);
+        BOOL inOpening = shellAlpha < 250 &&
+            STHighlightVeilPointInside(quadNormalized, canvasSize, nx, ny);
+        if (!inOpening) { px[i * 4] = 0; px[i * 4 + 1] = 0; px[i * 4 + 2] = 0; }
+        px[i * 4 + 3] = inOpening ? 255 : 0;
     }
     if (baseCtx) CGContextRelease(baseCtx);
     CGImageRef cg = CGBitmapContextCreateImage(ctx);
@@ -979,7 +1076,8 @@ static UIImage *STHighlightShellTintImage(UIImage *shell, UIImage *base,
 // 再叠黑面纱双重压暗。
 static BOOL STDrawHighlightShellTint(CGContextRef ctx, UIImage *shell,
                                      UIImage *base, CGSize size,
-                                     CGFloat veilAlpha) {
+                                     CGFloat veilAlpha,
+                                     NSArray<NSNumber *> *quadNormalized) {
     if (!ctx || !shell.CGImage || size.width < 1.0 || size.height < 1.0)
         return NO;
     BOOL drewAny = NO;
@@ -987,7 +1085,7 @@ static BOOL STDrawHighlightShellTint(CGContextRef ctx, UIImage *shell,
     for (CGFloat y = 0.0; y < size.height; y += bandH) {
         CGRect band = CGRectMake(0.0, y, size.width,
                                  MIN(bandH, size.height - y));
-        UIImage *tint = STHighlightShellTintImage(shell, base, size, band);
+        UIImage *tint = STHighlightShellTintImage(shell, base, size, band, quadNormalized);
         if (!tint) continue;
         UIGraphicsPushContext(ctx);
         [tint drawInRect:band blendMode:kCGBlendModeSourceAtop alpha:veilAlpha];
@@ -1185,7 +1283,7 @@ static UIImage *STMagnifierPreviewImage(STEditorAnnotation *annotation, UIImage 
 
 // clipRect 为当前瓦片/脏区（CGRectNull = 整图，保存渲染用）；
 // 只画与 clipRect 相交的部分，长图不重绘整图。
-static void STDrawAnnotation(CGContextRef ctx, STEditorAnnotation *annotation, CGSize size, STEditorImageSampler *sampler, UIImage *baseImage, CGRect clipRect, BOOL previewCache, CGFloat previewScale, NSArray<STEditorAnnotation *> *highlights, NSArray<NSNumber *> *quadNormalized) {
+static void STDrawAnnotation(CGContextRef ctx, STEditorAnnotation *annotation, CGSize size, STEditorImageSampler *sampler, UIImage *baseImage, CGRect clipRect, BOOL previewCache, CGFloat previewScale, NSArray<STEditorAnnotation *> *highlights, NSArray<NSNumber *> *quadNormalized, UIImage *veilMask) {
     if (!ctx || !annotation || size.width <= 0 || size.height <= 0) return;
     if (annotation.kind == STAnnotationKindHighlight) return; // veil handled by caller
     CGContextSaveGState(ctx);
@@ -1338,7 +1436,7 @@ static void STDrawAnnotation(CGContextRef ctx, STEditorAnnotation *annotation, C
         }
         // 打码跟底图一起受高亮压暗（叠图特效口径）；放大镜不补盖。
         STDrawHighlightVeilOverImageRect(ctx, rectCanvas, highlights, size,
-                                         clipRect, quadNormalized);
+                                         clipRect, quadNormalized, veilMask);
         CGContextRestoreGState(ctx);
         return;
     }
@@ -1511,6 +1609,7 @@ static void STDrawAnnotation(CGContextRef ctx, STEditorAnnotation *annotation, C
 @property(nonatomic,strong) STEditorImageSampler *sampler;
 @property(nonatomic,strong) UIImage *baseImage;
 @property(nonatomic,copy) NSArray<NSNumber *> *frameQuadNormalized; // 打码补盖面纱跟套壳几何走
+@property(nonatomic,strong) UIImage *shellImage; // 开口蒙版来源（同 veilView）
 @property(nonatomic) CGFloat highlightAlpha;
 @property(nonatomic) CGFloat highlightCornerRadius;
 @property(nonatomic) CGFloat rectCornerRadius;
@@ -1552,6 +1651,10 @@ static void STDrawAnnotation(CGContextRef ctx, STEditorAnnotation *annotation, C
     BOOL _textTapPending;
     CGPoint _textTapStartCanvas;
     CGPoint _textTapNormalized;
+    UIImage *_veilMask;
+    UIImage *_veilMaskShell;
+    NSArray<NSNumber *> *_veilMaskQuad;
+    CGSize _veilMaskSize;
 }
 
 + (Class)layerClass { return [STCanvasTiledLayer class]; }
@@ -2479,6 +2582,19 @@ static void STDrawAnnotation(CGContextRef ctx, STEditorAnnotation *annotation, C
 
     STEditorImageSampler *sampler = self.sampler;
     UIImage *baseImage = self.baseImage;
+    UIImage *veilMask = nil;
+    if (highlights.count && self.shellImage.CGImage) {
+        if (!_veilMask || _veilMaskShell != self.shellImage ||
+            ![_veilMaskQuad isEqualToArray:self.frameQuadNormalized ?: @[]] ||
+            !CGSizeEqualToSize(_veilMaskSize, size)) {
+            _veilMask = STHighlightVeilMaskImage(self.shellImage,
+                                                 self.frameQuadNormalized, size);
+            _veilMaskShell = self.shellImage;
+            _veilMaskQuad = [self.frameQuadNormalized copy];
+            _veilMaskSize = size;
+        }
+        veilMask = _veilMask;
+    }
     CGFloat previewScale = self.contentScaleFactor;
     // 放大镜最后画：B 区恒亮，不被后加的打码补盖面纱盖住。保存同序。
     for (NSInteger pass = 0; pass < 2; pass++) {
@@ -2488,7 +2604,7 @@ static void STDrawAnnotation(CGContextRef ctx, STEditorAnnotation *annotation, C
             CGRect dirty = [self canvasDirtyRectForAnnotation:annotation];
             if (!CGRectIsNull(dirty) && !CGRectIntersectsRect(dirty, clipRect)) continue;
             STDrawAnnotation(ctx, annotation, size, sampler, baseImage,
-                             clipRect, YES, previewScale, highlights, self.frameQuadNormalized);
+                             clipRect, YES, previewScale, highlights, self.frameQuadNormalized, veilMask);
         }
         STEditorAnnotation *active = _hasActive ? _active : nil;
         if (active && active.kind != STAnnotationKindHighlight &&
@@ -2496,7 +2612,7 @@ static void STDrawAnnotation(CGContextRef ctx, STEditorAnnotation *annotation, C
             CGRect dirty = [self canvasDirtyRectForAnnotation:active];
             if (CGRectIsNull(dirty) || CGRectIntersectsRect(dirty, clipRect))
                 STDrawAnnotation(ctx, active, size, sampler, baseImage,
-                                 clipRect, YES, previewScale, highlights, self.frameQuadNormalized);
+                                 clipRect, YES, previewScale, highlights, self.frameQuadNormalized, veilMask);
         }
     }
 
@@ -2522,7 +2638,12 @@ static void STDrawAnnotation(CGContextRef ctx, STEditorAnnotation *annotation, C
     UIImage *_tintImage;
     UIImage *_tintShell;
     UIImage *_tintBase;
+    NSArray<NSNumber *> *_tintQuad;
     CGSize _tintPixelSize;
+    UIImage *_veilMask;
+    UIImage *_veilMaskShell;
+    NSArray<NSNumber *> *_veilMaskQuad;
+    CGSize _veilMaskSize;
     CGSize _lastBoundsSize;
 }
 + (Class)layerClass { return [STCanvasTiledLayer class]; }
@@ -2531,12 +2652,13 @@ static void STDrawAnnotation(CGContextRef ctx, STEditorAnnotation *annotation, C
     if (_quadNormalized == quadNormalized ||
         [_quadNormalized isEqualToArray:quadNormalized ?: @[]]) return;
     _quadNormalized = [quadNormalized copy];
+    _tintImage = nil; _veilMask = nil;
     [self setNeedsDisplay]; // 换壳面纱几何变，整幅失效不残留旧壳灰层
 }
 - (void)setShellImage:(UIImage *)shellImage {
     if (_shellImage == shellImage) return;
     _shellImage = shellImage;
-    _tintImage = nil; _tintShell = nil; _tintBase = nil;
+    _tintImage = nil; _tintShell = nil; _tintBase = nil; _veilMask = nil;
     _tintPixelSize = CGSizeZero;
     [self syncBaseVisibility];
     // 换壳无条件整幅失效：旧壳面纱/阴影瓦片不残留（不看 showingVeil，
@@ -2587,13 +2709,16 @@ static void STDrawAnnotation(CGContextRef ctx, STEditorAnnotation *annotation, C
     CGSize pixelSize = CGSizeMake(MAX(1.0, llround(size.width * factor)),
                                   MAX(1.0, llround(size.height * factor)));
     if (_tintImage && _tintShell == shell && _tintBase == self.baseImage &&
+        [_tintQuad isEqualToArray:self.quadNormalized ?: @[]] &&
         CGSizeEqualToSize(_tintPixelSize, pixelSize))
         return _tintImage;
     UIImage *tint = STHighlightShellTintImage(
         shell, self.baseImage, pixelSize,
-        CGRectMake(0, 0, pixelSize.width, pixelSize.height));
+        CGRectMake(0, 0, pixelSize.width, pixelSize.height),
+        self.quadNormalized);
     if (tint) {
         _tintImage = tint; _tintShell = shell; _tintBase = self.baseImage;
+        _tintQuad = [self.quadNormalized copy];
         _tintPixelSize = pixelSize;
     }
     return tint;
@@ -2630,6 +2755,19 @@ static void STDrawAnnotation(CGContextRef ctx, STEditorAnnotation *annotation, C
         self.contentMode = UIViewContentModeRedraw;
     }
     return self;
+}
+- (UIImage *)veilMaskForSize:(CGSize)size {
+    if (!self.shellImage.CGImage) return nil;
+    if (!_veilMask || _veilMaskShell != self.shellImage ||
+        ![_veilMaskQuad isEqualToArray:self.quadNormalized ?: @[]] ||
+        !CGSizeEqualToSize(_veilMaskSize, size)) {
+        _veilMask = STHighlightVeilMaskImage(self.shellImage,
+                                             self.quadNormalized, size);
+        _veilMaskShell = self.shellImage;
+        _veilMaskQuad = [self.quadNormalized copy];
+        _veilMaskSize = size;
+    }
+    return _veilMask;
 }
 - (void)clipOutsideHoles:(NSArray<STEditorAnnotation *> *)highlights
                     size:(CGSize)size {
@@ -2675,7 +2813,8 @@ static void STDrawAnnotation(CGContextRef ctx, STEditorAnnotation *annotation, C
         CGContextSaveGState(ctx);
         CGContextClipToRect(ctx, rect);
         [self.baseImage drawInRect:self.bounds];
-        STClipToHighlightVeilGeometry(ctx, self.quadNormalized, size);
+        STClipToHighlightVeilGeometry(ctx, self.quadNormalized, size,
+                                      [self veilMaskForSize:size]);
         [self clipOutsideHoles:highlights size:size];
         UIImage *tint = [self shellTintImageForBoundsSize:size];
         if (tint) {
@@ -2691,7 +2830,7 @@ static void STDrawAnnotation(CGContextRef ctx, STEditorAnnotation *annotation, C
         return;
     }
     CGContextSaveGState(ctx);
-    STClipToHighlightVeilGeometry(ctx, self.quadNormalized, size);
+    STClipToHighlightVeilGeometry(ctx, self.quadNormalized, size, nil);
     CGContextSetFillColorWithColor(ctx,
         [UIColor colorWithWhite:0 alpha:veil].CGColor);
     CGContextFillRect(ctx, rect);
@@ -2742,13 +2881,15 @@ static UIImage *STEditorRenderImage(UIImage *image, NSArray<STEditorAnnotation *
     format.opaque = !STEditorImageHasAlpha(image); // 透明底保留，不垫黑
     format.preferredRange = UIGraphicsImageRendererFormatRangeStandard;
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
+    UIImage *veilMask = highlights.count
+        ? STHighlightVeilMaskImage(shellImage, quadNormalized, size) : nil;
     return [renderer imageWithActions:^(UIGraphicsImageRendererContext *rendererContext) {
         CGContextRef ctx = rendererContext.CGContext;
         [image drawInRect:full];
         if (highlights.count) {
             CGFloat minSide = MIN(size.width, size.height);
             CGContextSaveGState(ctx);
-            STClipToHighlightVeilGeometry(ctx, quadNormalized, size);
+            STClipToHighlightVeilGeometry(ctx, quadNormalized, size, veilMask);
             // 洞外 EOClip 后 SourceAtop 压面纱，与呈现接管模式同公式，
             // 不再 Clear 挖洞重绘底图（面纱是叠加效果）。
             for (STEditorAnnotation *highlight in highlights) {
@@ -2764,7 +2905,7 @@ static UIImage *STEditorRenderImage(UIImage *image, NSArray<STEditorAnnotation *
                 }
                 CGContextEOClip(ctx);
             }
-            if (!STDrawHighlightShellTint(ctx, shellImage, image, size, highlightAlpha)) {
+            if (!STDrawHighlightShellTint(ctx, shellImage, image, size, highlightAlpha, quadNormalized)) {
                 CGContextSetBlendMode(ctx, kCGBlendModeSourceAtop);
                 CGContextSetFillColorWithColor(ctx, [UIColor colorWithWhite:0 alpha:highlightAlpha].CGColor);
                 CGContextFillRect(ctx, full);
@@ -2776,7 +2917,7 @@ static UIImage *STEditorRenderImage(UIImage *image, NSArray<STEditorAnnotation *
             for (STEditorAnnotation *annotation in annotations) {
                 if ((annotation.kind == STAnnotationKindMagnifier) != (pass == 1)) continue;
                 STDrawAnnotation(ctx, annotation, size, renderSampler, image,
-                                 CGRectNull, NO, 1.0, highlights, quadNormalized);
+                                 CGRectNull, NO, 1.0, highlights, quadNormalized, veilMask);
             }
         }
     }];
@@ -3804,6 +3945,7 @@ static UIImage *STEditorNormalize(UIImage *image) {
     self.veilView.imageViewToHide = self.imageView;
     self.veilView.baseImage = self.baseImage;
     self.veilView.shellImage = self.framedShellImage;
+    self.canvas.shellImage = self.framedShellImage;
     self.veilView.quadNormalized = self.frameQuadNormalized;
     self.canvas.frameQuadNormalized = self.frameQuadNormalized;
     self.zoomBadge = [[UILabel alloc] init];
@@ -5183,6 +5325,7 @@ static UIImage *STEditorNormalize(UIImage *image) {
     self.veilView.quadNormalized = snapshot.frameQuadNormalized;
     self.canvas.frameQuadNormalized = snapshot.frameQuadNormalized;
     self.veilView.shellImage = snapshot.framedShellImage;
+    self.canvas.shellImage = snapshot.framedShellImage;
     self.veilView.baseImage = self.baseImage;
     self.canvas.sampler = self.sampler;
     self.canvas.baseImage = self.baseImage;
@@ -5747,8 +5890,9 @@ static UIImage *STEditorRenderFromInputs(NSString *fullPath, NSString *origPath,
                              @(CGRectGetMaxX(hole)), @(CGRectGetMaxY(hole)),
                              @(CGRectGetMinX(hole)), @(CGRectGetMaxY(hole))];
             }
-            UIImage *shellCanvas = (haveGeometry &&
-                ![frameFile hasPrefix:@"template:"])
+            // 几何拿不到也要壳图：面纱开口蒙版靠它把关，绝不整幅压
+            // （Duo 左半壳身）。模板无壳图走 quad 多边形。
+            UIImage *shellCanvas = ![frameFile hasPrefix:@"template:"]
                 ? SSMockupShellCanvasImage(frameFile, sourceSizeIn,
                     CGSizeMake(previewMaxWidth, previewMaxWidth * 6.0))
                 : nil;
@@ -5831,6 +5975,7 @@ static UIImage *STEditorRenderFromInputs(NSString *fullPath, NSString *origPath,
                 strong.veilView.quadNormalized = veilQuad;
                 strong.canvas.frameQuadNormalized = veilQuad;
                 strong.veilView.shellImage = shellCanvas;
+                strong.canvas.shellImage = shellCanvas;
                 strong.veilView.baseImage = preview;
                 [strong.veilView syncBaseVisibility];
                 strong.watermarkBaked = bakedNow;
@@ -6157,6 +6302,7 @@ static dispatch_queue_t STEditorFrameFullQueue(void) {
     self.canvas.sampler = self.sampler;
     self.canvas.baseImage = self.baseImage;
     self.veilView.shellImage = croppedShell;
+    self.canvas.shellImage = croppedShell;
     self.veilView.baseImage = self.baseImage;
     [self.veilView syncBaseVisibility];
     [self.canvas.annotations removeAllObjects];
