@@ -12,7 +12,8 @@ static NSArray<NSString *> *SSMockupDirs(void);
 static NSString *SSMockupRoot(void);
 static NSDictionary *SSManifest(void);
 
-static BOOL SSParseCfgScreenRect(NSString *cfgPath, CGSize pngSize, CGRect *outRect) {
+static BOOL SSParseCfgScreenRect(NSString *cfgPath, CGSize pngSize, CGRect *outRect,
+                                 NSArray<NSNumber *> **outQuad) {
     NSString *text = [NSString stringWithContentsOfFile:cfgPath
                                                encoding:NSUTF8StringEncoding error:nil];
     if (!text.length || pngSize.width < 16 || pngSize.height < 16) return NO;
@@ -29,6 +30,7 @@ static BOOL SSParseCfgScreenRect(NSString *cfgPath, CGSize pngSize, CGRect *outR
     }
     NSString *clean = [lines componentsJoinedByString:@"\n"];
     double minX = 0, minY = 0, maxX = 0, maxY = 0;
+    NSArray<NSNumber *> *quad = nil; // cfg quad 四角（tl tr br bl，壳像素）
     BOOL ok = NO;
     NSRegularExpression *re = [NSRegularExpression
         regularExpressionWithPattern:@"([A-Za-z_]+)\\s*[=:]\\s*([0-9]+(?:\\.[0-9]*)?)(?:\\s*[, ]\\s*([0-9]+(?:\\.[0-9]*)?))?"
@@ -61,6 +63,10 @@ static BOOL SSParseCfgScreenRect(NSString *cfgPath, CGSize pngSize, CGRect *outR
                        MIN(br[1].doubleValue, bl[1].doubleValue));
             maxY = MAX(MAX(tl[1].doubleValue, tr[1].doubleValue),
                        MAX(br[1].doubleValue, bl[1].doubleValue));
+            quad = @[@(tl[0].doubleValue), @(tl[1].doubleValue),
+                     @(tr[0].doubleValue), @(tr[1].doubleValue),
+                     @(br[0].doubleValue), @(br[1].doubleValue),
+                     @(bl[0].doubleValue), @(bl[1].doubleValue)];
             ok = YES;
         } else if (fields[@"x"].count && fields[@"y"].count &&
                    (fields[@"width"].count || fields[@"w"].count) &&
@@ -85,6 +91,8 @@ static BOOL SSParseCfgScreenRect(NSString *cfgPath, CGSize pngSize, CGRect *outR
             maxX = MAX(MAX(v[0], v[2]), MAX(v[4], v[6]));
             minY = MIN(MIN(v[1], v[3]), MIN(v[5], v[7]));
             maxY = MAX(MAX(v[1], v[3]), MAX(v[5], v[7]));
+            quad = @[@(v[0]), @(v[1]), @(v[2]), @(v[3]),
+                     @(v[4]), @(v[5]), @(v[6]), @(v[7])];
             ok = YES;
         }
     }
@@ -95,6 +103,7 @@ static BOOL SSParseCfgScreenRect(NSString *cfgPath, CGSize pngSize, CGRect *outR
     maxY = MAX(minY + 1, MIN(maxY, pngSize.height));
     if (maxX - minX < 16 || maxY - minY < 16) return NO;
     if (outRect) *outRect = CGRectMake(minX, minY, maxX - minX, maxY - minY);
+    if (outQuad) *outQuad = quad;
     return YES;
 }
 
@@ -153,13 +162,14 @@ static NSDictionary<NSString *, NSDictionary *> *SSCfgMockupItems(void) {
             NSString *pngPath = [folderPath stringByAppendingPathComponent:pngName];
             CGSize size = SSPNGPixelSize(pngPath);
             CGRect screen = CGRectZero;
+            NSArray<NSNumber *> *cfgQuad = nil;
             if (!SSParseCfgScreenRect([folderPath stringByAppendingPathComponent:cfgName],
-                                      size, &screen)) continue;
+                                      size, &screen, &cfgQuad)) continue;
             [seenFolders addObject:folder];
             NSString *family = [folder containsString:@"iPad"] ? @"iPad"
                 : ([folder containsString:@"iPhone"] ? @"iPhone" : @"");
             NSString *key = [folder stringByAppendingPathComponent:pngName];
-            items[key] = @{
+            NSMutableDictionary *cfgItem = [@{
                 @"model": folder, @"color": @"", @"family": family,
                 @"size": @[@((NSInteger)lrint(size.width)), @((NSInteger)lrint(size.height))],
                 @"screen": @[@((NSInteger)lrint(CGRectGetMinX(screen))),
@@ -167,7 +177,9 @@ static NSDictionary<NSString *, NSDictionary *> *SSCfgMockupItems(void) {
                              @((NSInteger)lrint(CGRectGetMaxX(screen))),
                              @((NSInteger)lrint(CGRectGetMaxY(screen)))],
                 @"path": pngPath, @"cfg": @YES,
-            };
+            } mutableCopy];
+            if (cfgQuad.count == 8) cfgItem[@"quad"] = cfgQuad;
+            items[key] = cfgItem;
         }
     }
     return items;
@@ -740,9 +752,15 @@ UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName) {
     // 圆壳跟壳）；蒙版拿不到时只方框满屏，靠壳图盖边框，不猜圆角。
     UIImage *maskImage = SSMockupEraseMask(fileName, frame, x0, y0, x1, y1);
     CGImageRef mask = maskImage.CGImage;
+    // 内容四边外扩 2px 到壳边框底下（Duo 宽屏自适应白边盖缝，同截图
+    // 工具）：屏幕区落点分数像素时边缘列半格覆盖+壳内缘半透叠不满，
+    // 白底透出白细线。外扩后边缘列满 alpha，蒙版擦壳外/圆角外、壳段
+    // 盖住外扩部分，内容仅拉伸 4px 不可察、壳不变形。
     CGContextSaveGState(ctx);
-    CGContextClipToRect(ctx, CGRectMake(x0, footH, screenW, longH));
-    CGContextDrawImage(ctx, CGRectMake(x0, footH, screenW, longH), shot);
+    CGRect contentRect = CGRectInset(CGRectMake(x0, footH, screenW, longH),
+                                     -2.0, -2.0);
+    CGContextClipToRect(ctx, contentRect);
+    CGContextDrawImage(ctx, contentRect, shot);
     CGContextRestoreGState(ctx);
 
     // 2. Side rails: stretch a clean straight strip from the frame's middle.
@@ -829,7 +847,10 @@ UIImage *SSMockupPreviewImage(UIImage *screenshot, NSString *fileName, CGSize ma
         NSInteger stripIH = MIN(12, bottomCut - stripIY);
         if (stripIH < 2) stripIH = 2;
 
-        CGRect hole = CGRectMake(x0 * scale, y0 * scale, screenW * scale, longH * scale);
+        // 内容外扩 2 输出像素盖缝（Duo 白边，同全图口径）。
+        CGRect hole = CGRectInset(CGRectMake(x0 * scale, y0 * scale,
+                                             screenW * scale, longH * scale),
+                                  -2.0, -2.0);
         // 与全图同一蒙版：原图方框满屏，蒙版擦开口外（方壳满屏/圆壳跟壳）。
         UIImage *maskImage = SSMockupEraseMask(fileName, frame,
                                                (int)x0, (int)y0, (int)x1, (int)y1);
@@ -900,6 +921,50 @@ BOOL SSMockupGeometry(NSString *fileName, CGSize sourceSize,
         *outHoleNormalized = CGRectMake(x0 / W, y0 / outH,
                                         screenW / W, longH / outH);
     if (outFramedSize) *outFramedSize = CGSizeMake(W, outH);
+    return YES;
+}
+
+// 面纱几何四角：cfg 素材跟 cfg quad、长截图素材跟 manifest screen
+// 矩形，自适应（长图延伸）后跟自适应 quad——quad 点按合成同式映射
+// 到输出图（顶带原样、延伸带拉伸、底带平移），归一化到输出图。
+// 高亮面纱裁进此四边形，只压原图不压壳（主人定，同截图工具）。
+BOOL SSMockupQuadNormalized(NSString *fileName, CGSize sourceSize,
+                            NSArray<NSNumber *> *_Nullable *_Nullable outQuad) {
+    CGRect hole; CGSize framed;
+    if (!SSMockupGeometry(fileName, sourceSize, &hole, &framed))
+        return NO;
+    NSDictionary *item = SSManifest()[fileName];
+    NSArray *sizeArr = item[@"size"], *screenArr = item[@"screen"];
+    NSArray *quad = item[@"quad"];
+    if (sizeArr.count != 2 || screenArr.count != 4) return NO;
+    CGFloat W = [sizeArr[0] doubleValue], H = [sizeArr[1] doubleValue];
+    CGFloat x0 = [screenArr[0] doubleValue], y0 = [screenArr[1] doubleValue];
+    CGFloat x1 = [screenArr[2] doubleValue], y1 = [screenArr[3] doubleValue];
+    CGFloat topCut = item[@"topCut"] ? [item[@"topCut"] doubleValue] : y0;
+    CGFloat bottomCut = item[@"bottomCut"] ? [item[@"bottomCut"] doubleValue] : y1;
+    if (topCut < y0 || topCut > y1) topCut = y0;
+    if (bottomCut < topCut || bottomCut > y1) bottomCut = y1;
+    CGFloat outH = framed.height;
+    CGFloat railTop = topCut, railBottom = outH - (H - bottomCut);
+    double pts[8];
+    if ([quad isKindOfClass:[NSArray class]] && quad.count == 8) {
+        for (int i = 0; i < 8; i++) pts[i] = [quad[i] doubleValue];
+    } else {
+        pts[0] = x0; pts[1] = y0; pts[2] = x1; pts[3] = y0;
+        pts[4] = x1; pts[5] = y1; pts[6] = x0; pts[7] = y1;
+    }
+    NSMutableArray<NSNumber *> *nums = [NSMutableArray arrayWithCapacity:8];
+    for (int i = 0; i < 4; i++) {
+        double px = pts[2 * i], py = pts[2 * i + 1];
+        double oy;
+        if (py <= topCut) oy = py;
+        else if (py >= bottomCut) oy = py + (outH - H);
+        else oy = railTop + (py - topCut) *
+                      (railBottom - railTop) / MAX(1.0, bottomCut - topCut);
+        [nums addObject:@(px / W)];
+        [nums addObject:@(oy / outH)];
+    }
+    if (outQuad) *outQuad = [nums copy];
     return YES;
 }
 
