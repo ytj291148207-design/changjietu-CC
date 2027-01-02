@@ -972,9 +972,12 @@ BOOL SSMockupGeometry(NSString *fileName, CGSize sourceSize,
 }
 
 // 面纱几何四角：cfg 素材跟 cfg quad、长截图素材跟 manifest screen
-// 矩形，自适应（长图延伸）后跟自适应 quad——quad 点按合成同式映射
-// 到输出图（顶带原样、延伸带拉伸、底带平移），归一化到输出图。
-// 高亮面纱裁进此四边形，只压原图不压壳（主人定，同截图工具）。
+// 矩形，归一化到输出图。合成是顶带+侧轨拉伸+底带、内容方框满屏
+// 进屏幕区再蒙版擦开口外，不是透视拉伸 quad：quad 斜边只在顶/底
+// 带原样保留，绝不能按延伸带比例纵向拉伸——斜壳顶角会被拉到长图
+// 中段、面纱形状跟实际开口对不上（矩形角探出压背景/缺角压不到）。
+// 故 quad 点按所在端映射：顶端点 y 原样、底端点 y 平移到底带，
+// 中间侧边由编辑器开口蒙版（壳 alpha）严格把关，只压屏幕区原图。
 BOOL SSMockupQuadNormalized(NSString *fileName, CGSize sourceSize,
                             NSArray<NSNumber *> *_Nullable *_Nullable outQuad) {
     CGRect hole; CGSize framed;
@@ -992,7 +995,7 @@ BOOL SSMockupQuadNormalized(NSString *fileName, CGSize sourceSize,
     if (topCut < y0 || topCut > y1) topCut = y0;
     if (bottomCut < topCut || bottomCut > y1) bottomCut = y1;
     CGFloat outH = framed.height;
-    CGFloat railTop = topCut, railBottom = outH - (H - bottomCut);
+    CGFloat railBottom = outH - (H - bottomCut);
     double pts[8];
     if ([quad isKindOfClass:[NSArray class]] && quad.count == 8) {
         for (int i = 0; i < 8; i++) pts[i] = [quad[i] doubleValue];
@@ -1006,8 +1009,8 @@ BOOL SSMockupQuadNormalized(NSString *fileName, CGSize sourceSize,
         double oy;
         if (py <= topCut) oy = py;
         else if (py >= bottomCut) oy = py + (outH - H);
-        else oy = railTop + (py - topCut) *
-                      (railBottom - railTop) / MAX(1.0, bottomCut - topCut);
+        else if (py - topCut <= bottomCut - py) oy = py; // 顶端斜边原样
+        else oy = railBottom - (bottomCut - py);        // 底端斜边原样
         [nums addObject:@(px / W)];
         [nums addObject:@(oy / outH)];
     }
