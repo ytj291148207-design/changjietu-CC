@@ -40,5 +40,17 @@ void SSMockupPreviewHide(void);
 /// screenshot fits inside the screen cut-out without distortion.
 UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName);
 UIImage *_Nullable SSMockupPreviewImage(UIImage *screenshot, NSString *fileName, CGSize maxSize);
+/// 套壳几何：sourceSize 原图套 fileName 素材后，屏幕开口在输出图中的
+/// 归一化矩形 + 输出图尺寸。编辑器标注在原图/套壳图坐标间映射用，
+/// 与 SSApplyMockupFrame/SSMockupPreviewImage 同一几何（开口 x0,y0,
+/// 宽 screenW、高按原图比例拉伸）。素材不存在/几何退化返回 NO。
+BOOL SSMockupGeometry(NSString *fileName, CGSize sourceSize,
+                      CGRect * _Nullable outHoleNormalized,
+                      CGSize * _Nullable outFramedSize);
+/// 壳本体画布图：与套壳合成图同画布对齐、只有壳（开口/壳外透明），
+/// 按 maxSize 同 SSMockupPreviewImage 的缩放口径出图。高亮面纱画壳
+/// 色调图只压壳内原图、半透明壳本体不灰用。失败返回 nil。
+UIImage *_Nullable SSMockupShellCanvasImage(NSString *fileName,
+                                            CGSize sourceSize, CGSize maxSize);
 
 NS_ASSUME_NONNULL_END
