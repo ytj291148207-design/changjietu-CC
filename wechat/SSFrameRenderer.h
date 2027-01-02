@@ -50,6 +50,10 @@ BOOL SSMockupGeometry(NSString *fileName, CGSize sourceSize,
 /// 壳本体画布图：与套壳合成图同画布对齐、只有壳（开口/壳外透明），
 /// 按 maxSize 同 SSMockupPreviewImage 的缩放口径出图。高亮面纱画壳
 /// 色调图只压壳内原图、半透明壳本体不灰用。失败返回 nil。
+/// 面纱几何四角（输出图归一化 tl tr br bl）：cfg 跟 cfg quad、长截图
+/// 素材跟 manifest screen，自适应后跟自适应 quad。高亮面纱只压原图。
+BOOL SSMockupQuadNormalized(NSString *fileName, CGSize sourceSize,
+                            NSArray<NSNumber *> *_Nullable *_Nullable outQuad);
 UIImage *_Nullable SSMockupShellCanvasImage(NSString *fileName,
                                             CGSize sourceSize, CGSize maxSize);
 
